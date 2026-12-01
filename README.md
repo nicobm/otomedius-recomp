@@ -34,11 +34,14 @@ Version: see [`VERSION`](VERSION).
 ## Working on this repo (session protocol)
 
 This repository uses an explicit session protocol so a new AI session knows
-what to do without guessing (full rules in [`AGENTS.md`](AGENTS.md)):
+what to do without guessing. The rules live in
+[`docs/BOOKLET.md` §0](docs/BOOKLET.md) and the ready-to-paste plan in
+[`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md):
 
 - **`INICIAR`** + GitHub token (the account, repo and email are taken from
-  `git remote`/`git config`): read `AGENTS.md`, the latest section of
-  [`docs/BOOKLET.md`](docs/BOOKLET.md) and
+  `git remote`/`git config`): read §0 and the latest status section of
+  [`docs/BOOKLET.md`](docs/BOOKLET.md) (the file starts with a navigation
+  index; do not read it end to end), read
   [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md), check `git status` and
   `git diff`, and work surgically: compile only the files you touch and never
   run the full build or the smoke test without a declared hypothesis.
@@ -90,6 +93,11 @@ the intro movie advances on wall-clock time (~60 s), and the text uses the
 game's real font atlases (`SysFont.dds`, `gradius_font.dds`) — the 180°
 rotation that affected every textured quad was a rasteriser bug
 (`fabs(area)` in `draw_tri`), now fixed.
+
+Dumps that ship the cabinet tuning file as `otomedius.ini` (not the hard-coded
+`oto.ini`) now boot from a clean build: a read-only open of `oto.ini` falls
+back to `otomedius.ini` instead of taking the game's error 1086 path, which
+suspends every manager.
 
 The Konami logo is now visible: the loader no longer races (a thread
 completion flag was uninitialised, which started two loader workers at once),

@@ -6,42 +6,50 @@
 > dump. Repository: `https://github.com/nicobm/otomedius-recomp` (branch
 > `master`).
 >
-> Estado: **el juego arranca de punta a punta** (loader, boot machine de Konami,
-> NVRAM, instanciación de escena), el **x87 está corregido**, los **atlas de
-> fuente se construyen y se suben** y el port es **estable 30 s sin crashes**.
-> **Causa raíz del ruido de texto identificada**: el juego pide
-> `GetGlyphOutlineA` con `fmt=6` = **`GGO_GRAY8_BITMAP`**, no `GGO_NATIVE` (2);
-> nuestro `font.c` devuelve un *outline* y el rasterizador del juego lo lee como
-> bitmap de 8 bpp. Ver §5.2. Además, el **boot de Konami ya corre** (los
-> managers se actualizan y el quad del logo se dibuja), pero la textura real de
-> `KonamiLogo.pak` aún no se carga porque el state machine del boot/attract
-> manager se queda en el sub-estado 8. Ver §5.4.
->
-> **Sesión 2026-11-16 (última)**: se añadió el **bezel de la cabina** (arte
-> 1920x1080 con hueco de pantalla transparente, fullscreen por defecto y `F11`
-> a 1366x768), se consiguió **decodificar y mostrar el vídeo de introducción**
-> (WMV3 640x512, `Data/OTOMEDIUS_OP_f.wmv`) dentro de la **textura real del
-> `TextureRenderer` del juego**, con **audio** (WMAv2 -> SDL3), y se corrigió
-> el **cierre con Esc a mitad de vídeo** (cuelgue del hilo de audio + `call`
-> a NULL en `0x4050B0`). Detalle completo en **§7**. El prompt de la sesión
-> nueva está en [`docs/HANDOVER_PROMPT.md`](HANDOVER_PROMPT.md); este booklet
-> es la referencia canónica y acumulativa del port.
->
-> **Última sesión: ver §9** (loader sin carreras, logo de Konami visible,
-> tabla de thunks fija, rasterizador con estados D3D, fondo del Title roto).
-> Donde §3–§8 contradigan a §9, manda §9.
->
-> **Sesión más reciente: ver §11** (el attract corre: `ID3DXEffect` real,
-> fuentes del juego, arenas heap/map separadas, back buffer y HUD 2D; falta
-> el 3D `.x`/XYZ). Donde §1–§10 contradigan a §11, manda §11.
+> **Current state:** the port boots end to end (Konami logo → eAMUSE logo →
+> warning → intro movie → title → attract with `CGameMan` state 5), the player
+> model is drawn and textured, and the 2D HUD works. Open work: engine
+> material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
+> the long warning text. Read **§16** for the port status; §17–§18 are
+> contributions that do not change it and **§19** is the latest session log.
+
+## How to use this document (agents)
+
+This booklet is the canonical, cumulative engineering log, so it is large on
+purpose. **Do not read it end to end.**
+
+1. Read §0 (session protocol) and the latest **status** section (§16).
+2. Jump to a subsystem with the index below. `grep -n '^## ' docs/BOOKLET.md`
+   prints the same list with current line numbers.
+3. Keep `docs/HANDOVER_PROMPT.md` short: it is the plan for the next session,
+   not a copy of this log.
+
+### Index
+
+| § | Contents | Use it for |
+|---|---|---|
+| 0 | Session protocol (`INICIAR` / `TERMINAR`) | How to start and close a session |
+| 1 | Environment, toolchain, build pipeline, diagnostic switches | Building and running the port |
+| 2 | Binary and memory map, game globals, key constants | Finding a global or an address |
+| 3 | Recompiler, native runtime, identified functions, subsystems | How the translation works |
+| 4 | Catalogue of patches and workarounds (one subsection per fix) | Why native code does something unusual |
+| 5–6 | State and plan from 2026-11-16 (historical) | Background only |
+| 7–15 | Chronological session logs: bezel/video/audio, boot text, loader, DDS fonts, attract/HUD, 3D model, build farm | Looking up when/why a change was made |
+| 16 | Network banner resolved; current port status and working method | **Start here for the port state** |
+| 17 | Cabinet inputs and coins (2026-11-21 contribution) | Switch/coin HLE |
+| 18 | Virtual e-Amusement card (2026-11-21 contribution) | Card HLE and `OTOMEDIUS_CARD` |
+| 19 | Latest session (2026-12-01): clean-dump boot | `otomedius.ini`/`oto.ini` alias |
+
+> §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
+> was removed and all builds are local (Flatpak, or a local toolchain).
 
 ---
 
 ## 0. Protocolo de sesión (`INICIAR` / `TERMINAR`)
 
 Este repositorio usa un protocolo explícito para que una sesión nueva de IA
-sepa qué hacer sin improvisar. Las reglas operativas completas están en
-[`AGENTS.md`](../AGENTS.md); este es el resumen.
+sepa qué hacer sin improvisar. Las reglas operativas están resumidas aquí y en
+[`docs/HANDOVER_PROMPT.md`](HANDOVER_PROMPT.md).
 
 ### 0.1 `INICIAR`
 
@@ -50,11 +58,13 @@ cuenta, el repositorio, el email y la rama se deducen del árbol de trabajo
 (`git remote get-url origin`, `git config user.email`,
 `git branch --show-current`). La IA debe:
 
-1. Leer `AGENTS.md`, este booklet (empezando por la sección más reciente, hoy
-   §12) y `docs/HANDOVER_PROMPT.md`.
+1. Leer §0, la sección de estado vigente (§16) y `docs/HANDOVER_PROMPT.md`
+   (que es corto a propósito). Usar el índice del principio para saltar a lo
+   que haga falta; no leer el booklet entero.
 2. Comprobar `git log -1` y `git status` para no pisar trabajo sin commitear.
-3. Compilar solo lo tocado y correr `tests/smoke.sh` antes de cambiar código.
-4. Continuar el plan de `docs/HANDOVER_PROMPT.md` §5.
+3. Compilar solo lo tocado y correr `tests/smoke.sh` con una hipótesis
+   declarada (ver §0.3).
+4. Continuar el plan de `docs/HANDOVER_PROMPT.md`.
 
 El token **nunca** se escribe en un fichero ni se pasa en un argumento visible:
 se usa desde una variable de entorno con `GIT_ASKPASS` cuando toque hacer push.
@@ -78,8 +88,15 @@ Las secciones de sesión son acumulativas: la última manda sobre las anteriores
 - Logs mínimos: `OTOMEDIUS_QUIT_AT` bajo y `grep`/`head`/`tail`; no volcar logs
   enteros al contexto.
 - No datos del juego en el repo; el dump se traduce en la máquina del usuario.
-- Tocar `native/x86rt.h` obliga a regenerar y recompilar los 85 `rc_*.c`.
+- Tocar `native/x86rt.h` obliga a regenerar y recompilar **todos** los
+  `rc_*.c` (42 con `--chunk 120`, 85 con `--chunk 60`).
 - Antes de tocar algo dudoso, `git diff` para no pisar trabajo del usuario.
+- Documentación, comentarios, commits y nombres de ficheros en **inglés**; la
+  conversación con el usuario, en **español**.
+- El build reproducible es el del manifiesto Flatpak (§1); en una máquina sin
+  toolchain se puede usar un contenedor local (toolbox/podman) con
+  `gcc pkgconf SDL3-devel freetype-devel python3-capstone` y los mismos
+  comandos del manifiesto. No se instala nada en el host si no hace falta.
 
 ---
 
@@ -2818,3 +2835,65 @@ entries of `avs_imports` point to it; one case in `patches.c` (0x4210F3) skips t
 - PIN: login machine 0x420F70, `[ebx+0x29D]` through the table at 0x42140C; state 2 = 0x4210F3
   (keypad) ends at 0x42116E with state 3. The patch sets state 3 and runs the epilogue.
 - Not tested on this recompilation (no Linux machine here): needs a run up to the card screen.
+
+---
+
+## 19. Session 2026-12-01: clean-dump boot (`otomedius.ini` vs `oto.ini`)
+
+### 19.1 Symptom
+
+A clean tree built from a dump that ships **only `otomedius.ini`** aborted in the
+first present with `x86: no recompiled code at 00000000`.  The log immediately
+before the abort was:
+
+```
+kernel32: CreateFileA(oto.ini) failed: No such file or directory
+bootdbg: [present 0] LOG id=6185720 ... "1086 ERROR:fopen 'oto.ini'"
+```
+
+### 19.2 Cause (original binary)
+
+The game hard-codes the cabinet's tuning file name.  In `0x40477A` it builds
+`oto.ini`, calls `fopen_s(&fp, "oto.ini", "rb")` (`fopen_s` returns 0 on
+success) and on failure formats the message at `0x55654C`
+(`"1086 ERROR:fopen '%s.ini'"`) and calls `0x403DB0`, which sets
+`[0x5DE220] = 0xFFFFFFFF` and suspends every manager.  The boot then makes a
+call through a null pointer, which is the `eip=0` abort.
+
+The native config loader (`native/config.c`, §4.5) already reads
+`otomedius.ini`, but that only fixes the values; the game's own open still
+failed.
+
+### 19.3 Fix
+
+`native/win32_kernel32.c`:
+
+* `open_shipped_ini()`: when a **read-only** `OPEN_EXISTING` open of a bare
+  `oto.ini` fails with `ENOENT`, retry the same path with `otomedius.ini` and
+  log `kernel32: <path> not shipped, opened <path> instead`.  It never applies
+  to writes and never creates a file in the user's game directory.
+* `k_GetEnvironmentStrings`: `memcpy` of `"PATH=.\0\0"` used a hard-coded 10
+  for a 9-byte literal (one-byte over-read flagged by GCC); now `sizeof`.
+
+### 19.4 Verification (local build, GCC 16 + SDL3 3.4.20)
+
+* With `oto.ini` present: `tests/smoke.sh` **PASS** (4700 presents, dummy
+  audio, exit 0, `DEMO state=5`, `mask220=00000000`).
+* With `oto.ini` removed (the clean-dump case): short run
+  (`OTOMEDIUS_QUIT_AT=600`) exits 0, logs the alias line, no `1086`, no
+  `no recompiled code`.
+* Full smoke without `oto.ini`: PASS (same checks).
+
+### 19.5 Files
+
+| File | Change |
+|---|---|
+| `native/win32_kernel32.c` | `open_shipped_ini()` + read-only fallback; `sizeof` fix |
+| `README.md` | protocol points at booklet §0; clean-dump note |
+| `docs/BOOKLET.md` | navigation index + this section |
+| `docs/HANDOVER_PROMPT.md` | short session prompt |
+
+Next objectives are unchanged from §16.7: engine material→texture mapping,
+per-model `.x` store for stage/enemies, the replay RNG overlay
+(`0x42F6A0` draws `"REPLAY RAND ERROR %d/%d"` from `0x55BEB0`) and the long
+warning text.

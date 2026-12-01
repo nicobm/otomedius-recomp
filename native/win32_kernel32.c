@@ -315,7 +315,7 @@ static void k_GetEnvironmentStrings(void)
 {
     uint32_t p = 0x00110000u;
     if (M8(p) == 0) {
-        memcpy(MEM + p, "PATH=.\0\0", 10);
+        memcpy(MEM + p, "PATH=.\0\0", sizeof("PATH=.\0\0"));
     }
     RET32(p);
 }
@@ -796,6 +796,37 @@ static void k_MulDiv(void)
 /* ------------------------------------------------------------- filesystem */
 #define INVALID_HANDLE 0xFFFFFFFFu
 
+/* The cabinet's tuning file is `oto.ini` (hard-coded in the game), but some
+ * dumps ship the same values as `otomedius.ini`.  The native config loader
+ * already reads that name, yet the game's own boot parser still calls
+ * fopen("oto.ini"); when the open fails it logs error 1086 through 0x403DB0
+ * and suspends every manager, so the port never reaches the attract.  Let a
+ * read-only open fall back to the shipped name instead of duplicating the
+ * file in the user's game directory. */
+static int open_shipped_ini(const char *host)
+{
+    static const char wanted[] = "oto.ini";
+    static const char shipped[] = "otomedius.ini";
+    size_t n = strlen(host), w = sizeof(wanted) - 1;
+    char *alt;
+    int fd;
+
+    if (n < w || strcasecmp(host + n - w, wanted) != 0)
+        return -1;
+    if (n > w && host[n - w - 1] != '/')
+        return -1;                      /* not a bare oto.ini component */
+    alt = (char *)malloc(n - w + sizeof(shipped));
+    if (!alt)
+        return -1;
+    memcpy(alt, host, n - w);
+    memcpy(alt + n - w, shipped, sizeof(shipped));
+    fd = open(alt, O_RDONLY);
+    if (fd >= 0)
+        log_printf("kernel32: %s not shipped, opened %s instead", host, alt);
+    free(alt);
+    return fd;
+}
+
 static void k_CreateFileA(void)
 {
     const char *name = arg_str(0);
@@ -818,6 +849,11 @@ static void k_CreateFileA(void)
     if (!(access & 0x80000000u) && (access & 0x40000000u) && disposition == 4)
         flags = O_RDONLY;
     int fd = open(host, flags, 0666);
+    /* A read-only Open of the cabinet's oto.ini may be served by the
+     * otomedius.ini some dumps ship (see open_shipped_ini). */
+    if (fd < 0 && errno == ENOENT && disposition == 3 &&
+        !(access & 0x40000000u))
+        fd = open_shipped_ini(host);
     if (fd < 0 && (disposition == 3) && (errno == EISDIR)) {
         free(host);
         win_set_last_error(5);
