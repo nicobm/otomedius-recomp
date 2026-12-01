@@ -27,7 +27,7 @@
 #define XM_MAX_TPL     32
 #define XM_MAX_MEMBERS 8
 #define XM_MAX_DIMS    2
-#define XM_MAX_FRAMES  128
+#define XM_MAX_FRAMES  512      /* Stage01 has frame trees of 340 nodes */
 #define XM_MAX_MESHES  32
 #define XM_MAX_VERTS   32768
 #define XM_MAX_FACES   32768
@@ -343,10 +343,15 @@ static int find_tpl(const char *name)
 /* Templates whose members are flattened into the parent value stream. */
 static int is_inline(int tpl)
 {
+    /* Templates whose values are flattened into the parent object.  A member
+     * of one of these is read where it appears, never as a nested object with
+     * its own NAME/OBRACE.  IndexedColor (a DWORD plus a ColorRGBA) is what
+     * MeshVertexColors stores per vertex; treating it as an object desynced
+     * every stage model that has vertex colours. */
     static const char *names[] = {
         "Vector", "Vector4", "Quaternion", "Matrix4x4", "Coords2d",
-        "ColorRGBA", "ColorRGB", "MeshFace", "FloatKeys", "TimedFloatKeys",
-        NULL
+        "ColorRGBA", "ColorRGB", "IndexedColor", "MeshFace", "FloatKeys",
+        "TimedFloatKeys", NULL
     };
     int i;
     if (tpl < 0)
