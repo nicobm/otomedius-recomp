@@ -111,7 +111,7 @@ packaging     [████████████████████] 100
 - [ ] Start gameplay after the attract (heap fixed and `Title.bin` loads; the post-attract scene is rasteriser-bound at ~4200)
 - [ ] Engine material-to-texture mapping (by-name heuristic today)
 - [ ] Replay RNG overlay (`REPLAY RAND ERROR`)
-- [ ] Long warning text and boot logos
+- [ ] Long warning text (the Konami/eAMUSE boot logos are fixed, §26)
 - [ ] Performance (software rasteriser runs at ~25 fps)
 
 </details>

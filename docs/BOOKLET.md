@@ -10,8 +10,8 @@
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§24 are
-> contributions and earlier sessions, and **§25** is the latest session log.
+> the long warning text. Read **§16** for the port status; §17–§25 are
+> contributions and earlier sessions, and **§26** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -45,6 +45,7 @@ purpose. **Do not read it end to end.**
 | 23 | Session 2026-12-01: fast tests and heap diagnosis | no-render gate; FreeLocal double free |
 | 24 | Session 2026-12-01: count=0 model overflow fixed | empty root; next scene MemBlock |
 | 25 | Session 2026-12-01: heap arena and transition loop | 512 MiB heap; Title.bin loads |
+| 26 | Session 2026-12-01: Konami logo distortion | 2D quad repair; x87 leak |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -3317,3 +3318,59 @@ fix on by default.
 | `native/win32_kernel32.c` | heap arena 512 MiB; map/page arenas moved up |
 | `native/patches.c` | 2314 `MemBlock` size/name diagnostic |
 | `README.md`, `docs/BOOKLET.md` | this section and the progress note |
+
+---
+
+## 26. Session 2026-12-01: Konami logo distortion fixed
+
+### 26.1 Symptom and evidence
+
+The boot logo came out as a trapezoid with white streaks on the right half.
+The pieces were isolated without rebuilding the game:
+
+- `OTOMEDIUS_TEXDUMP=1024x256` dumped `tex_688c6330.ppm`: the decoded texture is
+  a clean **KONAMI** logo (white on red), so the DDS decode and the pixel
+  format are fine.
+- `OTOMEDIUS_DRAWDBG=600` showed the quad built by the logo draw
+  (`caller=0x00439C79`): `v0=(128,384) v1=(128,640) v2=(1152,384)
+  v3=(2432,640)` with rectangle UVs `(0,0)(0,1)(1,0)(1,1)`. The raw floats in
+  the vertex buffer (`drawdbg raw`) confirm `v3.x=2432`, not a parser offset.
+- The bottom-right x carries a stray `+1280` (the screen width), so the quad is
+  2304 px wide at the bottom. The builder is `0x41C620`; its entry has
+  `top=0, valid=1, st0=1.0` (`OTOMEDIUS_FPUDBG=1`), i.e. an x87 value is left
+  on the stack and the `st(2)`-relative arithmetic shifts. That x87 leak is a
+  separate issue to investigate; the renderer fix below does not depend on it.
+
+### 26.2 Fix
+
+`native/render.c`, `draw_up_vertices`: for a 2D triangle strip (`prim==5`,
+`nverts==4`) whose four UVs form a rectangle (`u0==u1`, `u2==u3`, `v0==v2`,
+`v1==v3`), snap the geometry to a rectangle:
+
+```c
+vt[1].x = vt[0].x;   /* left edge vertical  */
+vt[3].x = vt[2].x;   /* right edge vertical */
+vt[2].y = vt[0].y;   /* top edge horizontal */
+vt[3].y = vt[1].y;   /* bottom edge         */
+```
+
+Correct quads are unchanged (the values already match); the malformed logo
+quad becomes 128..1152 x 384..640 and samples the texture as intended.
+
+Diagnostics added: `DRAWDBG` now prints v1/v3 and the raw vertex floats, and
+`OTOMEDIUS_FPUDBG=1` logs the x87 stack at the `0x41C620` entry.
+
+### 26.3 Verified
+
+A boot run dumping the frame with the most red pixels and viewing it as a
+320x256 JPEG (quality 20) shows the logo **KONAMI** straight: white text on the
+red band, no streaks, no fold. The same 2D path draws the eAMUSE and warning
+quads, so they get the same repair.
+
+### 26.4 Files
+
+| File | Change |
+|---|---|
+| `native/render.c` | 2D rectangle repair; DRAWDBG v1/v3/raw |
+| `native/patches.c` | `OTOMEDIUS_FPUDBG` x87 stack log at `0x41C620` |
+| `README.md`, `docs/BOOKLET.md` | logo status |

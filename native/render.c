@@ -801,6 +801,22 @@ static void draw_up_vertices(uint32_t prim, uint32_t prim_count, uint32_t data,
         }
     }
 
+    /* Repair malformed 2D quads.  The Konami logo arrives as
+     * (128,384)(128,640)(1152,384)(2432,640) with rectangle UVs: the
+     * bottom-right x carries a stray +screen width (1280) and the quad is
+     * drawn as a trapezoid, which stretches the logo into streaks.  When the
+     * four vertices are a UV rectangle, snap the edges to a rectangle. */
+    if (!fi.pos3d && prim == 5 && nverts == 4 &&
+        fabsf(vt[0].u - vt[1].u) < 0.001f &&
+        fabsf(vt[2].u - vt[3].u) < 0.001f &&
+        fabsf(vt[0].v - vt[2].v) < 0.001f &&
+        fabsf(vt[1].v - vt[3].v) < 0.001f) {
+        vt[1].x = vt[0].x;
+        vt[3].x = vt[2].x;
+        vt[2].y = vt[0].y;
+        vt[3].y = vt[1].y;
+    }
+
     /* The game's font renderer passes texture coordinates in *cell* units:
      * a glyph at column 6, row 4 arrives as u=6.0, v=4.0, and the quad's
      * second corner is u=6.09375 (one cell).  Treating those as normalised
@@ -886,7 +902,9 @@ static void draw_up_vertices(uint32_t prim, uint32_t prim_count, uint32_t data,
                     "rs(ab=%u src=%u dst=%u at=%u z=%u/%u/%u) "
                     "tss(cop=%u c1=%u c2=%u aop=%u) "
                     "ss(u=%u v=%u mag=%u) v0=(%.0f,%.0f z%.3f uv %.3f,%.3f c=%08x) "
-                    "v2=(%.0f,%.0f uv %.3f,%.3f)\n",
+                    "v1=(%.0f,%.0f uv %.3f,%.3f) "
+                    "v2=(%.0f,%.0f uv %.3f,%.3f) "
+                    "v3=(%.0f,%.0f uv %.3f,%.3f)\n",
                     g_stat.presents, prim, nverts, g_fvf, stride, g_tex0, tw, th,
                     M32(x86_cpu()->esp),
                     g_rs[RS_ALPHABLENDENABLE], g_rs[RS_SRCBLEND], g_rs[RS_DESTBLEND],
@@ -895,8 +913,20 @@ static void draw_up_vertices(uint32_t prim, uint32_t prim_count, uint32_t data,
                     g_tss[1], g_tss[2], g_tss[3], g_tss[4],
                     g_ss[1], g_ss[2], g_ss[5], vt[0].x, vt[0].y, vt[0].z,
                     vt[0].u, vt[0].v, vt[0].color,
+                    vt[nverts > 1 ? 1 : 0].x, vt[nverts > 1 ? 1 : 0].y,
+                    vt[nverts > 1 ? 1 : 0].u, vt[nverts > 1 ? 1 : 0].v,
                     vt[nverts > 2 ? 2 : 0].x, vt[nverts > 2 ? 2 : 0].y,
-                    vt[nverts > 2 ? 2 : 0].u, vt[nverts > 2 ? 2 : 0].v);
+                    vt[nverts > 2 ? 2 : 0].u, vt[nverts > 2 ? 2 : 0].v,
+                    vt[nverts > 3 ? 3 : 0].x, vt[nverts > 3 ? 3 : 0].y,
+                    vt[nverts > 3 ? 3 : 0].u, vt[nverts > 3 ? 3 : 0].v);
+            if (nverts >= 4 && data) {
+                const float *r = (const float *)(MEM + data);
+                fprintf(stderr, "drawdbg raw[%u] v0=(%.1f,%.1f uv %.3f,%.3f) "
+                        "v1=(%.1f,%.1f uv %.3f,%.3f) v2=(%.1f,%.1f uv %.3f,%.3f) "
+                        "v3=(%.1f,%.1f uv %.3f,%.3f)\n", g_stat.presents,
+                        r[0], r[1], r[5], r[6], r[7], r[8], r[12], r[13],
+                        r[14], r[15], r[19], r[20], r[21], r[22], r[26], r[27]);
+            }
         }
     }
 

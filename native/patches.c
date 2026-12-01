@@ -490,6 +490,25 @@ int x86_patch_call(uint32_t addr)
         }
         return 0;
     case 0x41C620u:                  /* 2D quad setup (source rect -> vertices) */
+        if (getenv("OTOMEDIUS_FPUDBG") && render_presents() >= 500u) {
+            static int ndbg;
+            if (ndbg++ < 64) {
+                int d = 0;
+                const float *r = (const float *)(MEM + cpu->eax + 0x10u);
+                for (int i = 0; i < 8; i++)
+                    if (cpu->tag[i])
+                        d++;
+                fprintf(stderr, "fpu@41c620 present=%u caller=%08x top=%d valid=%d "
+                        "rect=(%.1f,%.1f,%.1f,%.1f) args=(%.1f,%.1f,%.1f) "
+                        "st0..3=(%.1Lf,%.1Lf,%.1Lf,%.1Lf)\n",
+                        render_presents(), M32(cpu->esp), cpu->top, d,
+                        r[0], r[1], r[2], r[3],
+                        MF32(cpu->esp + 4u), MF32(cpu->esp + 8u),
+                        MF32(cpu->esp + 12u),
+                        cpu->st[(cpu->top + 0) & 7], cpu->st[(cpu->top + 1) & 7],
+                        cpu->st[(cpu->top + 2) & 7], cpu->st[(cpu->top + 3) & 7]);
+            }
+        }
         /* The movie callback (0x43F540) computes its source rectangle with an
          * x87 sequence that divides by zero twice: it evaluates 0/scale and
          * then scale2/0, so one of the four coordinates is +inf.  The result
