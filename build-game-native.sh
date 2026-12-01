@@ -67,6 +67,26 @@ pkg-config --exists sdl3 || tool_missing "SDL3 development files not found"
 pkg-config --exists freetype2 || tool_missing "FreeType development files not found"
 python3 -c 'import capstone' 2>/dev/null || tool_missing "the capstone Python module is missing"
 
+# The intro movie is decoded by running the ffmpeg CLI (WMV3).  The game still
+# boots without it, but the ~60 s intro stays black.
+if ! command -v ffmpeg >/dev/null 2>&1; then
+    echo "warning: ffmpeg not found; the intro movie will be black." >&2
+    if command -v dnf >/dev/null 2>&1; then
+        echo "  Fedora's ffmpeg-free lacks the WMV3 decoder; install the full" >&2
+        echo "  ffmpeg from RPM Fusion:" >&2
+        echo "    sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-\$(rpm -E %fedora).noarch.rpm" >&2
+        echo "    sudo dnf swap ffmpeg-free ffmpeg --allowerasing" >&2
+    elif command -v apt >/dev/null 2>&1 || command -v apt-get >/dev/null 2>&1; then
+        echo "  sudo apt install ffmpeg" >&2
+    elif command -v pacman >/dev/null 2>&1; then
+        echo "  sudo pacman -S ffmpeg" >&2
+    elif command -v zypper >/dev/null 2>&1; then
+        echo "  sudo zypper install ffmpeg" >&2
+    else
+        echo "  install the ffmpeg CLI with your package manager" >&2
+    fi
+fi
+
 # 2. Game data: an extracted folder, or an archive normalized to out/game.zip
 #    and extracted to out/game.
 INPUT=${1:-${OTOMEDIUS_DIR:-}}

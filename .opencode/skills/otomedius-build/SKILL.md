@@ -29,6 +29,11 @@ python3 tools/recomp/recomp.py --exe <dump>/otomedius.exe \
 Produces ~5k functions in 42 `rc_*.c` (capstone 5.x). Set
 `PYTHONPATH=../.work/pylib` only if capstone is not installed system-wide.
 
+The `ffmpeg` CLI is needed for the intro movie (WMV3); without it the game
+boots but the ~60 s intro is black. Fedora's `ffmpeg-free` lacks WMV3; the
+full `ffmpeg` from RPM Fusion is required. The build script warns when it is
+missing.
+
 ## One-shot native build (default)
 
 ```sh
