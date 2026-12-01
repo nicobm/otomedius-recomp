@@ -867,10 +867,16 @@ void x86_fist_mem(cpu_t *c, uint32_t ea, int bits, int pop)
 
 void x86_fst_st(cpu_t *c, int i, int pop)
 {
+    /* FST/FSTP ST(i) copies the top *before* the pop, so a popping form leaves
+     * the copy at ST(i-1) in the new numbering.  Computing the destination
+     * after fpu_pop() wrote one slot too deep and kept the value that
+     * `fstp st(i)` is meant to discard (the game uses it 99 times). */
+    int slot = (c->top + i) & 7;
     long double v = c->st[c->top];
-    if (pop) fpu_pop(c);
-    c->st[(c->top + i) & 7] = v;
-    c->tag[(c->top + i) & 7] = 1;
+    c->st[slot] = v;
+    c->tag[slot] = 1;
+    if (pop)
+        fpu_pop(c);
 }
 
 void x86_fxch(cpu_t *c, int i)

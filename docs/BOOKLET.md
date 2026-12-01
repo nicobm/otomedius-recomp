@@ -51,7 +51,7 @@ purpose. **Do not read it end to end.**
 | 25 | Session 2026-12-01: heap arena and transition loop | 512 MiB heap; Title.bin loads |
 | 26 | Session 2026-12-01: Konami logo distortion | 2D quad repair; x87 leak |
 | 27 | Session 2026-12-01: intro without WMV3 | skip movie; optional decoder |
-| 28 | Session 2026-12-01: boot status and the x87 stack | what is fixed; post-attract raster |
+| 28 | Session 2026-12-01: boot status and the x87 stack | `fstp st(i)` fix; post-attract raster |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -3534,3 +3534,30 @@ The next blocker is the post-attract scene: ~99 `DrawPrimitiveUP` calls per
 frame with huge bounds make the software rasteriser the bottleneck
 (`OTOMEDIUS_TIMING=1` logs the slow frames). After that, gameplay start and
 the per-model scene walk (§20.4).
+
+### 28.4 `fstp st(i)` copied to the wrong slot
+
+While auditing the x87 helpers against the forms the recompiled code really
+executes, `x86_fst_st()` turned out to be wrong for every popping form with
+`i >= 1`:
+
+```c
+/* old */
+long double v = c->st[c->top];
+if (pop) fpu_pop(c);                       /* top moves first ... */
+c->st[(c->top + i) & 7] = v;               /* ... so this is one slot deep */
+```
+
+Hardware copies the top into `ST(i)` **before** popping, so `fstp st(1)` keeps
+the value that was in `ST(0)` on top and discards the old `ST(1)`.  With
+`st0=1, st1=2, st2=3` the model produced `st0=2, st1=1` instead of
+`st0=1, st1=3`.  It now computes the slot first and pops afterwards.
+
+Scale: 80 `fstp st(1)`, 13 `fstp st(2)` and 6 `fstp st(3)` in the generated
+code, starting at `0x40313F`.  A standalone check (the helper linked alone, no
+game, no render) fails before the fix and passes after it.  `native/x86rt.c`
+changed, so `rc_*.c` do **not** need regenerating (only `x86rt.h` would force
+that); recompile `x86rt.o` and relink.
+
+**Pending:** the fast state gate and the closing 4700-present smoke on an idle
+machine, since this changes x87 math the game executes 99 times.

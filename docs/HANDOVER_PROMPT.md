@@ -19,6 +19,9 @@ the index, then §0, §16 and the latest session §28). Repo:
   reached, the scene walk still draws only the player's containers (the store
   keeps 12 models), the engine material→texture mapping, the replay RNG overlay
   (`0x42F6A0` draws `"REPLAY RAND ERROR %d/%d"`) and the long warning text.
+- Just fixed, **not yet gated**: `fstp st(i)` copied to the wrong x87 slot
+  (§28.4). `native/x86rt.c` changed; recompile `x86rt.o`, relink, then run the
+  fast state gate and the 4700 smoke on an idle machine.
 - `OTOMEDIUS_EMPTY_ROOT=1` fixes the count=0 model hierarchy (0 heap errors,
   `mask220` stays 0) but exposes the post-attract stall, so it is still opt-in.
 
