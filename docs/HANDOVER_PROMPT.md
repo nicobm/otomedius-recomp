@@ -13,19 +13,22 @@ the index, then §0, §16 and the latest session §28). Repo:
 - Logos render straight (2D quad repair, §26). The intro plays when the host
   `ffmpeg` has WMV3 and is skipped automatically when it has not (§27); its
   audio reaches SDL (verified from a PCM dump of the final stream).
-- `tests/smoke.sh` (4700 presents, dummy audio): **PASS**.
-- Open: the post-attract scene is rasteriser-bound (~99 `DrawPrimitiveUP` per
-  frame with huge bounds → `OTOMEDIUS_TIMING=1`), gameplay start has not been
-  reached, the scene walk still draws only the player's containers (the store
-  keeps 12 models), the engine material→texture mapping, the replay RNG overlay
-  (`0x42F6A0` draws `"REPLAY RAND ERROR %d/%d"`) and the long warning text.
-- Just fixed, **not yet gated**: `fstp st(i)` copied to the wrong x87 slot
-  (§28.4). `native/x86rt.c` changed; recompile `x86rt.o`, relink, then run the
-  fast state gate and the 4700 smoke on an idle machine. While gating, print
-  the logo quad (`OTOMEDIUS_DRAWDBG=1`): if its bottom-right x is now 1152
-  instead of 2432 the quad is correct by itself and the §26 repair can be
-  narrowed (it is a broad rectangle-UV heuristic today).
-- Also **not yet built**: the system switches (§4.17). `F1` should open the
+- `tests/smoke.sh` (4700 presents, dummy audio): **PASS** (last full run
+  before this session's changes; the 4700 smoke after them is still pending).
+- **Reaches Stage 01** (§29): with `OTOMEDIUS_EMPTY_ROOT=1` and the cabinet
+  auto-input (`AUTOCOIN=1 AUTOSTART=1`) the game leaves the attract at ~present
+  6840, loads `Stage01.pak`, `stage1.xwb` and both boss `.xwb`, and draws stage
+  models. No heap errors on that path.
+- Open: the software rasteriser does ~11 fps with `px≈1.5M` per frame (§29.3);
+  two `xof 0303txt` models are still unparsed; the first rendered attempt
+  aborted on a NULL function pointer (`0x464F73 -> 0x42F5C0 -> 0x43A054`,
+  §29.4) with the old parser; engine material→texture mapping; the replay RNG
+  overlay (`REPLAY RAND ERROR` comes from the `0x405F80` verification of
+  `rand() & 0xF000`, §4.17); long warning text.
+- Fixed and gated this session: `fstp st(i)` (§28.4) — the fast state gate
+  passes and the build with it is the current `out/otomedius-recomp`; the 4700
+  smoke is still pending. `native/x86rt.c` only, no `rc_*.c` regeneration.
+- Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled
   in `platform_sdl.c` and written to status buffer `+0x10` in `avs.c`.
@@ -82,11 +85,15 @@ Always `SDL_AUDIODRIVER=dummy`; one short hypothesis per run; grep the log.
 
 ## Next steps
 
-1. Reduce the post-attract raster cost (find which primitives need full-screen
-   bounds; `OTOMEDIUS_TIMING=1` names the slow presents), then try
-   `OTOMEDIUS_EMPTY_ROOT=1` again and reach gameplay start.
-2. Make the scene walk draw the stage/enemy containers (they are parsed and
-   mapped now; the attract still reports only the player's 6 meshes).
-3. Engine material→texture and material alpha (§14.7).
-4. Replay RNG overlay (compare the CRT `rand` sequence; draw path above).
-5. Long warning text.
+1. Look at the stage: render a frame around present 6500-6900 and check what is
+   missing or misplaced (the `.x` models now load; two text ones do not).
+2. Retest the rendered path for the NULL jump of §29.4 with the fixed parser;
+   if it persists, walk `0x464F73 -> 0x42F5C0 -> 0x43A054` and find which object
+   has the NULL method.
+3. Performance: the rasteriser is the wall (~11 fps, `px≈1.5M`). Incremental
+   edge functions, one reciprocal per triangle, flat/opaque fast path; measure
+   with `OTOMEDIUS_TIMING=1` and the frame stats.
+4. Engine material→texture and material alpha (§14.7).
+5. Replay RNG overlay: make the CRT `rand()` sequence match the one that
+   recorded the attract replay (§4.17).
+6. Long warning text.

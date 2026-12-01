@@ -229,16 +229,17 @@ The network-status banner is gone: the `libbms` HLE now answers
 state machine reaches `[0x5de160]=5` and stops drawing the red
 `ネットワーク接続状況確認中` overlay.
 
-Still open: the `REPLAY RAND ERROR` overlay the game prints in the attract, the
-long warning text, drawing the environment/enemy `.x` models in the scene (the
-per-model store now loads 12 of them; the attract still walks only the player's
-containers), the game's own material/texture mapping instead of the by-name
-heuristic, and the post-attract scene, which submits ~99 large quads per frame
-and is rasteriser-bound. The boot logos and the intro (played when the host
-ffmpeg has WMV3, skipped otherwise) are fixed. The software rasteriser runs at
-~26–36 fps. The detailed state is in [`docs/BOOKLET.md`](docs/BOOKLET.md)
-(§23–§28); the ready-to-paste next-session prompt is
-[`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md).
+The port reaches **Stage 01**: with the cabinet auto-input the game leaves the
+attract, loads `Stage01.pak`, the stage music and the boss banks, and draws the
+stage models. Still open: the software rasteriser is the wall (~11 fps, 1.5M
+pixels per frame), the first rendered stage attempt aborted once on a NULL
+function pointer, two `xof 0303txt` models are still unparsed, plus the
+`REPLAY RAND ERROR` overlay (the game's replay verification of `rand()`), the
+long warning text and the game's own material/texture mapping instead of the
+by-name heuristic. The boot logos and the intro (played when the host ffmpeg
+has WMV3, skipped otherwise) are fixed. Detailed state in
+[`docs/BOOKLET.md`](docs/BOOKLET.md) (§28–§29); the ready-to-paste next-session
+prompt is [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md).
 
 ## Requirements
 

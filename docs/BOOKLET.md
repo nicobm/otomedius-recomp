@@ -8,13 +8,13 @@
 >
 > **Current state:** the port boots end to end (Konami logo → eAMUSE logo →
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
-> model is drawn and textured, and the 2D HUD works. The intro plays when the
-> host `ffmpeg` has WMV3 and is skipped otherwise, with its audio on the same
-> SDL stream as the game mixer. Open work: the post-attract scene is
-> rasteriser-bound (~99 `DrawPrimitiveUP` per frame) and gameplay start has not
-> been reached, then the engine material→texture mapping, the stage/enemy `.x`
-> models in the scene, the replay RNG overlay and the long warning text. Read
-> **§16** for the port status and **§28** for the latest session.
+> model is drawn and textured, and the 2D HUD works. With the cabinet
+> auto-input the game leaves the attract and loads **Stage 01** (§29). Open
+> work: the stage runs at ~11 fps in the software rasteriser, two text `.x`
+> images are still unparsed, and the rendered path aborted once on a NULL
+> function pointer. Then the engine material→texture mapping, the replay RNG
+> overlay and the long warning text. Read **§16** for the port status and
+> **§29** for the latest session.
 
 ## How to use this document (agents)
 
@@ -22,7 +22,7 @@ This booklet is the canonical, cumulative engineering log, so it is large on
 purpose. **Do not read it end to end.**
 
 1. Read §0 (session protocol), §16 (port status) and the latest session
-   section (§28).
+   section (§29).
 2. Jump to a subsystem with the index below. `grep -n '^## ' docs/BOOKLET.md`
    prints the same list with current line numbers.
 3. Keep `docs/HANDOVER_PROMPT.md` short: it is the plan for the next session,
@@ -52,6 +52,7 @@ purpose. **Do not read it end to end.**
 | 26 | Session 2026-12-01: Konami logo distortion | 2D quad repair; x87 leak |
 | 27 | Session 2026-12-01: intro without WMV3 | skip movie; optional decoder |
 | 28 | Session 2026-12-01: boot status and the x87 stack | `fstp st(i)` fix; post-attract raster |
+| 29 | Session 2026-12-01: Stage 01 | stage loads; `.x` parser fixed; 11 fps |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -3611,3 +3612,58 @@ that); recompile `x86rt.o` and relink.
 
 **Pending:** the fast state gate and the closing 4700-present smoke on an idle
 machine, since this changes x87 math the game executes 99 times.
+
+---
+
+## 29. Session 2026-12-01: Stage 01
+
+### 29.1 The game starts
+
+`OTOMEDIUS_EMPTY_ROOT=1` plus the cabinet auto-input (`OTOMEDIUS_AUTOCOIN=1
+OTOMEDIUS_AUTOSTART=1`, which wait for `CDemoPlayMan` state 5) takes the game
+out of the attract.  At about present 6840 it opens `Data/Stage01.pak`
+(10.7 MB), `Data/Stage01Snd.pak`, `Data/stage1.xwb`, `Data/mid_boss1.xwb` and
+`Data/big_boss1.xwb`, and creates the stage fonts.  No heap errors, no
+`mask220` poisoning, and `model=6/79` in the frame stats: stage and player
+models are being drawn.
+
+The state gate (`OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
+OTOMEDIUS_QUIT_STATE_HOLD=400`) still passes after the `fstp st(i)` fix (§28.4),
+and with the auto-input the same no-render run reaches present 6960 in 65 s.
+
+### 29.2 The `.x` parser was dropping every stage model
+
+The stage run logged `xmodel: unexpected token` and `xmodel: too many frames`
+and discarded those images.  `Stage01.bin` (extracted with `cabextract`) holds
+192 binary `.x` images; linking `native/xmodel.c` into a 40-line harness — no
+game, no render — reproduced the same errors at the same offsets, so the parser
+can be iterated offline.
+
+* `is_inline()` is a whitelist and **`IndexedColor` was missing**.  It is a
+  DWORD index plus a `ColorRGBA`, which is exactly what `MeshVertexColors`
+  stores per vertex; read as a nested object it consumed nothing and desynced
+  the stream (157 of 192 images).
+* Four skeleton images have **340-frame** trees and `XM_MAX_FRAMES` was 128.
+
+Both fixed, the harness parses **190/192**; the two left are `xof 0303txt`
+(text) images, which the binary-only parser rejects on purpose.
+
+### 29.3 Performance is now the wall
+
+A rendered run reaches present 4320 in 6m20s (~11 fps).  The stats explain it:
+`px≈1.5M` per frame — more than the 1280x1024 framebuffer, i.e. overdraw — and
+the rasteriser computes three cross products, a perspective divide and a
+texture sample per pixel in scalar float.  The 2D draw union bbox is enormous
+(`(-90456,0)-(90912,215744)`), so some submitted geometry is far off-screen;
+`draw_tri()` clamps the scan to the framebuffer, so those triangles are cheap,
+but the count is still high.  Next levers, in order: incremental edge functions
+and one reciprocal per triangle instead of per-pixel divides, an opaque/flat
+fast path, and only then an internal resolution scale.
+
+### 29.4 A NULL jump in the rendered path
+
+The first rendered attempt (with the broken parser) aborted after present 6480:
+`x86: no recompiled code at 00000000 (eip=00000000)`, called from the chain
+`0x464F73 -> 0x42F5C0 -> 0x43A054`.  A function pointer was NULL, most likely a
+scene object built around an unparsed model.  Needs a retest with the parser
+fixed before deciding.
