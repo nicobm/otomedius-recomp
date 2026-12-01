@@ -250,8 +250,10 @@ Native build:
 - `cc`, `pkg-config`, `python3` and the **capstone** Python module, plus the
   SDL3 and FreeType development headers. `build-game-native.sh` prints the
   command for your distribution if something is missing; on Fedora, when run
-  in a terminal, it installs the missing build packages itself with
-  `sudo dnf install` (sudo asks for your password). The packages are:
+  in a terminal, it installs the missing build packages itself. In a graphical
+  session it uses `pkexec`, so GNOME's polkit dialog asks for the password;
+  otherwise sudo prompts in the terminal (`OTOMEDIUS_TERMINAL_SUDO=1` forces
+  the terminal prompt). The packages are:
 
   | Distribution | Packages |
   |---|---|

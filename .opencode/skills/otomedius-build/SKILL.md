@@ -44,10 +44,11 @@ RPM Fusion one (play). WMV3/VC-1 may carry patent terms.
 
 It checks the dump hash, regenerates `recomp/gen`, compiles `native/` and
 `rc_*.c`, and links `out/otomedius-recomp`. On Fedora, when the build packages
-are missing and the script runs in a terminal, it installs them with
-`sudo dnf install` (sudo asks for the password); a non-interactive run prints
-the command instead. Use the manual steps below only when iterating on a
-single file.
+are missing and the script runs in a terminal, it installs them. In a graphical
+session it uses `pkexec`, so the password is entered in GNOME's polkit dialog;
+otherwise sudo prompts in the terminal (`OTOMEDIUS_TERMINAL_SUDO=1` forces
+that). A non-interactive run prints the command instead. Use the manual steps
+below only when iterating on a single file.
 
 ## Compile and link (native, fast path)
 

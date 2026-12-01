@@ -27,6 +27,21 @@ BIN="$OUT/otomedius-recomp"
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# Root operations.  In a graphical session use pkexec so GNOME's polkit dialog
+# asks for the password; otherwise fall back to sudo in the terminal.
+# OTOMEDIUS_TERMINAL_SUDO=1 forces the terminal prompt.
+graphical_session() {
+    [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]
+}
+as_root() {
+    if [ -z "${OTOMEDIUS_TERMINAL_SUDO:-}" ] && graphical_session &&
+       command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    else
+        sudo "$@"
+    fi
+}
+
 # Print the native build packages for the detected distribution.
 print_install_hint() {
     if command -v dnf >/dev/null 2>&1; then
@@ -73,8 +88,8 @@ fi
 python3 -c 'import capstone' 2>/dev/null || deps="$deps python3-capstone"
 if [ -n "$deps" ] && command -v dnf >/dev/null 2>&1 && [ -t 0 ]; then
     echo "Missing build packages:$deps"
-    echo "Running: sudo dnf install -y$deps"
-    if sudo dnf install -y $deps; then
+    echo "Running: dnf install -y$deps"
+    if as_root dnf install -y $deps; then
         deps=""
     fi
 fi
@@ -111,13 +126,13 @@ if [ "$wmv3" = 0 ]; then
             case "$ffchoice" in
                 1)
                     command -v ffmpeg >/dev/null 2>&1 ||
-                        sudo dnf install -y ffmpeg-free
+                    as_root dnf install -y ffmpeg-free
                     ;;
                 2)
-                    sudo dnf install -y \
+                    as_root dnf install -y \
                         "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" ||
                         true
-                    sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing || true
+                    as_root dnf swap -y ffmpeg-free ffmpeg --allowerasing || true
                     ;;
                 *)  echo "Keeping the intro skipped." ;;
             esac
@@ -125,28 +140,28 @@ if [ "$wmv3" = 0 ]; then
             printf 'Install ffmpeg (includes WMV3)? [y/N] '
             read -r ffchoice || ffchoice=""
             case "$ffchoice" in
-                y|Y) sudo apt install -y ffmpeg ;;
+                y|Y) as_root apt install -y ffmpeg ;;
                 *)  echo "Keeping the intro skipped." ;;
             esac
         elif command -v pacman >/dev/null 2>&1; then
             printf 'Install ffmpeg (includes WMV3)? [y/N] '
             read -r ffchoice || ffchoice=""
             case "$ffchoice" in
-                y|Y) sudo pacman -S --noconfirm ffmpeg ;;
+                y|Y) as_root pacman -S --noconfirm ffmpeg ;;
                 *)  echo "Keeping the intro skipped." ;;
             esac
         elif command -v zypper >/dev/null 2>&1; then
             printf 'Install ffmpeg? (the Packman repo has the full one) [y/N] '
             read -r ffchoice || ffchoice=""
             case "$ffchoice" in
-                y|Y) sudo zypper --non-interactive install ffmpeg ;;
+                y|Y) as_root zypper --non-interactive install ffmpeg ;;
                 *)  echo "Keeping the intro skipped." ;;
             esac
         elif command -v apk >/dev/null 2>&1; then
             printf 'Install ffmpeg (includes WMV3)? [y/N] '
             read -r ffchoice || ffchoice=""
             case "$ffchoice" in
-                y|Y) sudo apk add ffmpeg ;;
+                y|Y) as_root apk add ffmpeg ;;
                 *)  echo "Keeping the intro skipped." ;;
             esac
         else
