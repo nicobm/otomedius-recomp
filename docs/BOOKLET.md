@@ -10,8 +10,8 @@
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§19 are
-> contributions and earlier sessions, and **§20** is the latest session log.
+> the long warning text. Read **§16** for the port status; §17–§20 are
+> contributions and earlier sessions, and **§21** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -40,6 +40,7 @@ purpose. **Do not read it end to end.**
 | 18 | Virtual e-Amusement card (2026-11-21 contribution) | Card HLE and `OTOMEDIUS_CARD` |
 | 19 | Session 2026-12-01: clean-dump boot | `otomedius.ini`/`oto.ini` alias |
 | 20 | Session 2026-12-01: per-model `.x` store | Stage/enemy models load; containers |
+| 21 | Session 2026-12-01: Wayland-only sandbox | No X11; Vulkan bare metal / virgl in Boxes |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -109,7 +110,7 @@ Las secciones de sesión son acumulativas: la última manda sobre las anteriores
 |---|---|
 | Host / target OS | Linux **x86-64 only** (no Windows, no macOS, no 32-bit build) |
 | Delivery | Flatpak, runtime `org.freedesktop.Platform//26.08`, SDK `org.freedesktop.Sdk//26.08` |
-| Display | Wayland native (`--socket=wayland`), XWayland fallback (`--socket=fallback-x11`) |
+| Display | Wayland only (`--socket=wayland`, no X11/XWayland); the launcher sets `SDL_VIDEODRIVER=wayland` |
 | Sandbox | `--socket=pulseaudio --device=dri --device=input --nofilesystem=home --nofilesystem=host --unshare=network` (**`--share=ipc` intentionally removed**) |
 | UI / GPU | **SDL3 3.4.20** (built as a Flatpak module from upstream tarball, sha256 `f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f`), renderer in use: OpenGL (`platform: opengl renderer`) |
 | Recompiler deps | Python 3 + **capstone 5.0.9** (wheel `capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`, sha256 `273fd8d747d2e35c88f91450be51a603ecfaafb00d96d9f315dcb8689c86193e`, fetched by the wrapper into `flatpak/wheels/`, gitignored) |
@@ -2949,3 +2950,63 @@ hierarchy for the player's `.x` (the `p02_*` names); every other model returned
    the root returned to the game, so check `0x415810` / `0x416220` and why only
    the player's six containers reach the draw.
 2. Then the engine material→texture mapping (§14.7) and material alpha.
+
+---
+
+## 21. Session 2026-12-01: Wayland-only sandbox and presentation backend
+
+### 21.1 Wayland only
+
+- The manifest no longer requests `--socket=fallback-x11`: the sandbox exposes
+  only the Wayland socket, with no X11/XWayland path.
+- The launcher exports `SDL_VIDEODRIVER=wayland`, so a missing Wayland session
+  fails loudly instead of silently falling back to another video backend.
+- `README.md` and `FLATPAK.md` now require Wayland and no longer document X11.
+
+### 21.2 Presentation backend
+
+The game rasterises in software; SDL only presents the finished frame. The
+backend is chosen before `SDL_CreateRenderer`:
+
+- **Bare metal**: request the Vulkan renderer
+  (`SDL_HINT_RENDER_DRIVER=vulkan`).
+- **GNOME Boxes / QEMU-KVM** (virtio-gpu + virgl): request OpenGL. Detection
+  reads `/sys/class/dmi/id/{sys_vendor,product_name,board_vendor}` for
+  QEMU/KVM/VirtualBox/VMware/... and falls back to the `hypervisor` flag in
+  `/proc/cpuinfo`. This host reports `QEMU` + `Standard PC (Q35 + ICH9)` +
+  `hypervisor`, and `/dev/dri/card0`.
+- `OTOMEDIUS_RENDERER=vulkan|opengl` overrides the choice.
+- If the requested backend is unavailable, the hint is reset and SDL picks
+  another driver, so a VM without virgl still starts.
+
+### 21.3 Build script: no Toolbx
+
+`build-game-flatpak.sh` no longer creates or enters a toolbox and no longer
+installs packages. It requires `flatpak` and `flatpak-builder`, prints the
+per-distribution install command when they are missing, and exits. Fedora
+Atomic users prepare a toolbox themselves and run the script inside it.
+`OTOMEDIUS_TOOLBOX` / `OTOMEDIUS_IN_TOOLBOX` are gone.
+
+### 21.4 Verified
+
+- `sh -n build-game-flatpak.sh`, `sh -n flatpak/otomedius-recomp-launch` and
+  the manifest JSON all parse.
+- Offscreen run (120 presents): exit 0, log
+  `platform: opengl renderer (requested opengl, VM)` — the QEMU detection
+  picked OpenGL as intended.
+- The offscreen driver has no Vulkan; on bare metal the same code requests
+  `vulkan` and falls back only if the driver is missing.
+- `tests/smoke.sh` (4700 presents): **PASS**, exit 0, `DEMO state=5`,
+  `mask220=00000000`, with `platform: opengl renderer (requested opengl, VM)`
+  in this Boxes VM.
+
+### 21.5 Files
+
+| File | Change |
+|---|---|
+| `io.github.nicobm.OtomediusRecomp.json` | removed `--socket=fallback-x11` |
+| `flatpak/otomedius-recomp-launch` | `SDL_VIDEODRIVER=wayland` |
+| `native/platform_sdl.c` | VM detection + Vulkan/OpenGL selection + fallback |
+| `build-game-flatpak.sh` | removed Toolbx automation and host installs |
+| `README.md`, `FLATPAK.md`, `docs/HANDOVER_PROMPT.md` | Wayland-only requirements, no Toolbx |
+| `docs/BOOKLET.md` | this section |

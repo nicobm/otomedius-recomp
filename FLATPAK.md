@@ -2,31 +2,21 @@
 
 `build-game-flatpak.sh` is the only supported way to build the game. It needs
 `flatpak`, `flatpak-builder`, `python3` and `curl` (or `wget`), plus your own
-copy of the Otomedius dump. On Fedora Atomic the script uses Toolbx
-automatically.
+copy of the Otomedius dump. It never installs packages on the host and never
+uses Toolbx.
 
 ## Prerequisites
 
-- A Flatpak host with Toolbx on Fedora Atomic (Silverblue, Bazzite, ...).
-  `build-game-flatpak.sh` re-executes itself inside a toolbox container named
-  `otomedius-recomp`, creating it if needed. The first create downloads the
-  Fedora toolbox image automatically (`toolbox --assumeyes create`), and inside
-  the container the script installs `flatpak` and `flatpak-builder` with `dnf`
-  if they are missing. Use `OTOMEDIUS_TOOLBOX=name` to choose another
-  container, or enter one yourself with `toolbox enter` and run the script
-  there.
+- `flatpak` and `flatpak-builder` installed on the host. If they are missing,
+  the script prints the package-manager command for the detected distribution
+  and exits.
 
-  On systems without Toolbx (Debian, Arch, Alpine, plain Fedora, ...) the
-  script does not install anything on the host: it prints the package-manager
-  command for the detected distribution (`apt`, `dnf`, `pacman`, `zypper`,
-  `apk`, `rpm-ostree`, ...).
-
-  To do it by hand instead:
+  On Fedora Atomic (Silverblue, Bazzite, ...) `flatpak-builder` cannot be
+  layered with dnf. Prepare a toolbox yourself and run the script inside it:
 
   ```sh
   toolbox create --assumeyes --container otomedius-recomp
   toolbox enter --container otomedius-recomp
-  # inside the toolbox, if needed:
   sudo dnf install flatpak flatpak-builder
   ```
 
@@ -49,7 +39,7 @@ automatically.
 - `curl` or `wget` for the first build: the script downloads the capstone
   wheel into `flatpak/wheels/`. No source snapshot is needed.
 
-## Packages per distribution (without Toolbx)
+## Packages per distribution
 
 | Distribution | Command |
 |---|---|
@@ -62,7 +52,7 @@ automatically.
 
 ## Build
 
-From the repository root (the script enters the toolbox itself):
+From the repository root:
 
 ```sh
 ./build-game-flatpak.sh
@@ -156,18 +146,19 @@ The manifest uses only these permissions:
 ```json
 "finish-args": [
     "--socket=wayland",
-    "--socket=fallback-x11",
     "--socket=pulseaudio",
     "--device=dri",
     "--device=input",
-    "--share=ipc",
     "--nofilesystem=home",
     "--nofilesystem=host",
     "--unshare=network"
 ]
 ```
 
-* **Display**: native Wayland, with XWayland as a fallback.
+* **Display**: **Wayland only**. There is no X11 socket and no XWayland
+  fallback; the launcher sets `SDL_VIDEODRIVER=wayland`.
+* **Presentation backend**: Vulkan on bare metal, OpenGL (virgl) inside a
+  GNOME Boxes/QEMU VM; `OTOMEDIUS_RENDERER` overrides it.
 * **GPU**: the DRM device only.
 * **Input**: `/dev/input` (gamepads, keyboards).
 * **Audio**: the PulseAudio socket.

@@ -164,9 +164,13 @@ ready-to-paste next-session prompt is
 
 ## Requirements
 
-- Linux with Flatpak (Wayland recommended; X11/XWayland works through
-  `fallback-x11`). On Fedora Atomic (Silverblue, Bazzite) Toolbx is used
-  automatically.
+- Linux with **Wayland** and Flatpak. The sandbox exposes only the Wayland
+  socket: there is no X11/XWayland fallback.
+- `flatpak-builder` on the host (for example
+  `sudo dnf install flatpak flatpak-builder` on Fedora). The build script does
+  not install packages and does not use Toolbx: if something is missing it
+  prints the command for your distribution. On Fedora Atomic, prepare a toolbox
+  yourself and run the script inside it.
 - Your own copy of the Otomedius arcade dump: a `.zip`, `.rar` or `.7z`
   archive, or the extracted folder with `otomedius.exe` and `Data/`. Reading
   RAR/7z needs `bsdtar`, `unrar` or `7z`; ZIP needs nothing extra.
@@ -201,11 +205,10 @@ dump is not copied again on every build. Pass another dump or delete
 
 The script:
 
-1. on Fedora Atomic re-executes itself inside the `otomedius-recomp` toolbox
-   container, creating it if needed and installing `flatpak-builder` there;
-   elsewhere it detects missing `flatpak` / `flatpak-builder` and prints the
-   install command for your distribution (Fedora, Debian/Ubuntu, Arch,
-   openSUSE, …);
+1. checks for `flatpak` and `flatpak-builder` and, if they are missing, prints
+   the install command for your distribution (Fedora, Debian/Ubuntu, Arch,
+   openSUSE, …) and exits; it never installs packages on the host and never
+   uses Toolbx;
 2. finds the dump and verifies `otomedius.exe` and `Data/` (SHA-256 against
    `recomp/exe.sha256`);
 3. installs the Freedesktop runtime **and SDK 26.08** if they are missing;
@@ -323,6 +326,7 @@ AZERTY, QWERTZ and other layouts.
 | `OTOMEDIUS_BEZEL=0` | disable the cabinet artwork |
 | `OTOMEDIUS_WINDOWED=1` | start in a window instead of fullscreen |
 | `OTOMEDIUS_WINDOW_SIZE=WxH` | windowed size (default 1366x768; tests use e.g. `800x450`) |
+| `OTOMEDIUS_RENDERER=vulkan\|opengl` | force the SDL presentation backend (default: Vulkan on bare metal, OpenGL/virgl in a GNOME Boxes/QEMU VM) |
 | `OTOMEDIUS_FULLSCREEN=1` | force fullscreen when there is no bezel |
 | `OTOMEDIUS_MOVIE=1` | create the game's movie-player manager and show the intro video |
 | `OTOMEDIUS_MOVIE_PREVIEW=1` | play the intro video on top of the frame, without the game's manager |

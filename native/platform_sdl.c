@@ -2,8 +2,8 @@
  *
  * The window is created on first use.  The picture is composed on a 32-bit
  * ARGB software surface that the renderer draws into and that is uploaded to
- * a streaming texture once per frame, so the game works the same on Wayland,
- * X11/XWayland and the dummy driver used by the test harness.
+ * a streaming texture once per frame, so the game works the same on Wayland
+ * and on the offscreen/dummy drivers used by the test harness.
  *
  * Bezel: when the game directory ships a bezel.png (the arcade cabinet art,
  * 1920x1080 in this dump) the window is sized to the artwork, the game frame
@@ -324,10 +324,55 @@ void platform_set_size(int w, int h)
     }
 }
 
+/* Bare metal presents through Vulkan.  GNOME Boxes is QEMU/KVM with
+ * virtio-gpu, where virgl exposes OpenGL but Vulkan may be missing (or only
+ * available through Venus), so pick OpenGL there.  OTOMEDIUS_RENDERER
+ * overrides the choice ("vulkan", "opengl", or any other SDL driver). */
+static int running_in_vm(void)
+{
+    static int cached = -1;
+    static const char *const dmi[] = {
+        "/sys/class/dmi/id/sys_vendor",
+        "/sys/class/dmi/id/product_name",
+        "/sys/class/dmi/id/board_vendor",
+    };
+    if (cached >= 0)
+        return cached;
+    cached = 0;
+    for (unsigned i = 0; i < sizeof dmi / sizeof dmi[0] && !cached; i++) {
+        FILE *f = fopen(dmi[i], "r");
+        char buf[128];
+        if (!f)
+            continue;
+        if (fgets(buf, sizeof buf, f) &&
+            (strcasestr(buf, "qemu") || strcasestr(buf, "kvm") ||
+             strcasestr(buf, "virtualbox") || strcasestr(buf, "vmware") ||
+             strcasestr(buf, "innotek") || strcasestr(buf, "bhyve") ||
+             strcasestr(buf, "xen") || strcasestr(buf, "parallels")))
+            cached = 1;
+        fclose(f);
+    }
+    if (!cached) {
+        FILE *f = fopen("/proc/cpuinfo", "r");
+        if (f) {
+            char buf[256];
+            while (fgets(buf, sizeof buf, f))
+                if (strstr(buf, "hypervisor")) {
+                    cached = 1;
+                    break;
+                }
+            fclose(f);
+        }
+    }
+    return cached;
+}
+
 int platform_init(void)
 {
     const char *bezel_path;
     const char *ws;
+    const char *renderer;
+    int vm;
     SDL_Surface *bezel_surface = NULL;
     int win_w = 1366, win_h = 768;      /* windowed size (16:9) */
 
@@ -362,7 +407,20 @@ int platform_init(void)
         SDL_Quit();
         return -1;
     }
+    renderer = getenv("OTOMEDIUS_RENDERER");
+    vm = running_in_vm();
+    if (!renderer || !*renderer)
+        renderer = vm ? "opengl" : "vulkan";
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, renderer);
     g_ren = SDL_CreateRenderer(g_win, NULL);
+    if (!g_ren) {
+        /* The requested backend is unavailable (a VM without virgl, a host
+         * without a Vulkan driver): let SDL choose any other one. */
+        log_printf("platform: renderer %s unavailable (%s), using SDL's choice",
+                   renderer, SDL_GetError());
+        SDL_ResetHint(SDL_HINT_RENDER_DRIVER);
+        g_ren = SDL_CreateRenderer(g_win, NULL);
+    }
     if (!g_ren) {
         fprintf(stderr, "platform: SDL_CreateRenderer failed: %s\n", SDL_GetError());
         SDL_DestroyWindow(g_win);
@@ -389,8 +447,8 @@ int platform_init(void)
     g_fb_w = 0;          /* the streaming texture follows render_framebuffer() */
     g_fb_h = 0;
     g_ready = 1;
-    log_printf("platform: %s renderer%s%s, window %dx%d",
-               SDL_GetRendererName(g_ren),
+    log_printf("platform: %s renderer (requested %s%s)%s%s, window %dx%d",
+               SDL_GetRendererName(g_ren), renderer, vm ? ", VM" : "",
                g_bezel ? ", bezel active" : "",
                g_fullscreen ? ", fullscreen" : "", win_w, win_h);
     return 0;

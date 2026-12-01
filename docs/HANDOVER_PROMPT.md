@@ -21,10 +21,10 @@ the index, then §0, §16 and the latest session §19). Repo:
 ## Build (local; the game is small, keep builds cheap)
 
 The dump is found automatically by `python3 tools/find_game.py` (XDG
-Downloads/Documents, localized names included). If the host has no compiler,
-use a container: `toolbox create --assumeyes --container otomedius-build` and
-`toolbox run --container otomedius-build -- sudo dnf install -y gcc
-pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone`.
+Downloads/Documents, localized names included). The host is Fedora Workstation
+with the native toolchain: ask the user to install anything missing with
+`sudo dnf install` (gcc, pkgconf-pkg-config, SDL3-devel, freetype-devel,
+python3-capstone). Do not use toolbox or containers.
 
 Generate (`recomp/gen`) and compile with the three `build-commands` of
 `io.github.nicobm.OtomediusRecomp.json`. Full tree: ~5k functions, 42
@@ -35,8 +35,7 @@ the full tree). Regenerate `rc_*.c` only if `native/x86rt.h` changes.
 Smoke test:
 
 ```sh
-toolbox run --container otomedius-build -- env \
-  OTOMEDIUS_BIN=../.work/obj/otomedius-recomp OTOMEDIUS_DIR=../.work/oto \
+OTOMEDIUS_BIN=../.work/obj/otomedius-recomp OTOMEDIUS_DIR=../.work/oto \
   OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log sh tests/smoke.sh
 ```
 

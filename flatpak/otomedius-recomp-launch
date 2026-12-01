@@ -36,4 +36,9 @@ if [ -d "$CODECS" ]; then
     export LD_LIBRARY_PATH
 fi
 
+# Wayland only: the sandbox has no X11 socket, and this makes SDL fail loudly
+# instead of silently trying another video backend.
+SDL_VIDEODRIVER=wayland
+export SDL_VIDEODRIVER
+
 exec /app/bin/otomedius-recomp "$GAME_DIR"
