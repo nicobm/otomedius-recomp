@@ -15,6 +15,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
 
 static int g_width = 1280, g_height = 1024;
 static uint32_t g_clear = 0xFF000000u;
@@ -1561,6 +1562,22 @@ static void test_3d_draw(void)
 
 void render_present(void)
 {
+    /* OTOMEDIUS_TIMING=1: log the frames that take more than 100 ms, with the
+     * draws submitted for that frame.  It catches a scene that becomes
+     * rasteriser-bound without needing a long run. */
+    {
+        static double last_ms;
+        struct timespec ts;
+        double t, dt;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        t = (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+        dt = last_ms > 0.0 ? t - last_ms : 0.0;
+        last_ms = t;
+        if (dt > 100.0 && getenv("OTOMEDIUS_TIMING"))
+            fprintf(stderr, "render: slow frame %u: %.0f ms (up=%u verts=%u "
+                    "px=%lu)\n", g_stat.presents, dt, g_stat.draw_ups,
+                    g_stat.verts, g_stat.px);
+    }
     /* OTOMEDIUS_QUIT_STATE=n (+ OTOMEDIUS_QUIT_STATE_HOLD=frames) quits a few
      * presents after CDemoPlayMan reaches state n.  Tests use it instead of a
      * fixed present count: with OTOMEDIUS_NORENDER the loop can outrun the

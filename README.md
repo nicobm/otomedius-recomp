@@ -83,7 +83,7 @@ graphics 2D   [██████████████████░░]  90
 3D models     [██████████████░░░░░░]  70%   player textured; stage/enemies pending
 audio/video   [████████████████████] 100%   dsound mixer, WMV3 + WMAv2
 boot/attract  [████████████████████] 100%   logo -> title -> attract (state 5)
-gameplay      [██████████░░░░░░░░░░]  50%   heap + Title.bin fixed; transition loop at ~4200
+gameplay      [██████████░░░░░░░░░░]  50%   heap + Title.bin fixed; post-attract scene is raster-bound
 performance   [████████░░░░░░░░░░░░]  40%   ~25 fps software rasteriser
 packaging     [████████████████████] 100%   native build + optional Flatpak
 ```
@@ -108,7 +108,7 @@ packaging     [████████████████████] 100
 - [x] Cabinet inputs and coins
 - [x] Virtual e-Amusement card
 - [ ] Draw the stage/enemy containers in the scene (parsed and stored today)
-- [ ] Start gameplay after the attract (heap fixed and `Title.bin` loads; the transition loop at ~4200 is the next blocker)
+- [ ] Start gameplay after the attract (heap fixed and `Title.bin` loads; the post-attract scene is rasteriser-bound at ~4200)
 - [ ] Engine material-to-texture mapping (by-name heuristic today)
 - [ ] Replay RNG overlay (`REPLAY RAND ERROR`)
 - [ ] Long warning text and boot logos
@@ -429,6 +429,7 @@ AZERTY, QWERTZ and other layouts.
 | `OTOMEDIUS_WINDOW_SIZE=WxH` | windowed size (default 1366x768; tests use e.g. `800x450`) |
 | `OTOMEDIUS_RENDERER=vulkan\|opengl` | force the SDL presentation backend (default: Vulkan on bare metal, OpenGL/virgl in a GNOME Boxes/QEMU VM) |
 | `OTOMEDIUS_NORENDER=1` | skip rasterisation and presentation for fast state tests (no pixels) |
+| `OTOMEDIUS_TIMING=1` | log every frame slower than 100 ms with its draw counts |
 | `OTOMEDIUS_FULLSCREEN=1` | force fullscreen when there is no bezel |
 | `OTOMEDIUS_MOVIE=1` | create the game's movie-player manager and show the intro video |
 | `OTOMEDIUS_MOVIE_PREVIEW=1` | play the intro video on top of the frame, without the game's manager |

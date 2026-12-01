@@ -3283,14 +3283,22 @@ With the 512 MiB heap, `Title.bin` loads: **0 `2314`/heap-exhausted** messages,
 and in the opt-in run `mask220` never leaves `00000000`. The 2314 diagnostic
 prints the size and block name (`kernel32`/`BOOTDBG`).
 
-### 25.3 The transition loop is a separate bug
+### 25.3 The transition slowdown is rasteriser-bound
 
 The rendered smoke with `OTOMEDIUS_EMPTY_ROOT=1` still stops at present 4200
-with `DEMO state=5` and no error message. The last dispatch chain is a loop
-through the scene managers (`FUN_00475EC0` at `0x475EC0`, `FUN_00477EA0` at
-`0x477EA0`, `FUN_00474C60`, `FUN_00464E80`). It is not memory and not the
-loader: the heap is clean and `Title.bin` fits. The managers are simply never
-suspended by the old heap error, so the loop is now visible.
+with `DEMO state=5` and no error message; the 900 s timeout dump shows the
+normal manager chain (`FUN_00475EC0` at `0x475EC0`, `FUN_00477EA0` at
+`0x477EA0`, `FUN_00474C60`, `FUN_00464E80`). It is **not** a deadlock and not a
+failed load: the same logic with `OTOMEDIUS_NORENDER=1` reaches 9000 presents
+in 75 s. After the attract transition the scene submits about **99
+DrawPrimitiveUP calls per frame** (against 33 before) with huge bounding boxes,
+and the software rasteriser spends the time clipping/filling them.
+
+`OTOMEDIUS_TIMING=1` now logs every frame slower than 100 ms with its
+`up`/`verts`/`px` counts, so the first slow frame can be identified without a
+long run. The next step is to catch that draw with
+`OTOMEDIUS_DRAWDBG=<present>` and either fix the huge coordinates at the source
+or add a flat/fullscreen fast path.
 
 The default path (empty root off) still has the heap teardown errors that
 suspend the managers, and it keeps the smoke green:
