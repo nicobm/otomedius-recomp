@@ -87,11 +87,12 @@ pkg-config --exists sdl3 || tool_missing "SDL3 development files not found"
 pkg-config --exists freetype2 || tool_missing "FreeType development files not found"
 python3 -c 'import capstone' 2>/dev/null || tool_missing "the capstone Python module is missing"
 
-# The intro movie is WMV3.  Fedora's ffmpeg-free omits that decoder for patent
-# reasons, so the game skips the ~60 s intro automatically when it is missing
-# (no black screen).  A full ffmpeg plays it: the code is open source, but the
-# WMV3/VC-1 codec carries patent terms in some countries, which is why Fedora
-# excludes it.  On Fedora the script offers the choice; both are optional.
+# The intro movie is WMV3.  Some distros ship an ffmpeg without that decoder
+# (Fedora's ffmpeg-free omits it for patent reasons; some openSUSE repos too),
+# so the game skips the ~60 s intro automatically when it is missing (no black
+# screen).  The script detects the decoder, not the distro.  A full ffmpeg
+# plays it: the code is open source, but WMV3/VC-1 carries patent terms in some
+# countries, which is why some distros exclude it.  Installing is optional.
 wmv3=0
 if command -v ffmpeg >/dev/null 2>&1 &&
    ffmpeg -hide_banner -decoders 2>/dev/null | grep -q 'wmv3'; then
@@ -100,28 +101,60 @@ fi
 if [ "$wmv3" = 0 ]; then
     echo ""
     echo "Intro video: WMV3.  Without its decoder the port skips the ~60 s intro."
-    if [ -t 0 ] && command -v dnf >/dev/null 2>&1; then
-        echo "  1) ffmpeg-free (Fedora)      intro skipped            [default]"
-        echo "  2) full ffmpeg (RPM Fusion)  intro plays; WMV3/VC-1 patent terms"
-        printf 'Install an ffmpeg now? [1/2/N] '
-        read -r ffchoice || ffchoice=""
-        case "$ffchoice" in
-            1)
-                command -v ffmpeg >/dev/null 2>&1 ||
-                    sudo dnf install -y ffmpeg-free
-                ;;
-            2)
-                echo "Installing the full ffmpeg from RPM Fusion (open source,"
-                echo "patent-encumbered codec) ..."
-                sudo dnf install -y \
-                    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" ||
-                    true
-                sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing || true
-                ;;
-            *)  echo "Keeping the intro skipped." ;;
-        esac
+    echo "The code is open source, but WMV3/VC-1 may carry patent terms."
+    if [ -t 0 ]; then
+        if command -v dnf >/dev/null 2>&1; then
+            echo "  1) ffmpeg-free (Fedora)      intro skipped            [default]"
+            echo "  2) full ffmpeg (RPM Fusion)  intro plays"
+            printf 'Install an ffmpeg now? [1/2/N] '
+            read -r ffchoice || ffchoice=""
+            case "$ffchoice" in
+                1)
+                    command -v ffmpeg >/dev/null 2>&1 ||
+                        sudo dnf install -y ffmpeg-free
+                    ;;
+                2)
+                    sudo dnf install -y \
+                        "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" ||
+                        true
+                    sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing || true
+                    ;;
+                *)  echo "Keeping the intro skipped." ;;
+            esac
+        elif command -v apt >/dev/null 2>&1 || command -v apt-get >/dev/null 2>&1; then
+            printf 'Install ffmpeg (includes WMV3)? [y/N] '
+            read -r ffchoice || ffchoice=""
+            case "$ffchoice" in
+                y|Y) sudo apt install -y ffmpeg ;;
+                *)  echo "Keeping the intro skipped." ;;
+            esac
+        elif command -v pacman >/dev/null 2>&1; then
+            printf 'Install ffmpeg (includes WMV3)? [y/N] '
+            read -r ffchoice || ffchoice=""
+            case "$ffchoice" in
+                y|Y) sudo pacman -S --noconfirm ffmpeg ;;
+                *)  echo "Keeping the intro skipped." ;;
+            esac
+        elif command -v zypper >/dev/null 2>&1; then
+            printf 'Install ffmpeg? (the Packman repo has the full one) [y/N] '
+            read -r ffchoice || ffchoice=""
+            case "$ffchoice" in
+                y|Y) sudo zypper --non-interactive install ffmpeg ;;
+                *)  echo "Keeping the intro skipped." ;;
+            esac
+        elif command -v apk >/dev/null 2>&1; then
+            printf 'Install ffmpeg (includes WMV3)? [y/N] '
+            read -r ffchoice || ffchoice=""
+            case "$ffchoice" in
+                y|Y) sudo apk add ffmpeg ;;
+                *)  echo "Keeping the intro skipped." ;;
+            esac
+        else
+            echo "  install a full ffmpeg with the WMV3 decoder to play it"
+            echo "  (otherwise the intro is skipped)"
+        fi
     else
-        echo "  (interactive terminal not detected; the intro stays skipped)"
+        echo "  (non-interactive: the intro stays skipped; install a full ffmpeg to play it)"
     fi
 fi
 
