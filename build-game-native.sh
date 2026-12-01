@@ -57,7 +57,27 @@ tool_missing() {
     exit 1
 }
 
-# 1. Toolchain.
+# 1. Toolchain.  On Fedora, install the missing build packages directly:
+#    sudo asks for the password.  Only in an interactive terminal; a
+#    script/agent run gets the printed hint instead.
+deps=""
+command -v cc >/dev/null 2>&1 || deps="$deps gcc"
+command -v pkg-config >/dev/null 2>&1 || deps="$deps pkgconf-pkg-config"
+command -v python3 >/dev/null 2>&1 || deps="$deps python3"
+if command -v pkg-config >/dev/null 2>&1; then
+    pkg-config --exists sdl3 || deps="$deps SDL3-devel"
+    pkg-config --exists freetype2 || deps="$deps freetype-devel"
+else
+    deps="$deps SDL3-devel freetype-devel"
+fi
+python3 -c 'import capstone' 2>/dev/null || deps="$deps python3-capstone"
+if [ -n "$deps" ] && command -v dnf >/dev/null 2>&1 && [ -t 0 ]; then
+    echo "Missing build packages:$deps"
+    echo "Running: sudo dnf install -y$deps"
+    if sudo dnf install -y $deps; then
+        deps=""
+    fi
+fi
 command -v cc >/dev/null 2>&1 || tool_missing "no C compiler"
 command -v pkg-config >/dev/null 2>&1 || tool_missing "no pkg-config"
 command -v python3 >/dev/null 2>&1 || tool_missing "no python3"
@@ -69,32 +89,39 @@ python3 -c 'import capstone' 2>/dev/null || tool_missing "the capstone Python mo
 
 # The intro movie is WMV3.  Fedora's ffmpeg-free omits that decoder for patent
 # reasons, so the game skips the ~60 s intro automatically when it is missing
-# (no black screen).  To actually play it you need a full ffmpeg with wmv3:
-# FFmpeg itself is free software, but the WMV3/VC-1 codec carries patent terms
-# in some countries.  RPM Fusion's ffmpeg enables it; building FFmpeg from
-# source with --enable-decoder=wmv3 is the other option.  Neither is required.
-if ! command -v ffmpeg >/dev/null 2>&1; then
-    echo "note: ffmpeg is not installed; the intro movie will be skipped." >&2
-    if command -v dnf >/dev/null 2>&1; then
-        echo "  base Fedora: sudo dnf install ffmpeg-free   (no WMV3: intro skipped)" >&2
-    elif command -v apt >/dev/null 2>&1 || command -v apt-get >/dev/null 2>&1; then
-        echo "  sudo apt install ffmpeg" >&2
-    elif command -v pacman >/dev/null 2>&1; then
-        echo "  sudo pacman -S ffmpeg" >&2
-    elif command -v zypper >/dev/null 2>&1; then
-        echo "  sudo zypper install ffmpeg" >&2
+# (no black screen).  A full ffmpeg plays it: the code is open source, but the
+# WMV3/VC-1 codec carries patent terms in some countries, which is why Fedora
+# excludes it.  On Fedora the script offers the choice; both are optional.
+wmv3=0
+if command -v ffmpeg >/dev/null 2>&1 &&
+   ffmpeg -hide_banner -decoders 2>/dev/null | grep -q 'wmv3'; then
+    wmv3=1
+fi
+if [ "$wmv3" = 0 ]; then
+    echo ""
+    echo "Intro video: WMV3.  Without its decoder the port skips the ~60 s intro."
+    if [ -t 0 ] && command -v dnf >/dev/null 2>&1; then
+        echo "  1) ffmpeg-free (Fedora)      intro skipped            [default]"
+        echo "  2) full ffmpeg (RPM Fusion)  intro plays; WMV3/VC-1 patent terms"
+        printf 'Install an ffmpeg now? [1/2/N] '
+        read -r ffchoice || ffchoice=""
+        case "$ffchoice" in
+            1)
+                command -v ffmpeg >/dev/null 2>&1 ||
+                    sudo dnf install -y ffmpeg-free
+                ;;
+            2)
+                echo "Installing the full ffmpeg from RPM Fusion (open source,"
+                echo "patent-encumbered codec) ..."
+                sudo dnf install -y \
+                    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" ||
+                    true
+                sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing || true
+                ;;
+            *)  echo "Keeping the intro skipped." ;;
+        esac
     else
-        echo "  install the ffmpeg CLI with your package manager" >&2
-    fi
-elif ! ffmpeg -hide_banner -decoders 2>/dev/null | grep -q 'wmv3'; then
-    echo "note: this ffmpeg has no WMV3 decoder (Fedora ffmpeg-free); the intro" >&2
-    echo "      movie will be skipped.  To play it, install a full ffmpeg.  The" >&2
-    echo "      code is open source, but WMV3/VC-1 carries patent terms in some" >&2
-    echo "      countries; Fedora excludes it for that reason.  Optional:" >&2
-    if command -v dnf >/dev/null 2>&1; then
-        echo "        sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-\$(rpm -E %fedora).noarch.rpm" >&2
-        echo "        sudo dnf swap ffmpeg-free ffmpeg --allowerasing" >&2
-        echo "      (or build FFmpeg from source with --enable-decoder=wmv3)" >&2
+        echo "  (interactive terminal not detected; the intro stays skipped)"
     fi
 fi
 

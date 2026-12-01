@@ -31,9 +31,9 @@ Produces ~5k functions in 42 `rc_*.c` (capstone 5.x). Set
 
 The intro movie is WMV3. If the installed ffmpeg lacks the WMV3 decoder
 (Fedora's ffmpeg-free does, for patent reasons) the port skips the intro
-automatically. A full ffmpeg (RPM Fusion or built from source with
-`--enable-decoder=wmv3`) plays it; it is open source, but the codec carries
-patent terms in some countries. The build script prints the note.
+automatically. On Fedora an interactive build offers the choice between
+ffmpeg-free (intro skipped) and the full ffmpeg from RPM Fusion (intro plays;
+open-source code, WMV3/VC-1 patent terms). Only the free choice is needed.
 
 ## One-shot native build (default)
 
@@ -42,8 +42,11 @@ patent terms in some countries. The build script prints the note.
 ```
 
 It checks the dump hash, regenerates `recomp/gen`, compiles `native/` and
-`rc_*.c`, and links `out/otomedius-recomp`. Use the manual steps below only
-when iterating on a single file.
+`rc_*.c`, and links `out/otomedius-recomp`. On Fedora, when the build packages
+are missing and the script runs in a terminal, it installs them with
+`sudo dnf install` (sudo asks for the password); a non-interactive run prints
+the command instead. Use the manual steps below only when iterating on a
+single file.
 
 ## Compile and link (native, fast path)
 

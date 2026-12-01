@@ -249,7 +249,9 @@ Native build:
   offscreen driver).
 - `cc`, `pkg-config`, `python3` and the **capstone** Python module, plus the
   SDL3 and FreeType development headers. `build-game-native.sh` prints the
-  command for your distribution if something is missing; the packages are:
+  command for your distribution if something is missing; on Fedora, when run
+  in a terminal, it installs the missing build packages itself with
+  `sudo dnf install` (sudo asks for your password). The packages are:
 
   | Distribution | Packages |
   |---|---|
@@ -265,10 +267,9 @@ Native build:
 - `ffmpeg` (the CLI) to play the intro movie (WMV3). Without it, or with
   Fedora's `ffmpeg-free` (no WMV3 decoder, omitted for patent reasons), the
   port **skips the intro automatically** instead of showing ~60 s of black.
-  The full ffmpeg from RPM Fusion (or built from source with
-  `--enable-decoder=wmv3`) enables the video; the code is open source, but
-  WMV3/VC-1 carries patent terms in some countries. It is optional.
-  `build-game-native.sh` prints the commands and this note.
+  On Fedora an interactive `build-game-native.sh` offers the choice:
+  `ffmpeg-free` (intro skipped) or the full `ffmpeg` from RPM Fusion (intro
+  plays; open-source code, WMV3/VC-1 patent terms). Both are optional.
 - Your own copy of the Otomedius dump: a `.zip`, `.rar` or `.7z` archive, or
   the extracted folder with `otomedius.exe` and `Data/`. Reading RAR/7z needs
   `bsdtar`, `unrar` or `7z`; ZIP needs nothing extra.
