@@ -13,6 +13,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 
 static int g_boot_done;
@@ -44,6 +45,22 @@ static void io_update(void) { RET32(0); }
 static void io_begin_get_status(void) { RET32(0); }
 static void io_end_get_status(void) { RET32(0); }
 
+/* AUTOCOIN/AUTOSTART must not fire during the boot sequence: a coin or start
+ * there makes the boot machine restart the intro instead of advancing.  Hold
+ * them until the attract gameplay scene is running (CDemoPlayMan at
+ * 0x5DE258, state byte at +0xA), or until an explicit
+ * OTOMEDIUS_AUTOINPUT_AT=<frame> threshold. */
+static int autoinput_ready(unsigned frame)
+{
+    const char *at = getenv("OTOMEDIUS_AUTOINPUT_AT");
+    uint32_t mgr;
+
+    if (at && *at)
+        return frame >= (unsigned)strtoul(at, NULL, 0);
+    mgr = M32(0x5DE258u);
+    return mgr != 0 && M8(mgr + 0xAu) == 5;
+}
+
 static void io_get_control_status_buffer(void)
 {
     uint32_t buf = arg32(0);
@@ -52,15 +69,18 @@ static void io_get_control_status_buffer(void)
         platform_read_pad(&pad);
         /* Cabinet test hook: OTOMEDIUS_AUTOCOIN=1 pulses the coin line for one
          * frame every 2 s and OTOMEDIUS_AUTOSTART=1 pulses start, so a build
-         * can be driven past the credit/attract screens without a coin mech. */
+         * can be driven past the attract screens without a coin mech.  Both
+         * wait for the attract gameplay scene (see autoinput_ready). */
         static unsigned frame;
         static int autostart;
         const char *ac = getenv("OTOMEDIUS_AUTOCOIN");
         const char *as = getenv("OTOMEDIUS_AUTOSTART");
+        int ready;
         frame++;
-        if (ac && *ac != '0' && (frame % 120) == 60)
+        ready = autoinput_ready(frame);
+        if (ac && *ac != '0' && ready && (frame % 120) == 60)
             pad.coin = 1;
-        if (as && *as != '0') {
+        if (as && *as != '0' && ready) {
             /* press start only while credits are available: the game keeps
              * the credit count at [0x5c30a0]-style globals, so pulse it for a
              * single frame after the coin */

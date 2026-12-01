@@ -30,8 +30,10 @@ user in **Spanish**.
 
 - Build/test output goes to a file. Report exit code, size and at most ~5
   grepped lines; never paste full logs or images.
-- Intermediate runs: `OTOMEDIUS_SMOKE_FRAMES=1200` or `OTOMEDIUS_QUIT_AT=600`.
-  The full 4700 only when closing.
+- Intermediate runs: `OTOMEDIUS_SMOKE_FRAMES=1200`, `OTOMEDIUS_QUIT_AT=600`, or
+  the fast state gate `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
+  OTOMEDIUS_QUIT_STATE_HOLD=400`. The full 4700 rendered smoke only when
+  closing.
 - Read code with `grep -n` + ranges; jump through the BOOKLET index.
 
 ## Rules

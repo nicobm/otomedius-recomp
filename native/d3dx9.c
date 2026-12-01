@@ -1325,6 +1325,7 @@ static uint32_t hle_container(void)
 {
     static uint32_t vt;
     uint32_t c;
+    uint32_t args[2];
     if (!vt) {
         vt = emu_alloc(16);
         M32(vt + 0)  = x86_native_register(hle_mesh_destroy, 1);
@@ -1332,7 +1333,14 @@ static uint32_t hle_container(void)
         M32(vt + 8)  = x86_native_register(hle_mesh_init, 7);
         M32(vt + 12) = x86_native_register(hle_mesh_attach, 1);
     }
-    c = emu_alloc(0x68);
+    /* The game frees the container through its own local heap (FreeLocal at
+     * 0x414460, which expects MallocLocal's 0x18-byte header).  Allocating it
+     * with emu_alloc made that free report 1172-1177 and poison the heap. */
+    args[0] = 0x5E1F28u;                /* the game's local heap descriptor */
+    args[1] = 0x68u;
+    c = x86_call_stdcall(0x4142B0u, args, 2);
+    if (!c)
+        c = emu_alloc(0x68);
     memset(MEM + c, 0, 0x68);
     M32(c) = vt;
     M32(c + 8) = hle_mesh_object();

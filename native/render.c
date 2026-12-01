@@ -87,6 +87,19 @@ static unsigned g_order_from;
 static unsigned g_order_seq;
 static unsigned g_last_model_draws;
 
+/* OTOMEDIUS_NORENDER=1: run the game and its draw submission without touching
+ * the software framebuffer or presenting.  It is for fast logic/state tests;
+ * pixels stay empty, so the closing smoke keeps rendering. */
+static int norender(void)
+{
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("OTOMEDIUS_NORENDER");
+        v = e && *e && *e != '0';
+    }
+    return v;
+}
+
 static int order_on(void)
 {
     return g_orderdbg && g_stat.presents >= g_order_from;
@@ -708,6 +721,8 @@ static void make_svtx(const uint8_t *v, const fvfinfo_t *fi, const float *wvp,
 static void raster_array(svtx_t *vt, uint32_t nverts, uint32_t prim,
                          uint32_t *tex, uint32_t tw, uint32_t th, int depth)
 {
+    if (norender())
+        return;
     if (prim == 4) {
         for (uint32_t i = 0; i + 2 < nverts; i += 3)
             draw_tri(&vt[i], &vt[i + 1], &vt[i + 2], tex, tw, th, depth);
@@ -1546,6 +1561,28 @@ static void test_3d_draw(void)
 
 void render_present(void)
 {
+    /* OTOMEDIUS_QUIT_STATE=n (+ OTOMEDIUS_QUIT_STATE_HOLD=frames) quits a few
+     * presents after CDemoPlayMan reaches state n.  Tests use it instead of a
+     * fixed present count: with OTOMEDIUS_NORENDER the loop can outrun the
+     * wall-clock boot timers, so "present 4700" is no longer "attract". */
+    {
+        const char *qs = getenv("OTOMEDIUS_QUIT_STATE");
+        if (qs && *qs) {
+            const char *qh = getenv("OTOMEDIUS_QUIT_STATE_HOLD");
+            static int hold;
+            uint32_t mgr = M32(0x5DE258u);
+            int st = mgr ? M8(mgr + 0xAu) : -1;
+            int need = (qh && *qh) ? atoi(qh) : 60;
+            if (st != atoi(qs)) {
+                hold = 0;
+            } else if (++hold >= need) {
+                fprintf(stderr, "render: quitting %d presents after DEMO "
+                        "state %s\n", hold, qs);
+                win_request_quit();
+                hold = 0;
+            }
+        }
+    }
     /* Diagnostic: OTOMEDIUS_QUIT_AT=n requests a clean quit at present n, so
      * the shutdown path can be exercised without a window. */
     if (getenv("OTOMEDIUS_QUIT_AT") &&
@@ -1617,7 +1654,8 @@ void render_present(void)
     if (getenv("OTOMEDIUS_SHIP_OVERLAY") && g_fb)
         render_draw_ship(NULL);
 test_done:
-    movie_draw_tick();
+    if (!norender())
+        movie_draw_tick();
     g_stat.presents++;
     if (g_verbose && (g_stat.presents % 120) == 0)
         fprintf(stderr,
@@ -1676,7 +1714,8 @@ test_done:
         if (dump && *dump && hit)
             render_dump_fb(dump);
     }
-    platform_present();
+    if (!norender())
+        platform_present();
 }
 
 void render_clear(int count, uint32_t rects, uint32_t flags, uint32_t color)
@@ -1689,13 +1728,15 @@ void render_clear(int count, uint32_t rects, uint32_t flags, uint32_t color)
                 ++g_order_seq, flags, color, count, g_stat.presents);
     if (flags & 1) {
         g_clear = color & 0x00FFFFFFu;
-        fb_fill(g_clear);
+        if (!norender())
+            fb_fill(g_clear);
     }
-    if ((flags & 2) && g_zbuf) {
+    if ((flags & 2) && g_zbuf && !norender()) {
         for (size_t i = 0, n = (size_t)g_zb_w * g_zb_h; i < n; i++)
             g_zbuf[i] = 1.0f;
     }
-    platform_clear(flags, color);
+    if (!norender())
+        platform_clear(flags, color);
 }
 
 void render_set_viewport(int x, int y, int w, int h)

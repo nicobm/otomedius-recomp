@@ -10,8 +10,8 @@
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§21 are
-> contributions and earlier sessions, and **§22** is the latest session log.
+> the long warning text. Read **§16** for the port status; §17–§22 are
+> contributions and earlier sessions, and **§23** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -42,6 +42,7 @@ purpose. **Do not read it end to end.**
 | 20 | Session 2026-12-01: per-model `.x` store | Stage/enemy models load; containers |
 | 21 | Session 2026-12-01: Wayland-only sandbox | No X11; Vulkan bare metal / virgl in Boxes |
 | 22 | Session 2026-12-01: native build default | `build-game-native.sh`; Flatpak optional |
+| 23 | Session 2026-12-01: fast tests and heap diagnosis | no-render gate; FreeLocal double free |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -3058,3 +3059,80 @@ source on older releases.
 | `.opencode/skills/otomedius-build/SKILL.md` | one-shot native build first |
 | `docs/HANDOVER_PROMPT.md` | native one-shot entry point |
 | `docs/BOOKLET.md` | this section |
+
+---
+
+## 23. Session 2026-12-01: fast state tests and the heap teardown
+
+### 23.1 Fast state gate
+
+The full smoke renders 4700 presents in software at 1280x1024 and takes 3-4
+minutes on this Boxes VM. Two switches make intermediate checks cheap:
+
+- `OTOMEDIUS_NORENDER=1` skips the rasteriser, the clear and the presentation;
+  the game logic and the draw submission still run, so state and counters are
+  valid but the framebuffer is empty.
+- `OTOMEDIUS_QUIT_STATE=n` (+ `OTOMEDIUS_QUIT_STATE_HOLD=frames`, default 60)
+  quits after `CDemoPlayMan` reaches state `n`. With no-render the loop can
+  outrun the wall-clock boot timers, so "present 4700" is no longer "attract";
+  stopping by game state fixes that.
+
+Measured here: 4150 presents in **40 s** and 9000 presents in **72 s**, against
+~3-4 min for the rendered smoke. The ~60 s intro movie is wall-clock and still
+runs. `OTOMEDIUS_NOMOVIE=1` is **not** a shortcut: `AddSourceFilter` fails and
+the game raises an unhandled exception at `0x417584`, so the boot dies.
+
+### 23.2 Mesh containers belong to the game heap
+
+`hle_container()` allocated the container with `emu_alloc`, but the game frees
+it with its own `FreeLocal` (`0x414460`), which expects `MallocLocal`'s 0x18-byte
+header. Those frees reported 1172-1177 and poisoned the local heap. The
+container is now allocated with `MallocLocal(0x5E1F28, 0x68)`; the 1172-1177
+count for an attract run dropped from **20 to 7**.
+
+### 23.3 Remaining blocker: CModel node-array double free
+
+A `BOOTDBG` hook now flags `FreeLocal` calls whose header is not a heap block
+(`BAD FreeLocal(ptr) hdr=... caller=...`). The remaining errors are:
+
+```
+BAD FreeLocal(102f7160) hdr=62c3f3b1 caller=004157ed
+BAD FreeLocal(102f76c0) hdr=6264ef02 caller=004157ed
+BAD FreeLocal(102f7648) hdr=6264ef02 caller=004157ed
+```
+
+`0x4157ED` is inside the model destructor `0x415790`, freeing `[CModel+8]`, the
+node array that `0x415CE0` allocated as `count * 0x70` bytes. The header has
+already been rewritten by a previous free, i.e. the array is freed twice (or a
+shallow copy of the CModel shares it). The corruption then makes `MallocLocal`
+fail (1168) and sets `mask220 = 0xFFFFFFFF`, which suspends every manager
+before a game can start.
+
+Ignoring the 1172-1177 messages in `0x403DB0` was tried and reverted: the heap
+is already corrupt when they arrive, and the following 1168 still poisons the
+mask. The real fix is to find what frees or copies the CModel twice; the
+diagnostic is left in place (`OTOMEDIUS_BOOTDBG=1`).
+
+### 23.4 Progress bars and packages
+
+`README.md` now carries the progress section: translation **95.7 %** (bytes of
+`.text`, from `rc_report.txt`), runtime **16/22 milestones (73 %)** and a
+per-area breakdown. The same session added the per-distribution package table
+for the native build (Fedora, Debian/Ubuntu, Arch, openSUSE, Alpine).
+
+### 23.5 Verified
+
+- Full rendered smoke (4700 presents): **PASS**, exit 0, `DEMO state=5`,
+  `mask220=00000000`, no `no recompiled code`.
+- No-render gates: 4150 presents in 40 s and 9000 in 72 s, exit 0.
+
+### 23.6 Files
+
+| File | Change |
+|---|---|
+| `native/render.c` | `OTOMEDIUS_NORENDER`, `OTOMEDIUS_QUIT_STATE[_HOLD]` |
+| `native/d3dx9.c` | containers allocated with the game's `MallocLocal` |
+| `native/patches.c` | BAD `FreeLocal` diagnostic (BOOTDBG) |
+| `native/avs.c` | `AUTOCOIN/AUTOSTART` wait for the attract (`AUTOINPUT_AT`) |
+| `README.md` | progress bars, fast-test and quit switches |
+| `AGENTS.md`, skill | fast state gate in the context budget |

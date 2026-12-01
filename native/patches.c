@@ -116,6 +116,14 @@ int x86_patch_call(uint32_t addr)
                 fprintf(stderr, "bootdbg: MallocLocal(%u) desc=%08x first=%08x "
                         "name=%08x\n", size, desc, desc ? M32(desc + 4u) : 0,
                         desc ? M32(desc) : 0);
+        } else if (addr == 0x414460u) {
+            /* FreeLocal takes the block in eax and expects MallocLocal's
+             * 0x18-byte header.  Flag the frees that will report 1172-1177. */
+            uint32_t p = cpu->eax;
+            if (p >= 0x18u && (M32(p - 0x18u) & 3u))
+                fprintf(stderr, "bootdbg: [present %u] BAD FreeLocal(%08x) "
+                        "hdr=%08x caller=%08x\n", render_presents(), p,
+                        M32(p - 0x18u), M32(cpu->esp));
         } else if (addr == 0x429210u) {
             fprintf(stderr, "bootdbg: manager ctor this=%08x slot258=%08x\n",
                     cpu->esi, M32(0x5DE258u));

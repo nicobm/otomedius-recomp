@@ -70,6 +70,17 @@ OTOMEDIUS_SMOKE_FRAMES=1200 SDL_AUDIODRIVER=dummy sh tests/smoke.sh
 
 Use 1200 for intermediate checks and 4700 only when closing. Always redirect
 the log to a file and report `rc`, size and a handful of grepped lines.
+`OTOMEDIUS_NORENDER=1` skips rasterisation/presentation for fast state checks;
+the closing smoke must render. A fast state run stops by game state, not by
+present count:
+
+```sh
+OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=400 \
+  SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy ../.work/obj/otomedius-recomp .
+```
+
+The ~60 s intro movie still runs (it is wall-clock); `OTOMEDIUS_NOMOVIE=1`
+crashes the boot, so do not use it.
 
 ## Optional Flatpak (packaging)
 

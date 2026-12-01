@@ -53,6 +53,70 @@ what to do without guessing. The rules live in
 - The GitHub token is never written to a file; the push uses `GIT_ASKPASS` +
   an environment variable.
 
+## Progress
+
+Translation (objective, from `recomp/gen/rc_report.txt`):
+
+```
+translation   [███████████████████░]  95.7%   5022 functions · 381 616 instructions
+```
+
+Runtime (milestone estimate, not a byte metric):
+
+```
+runtime       [███████████████░░░░░]  73%     16 / 22 milestones
+```
+
+Breakdown (same milestone estimate, by area):
+
+```
+core          [████████████████████] 100%   PE loader, recompiler, CPU runtime
+win32         [████████████████████] 100%   kernel32, user32, threads/TLS
+arcade I/O    [██████████████████░░]  90%   libacio/libbms/touchpanel, coins, card
+graphics 2D   [██████████████████░░]  90%   D3D9 device, DDS/DXT decode, HUD
+3D models     [██████████████░░░░░░]  70%   player textured; stage/enemies pending
+audio/video   [████████████████████] 100%   dsound mixer, WMV3 + WMAv2
+boot/attract  [████████████████████] 100%   logo -> title -> attract (state 5)
+gameplay      [████████░░░░░░░░░░░░]  40%   stage start blocked by a heap bug
+performance   [████████░░░░░░░░░░░░]  40%   ~25 fps software rasteriser
+packaging     [████████████████████] 100%   native build + optional Flatpak
+```
+
+<details>
+<summary>Milestones</summary>
+
+- [x] PE loader + emulated 4 GiB address space
+- [x] x86-to-C recompiler (95.7 % of `.text`)
+- [x] CPU runtime (dispatcher, x87, SSE2, string ops)
+- [x] `kernel32` (files, heap, threads, TLS, time, mappings)
+- [x] Konami AVS HLE (`libacio`, `libbms`, `libtouchpanel`)
+- [x] `user32` window + message loop
+- [x] `d3d9` device, caps, objects, transforms
+- [x] `d3dx9` textures, DDS/DXT decode, effect stub
+- [x] `dsound` voices mixed to SDL3
+- [x] DirectShow movie (WMV3 video + WMAv2 audio)
+- [x] FreeType fonts and the game's own atlases
+- [x] 2D renderer and HUD
+- [x] 3D XYZ pipeline and the textured player model
+- [x] Boot/attract state machine
+- [x] Cabinet inputs and coins
+- [x] Virtual e-Amusement card
+- [ ] Draw the stage/enemy containers in the scene (parsed and stored today)
+- [ ] Start gameplay after the attract (local-heap fix under test)
+- [ ] Engine material-to-texture mapping (by-name heuristic today)
+- [ ] Replay RNG overlay (`REPLAY RAND ERROR`)
+- [ ] Long warning text and boot logos
+- [ ] Performance (software rasteriser runs at ~25 fps)
+
+</details>
+
+A full native rebuild takes about two minutes on 12 cores (generation ~57 s
+plus compile ~1 min); the optional Flatpak takes longer. Both bars are updated
+by hand when a session closes: the translation number is bytes of `.text`
+decoded, while the runtime number counts verified milestones (16/22 ≈ 73 %).
+The remaining ~4 % of translation is mostly unhandled mnemonics in CRT/debug
+code, so the remaining work is runtime/HLE, not more decoding.
+
 ## Status
 
 **Work in progress — not playable yet.** What exists today:
@@ -337,11 +401,15 @@ AZERTY, QWERTZ and other layouts.
 | `OTOMEDIUS_WATCHMEM="addr,…"` | dump those globals on every watch hit |
 | `OTOMEDIUS_PEEKARGS=1` | also dump the stack arguments at watch hits |
 | `OTOMEDIUS_DUMP_FB=frame.ppm` | write one software frame (headless verification); Esc/window close also writes `frame.ppm.quit` |
+| `OTOMEDIUS_QUIT_AT=n` | request a clean quit at present `n` (test harness) |
+| `OTOMEDIUS_QUIT_STATE=n` | quit `OTOMEDIUS_QUIT_STATE_HOLD` presents (default 60) after `CDemoPlayMan` reaches state `n` |
 | `OTOMEDIUS_DUMP_AT=n` | which frame to dump (default 200) |
 | `OTOMEDIUS_TEST_QUAD=1\|2` | renderer self-test / texture preview |
 | `OTOMEDIUS_TEXTURES=1` | real `LockRect`/surface uploads (see HANDOVER §7.6) |
 | `OTOMEDIUS_CHKSUM=1` | keep the original `ChkSum.bin` integrity gate |
 | `OTOMEDIUS_AUTOCOIN=1` | pulse the coin line every 2 s (input testing) |
+| `OTOMEDIUS_AUTOSTART=1` | also pulse Start, once the attract gameplay scene is running |
+| `OTOMEDIUS_AUTOINPUT_AT=n` | override that wait: only pulse from input frame `n` |
 | `OTOMEDIUS_CARD=1\|<16 hex>` | virtual e-Amusement card, data in `<game dir>/card/<id>/` (BOOKLET §18) |
 | `OTOMEDIUS_CARD_PIN=1` | with the virtual card, keep the PIN entry (skipped by default) |
 | `OTOMEDIUS_BADTARGET=skip` | report missing functions instead of aborting |
@@ -350,6 +418,7 @@ AZERTY, QWERTZ and other layouts.
 | `OTOMEDIUS_WINDOWED=1` | start in a window instead of fullscreen |
 | `OTOMEDIUS_WINDOW_SIZE=WxH` | windowed size (default 1366x768; tests use e.g. `800x450`) |
 | `OTOMEDIUS_RENDERER=vulkan\|opengl` | force the SDL presentation backend (default: Vulkan on bare metal, OpenGL/virgl in a GNOME Boxes/QEMU VM) |
+| `OTOMEDIUS_NORENDER=1` | skip rasterisation and presentation for fast state tests (no pixels) |
 | `OTOMEDIUS_FULLSCREEN=1` | force fullscreen when there is no bezel |
 | `OTOMEDIUS_MOVIE=1` | create the game's movie-player manager and show the intro video |
 | `OTOMEDIUS_MOVIE_PREVIEW=1` | play the intro video on top of the frame, without the game's manager |
