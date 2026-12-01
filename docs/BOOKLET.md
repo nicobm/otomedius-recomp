@@ -11,10 +11,10 @@
 > model is drawn and textured, and the 2D HUD works. With the cabinet
 > auto-input the game leaves the attract and loads **Stage 01** (§29). Open
 > work: the stage runs at ~11 fps in the software rasteriser, two text `.x`
-> images are still unparsed, and the rendered path aborted once on a NULL
-> function pointer. Then the engine material→texture mapping, the replay RNG
-> overlay and the long warning text. Read **§16** for the port status and
-> **§29** for the latest session.
+> images are still unparsed, and the stage hits a NULL function pointer about
+> 1.5 minutes in (both with and without rendering, §29.4). Then the engine
+> material→texture mapping, the replay RNG overlay and the long warning text.
+> Read **§16** for the port status and **§29** for the latest session.
 
 ## How to use this document (agents)
 
@@ -3660,10 +3660,49 @@ but the count is still high.  Next levers, in order: incremental edge functions
 and one reciprocal per triangle instead of per-pixel divides, an opaque/flat
 fast path, and only then an internal resolution scale.
 
-### 29.4 A NULL jump in the rendered path
+### 29.4 A NULL jump, and it is not the renderer
 
-The first rendered attempt (with the broken parser) aborted after present 6480:
-`x86: no recompiled code at 00000000 (eip=00000000)`, called from the chain
-`0x464F73 -> 0x42F5C0 -> 0x43A054`.  A function pointer was NULL, most likely a
-scene object built around an unparsed model.  Needs a retest with the parser
-fixed before deciding.
+Both rendered attempts (one with the broken parser, one with it fixed) abort a
+little after present 6480 with
+
+```
+x86: no recompiled code at 00000000 (eip=00000000)
+```
+
+but a *no-render* run with the auto-input aborts the same way at about present
+9720 (90 s of wall time).  So the rasteriser is not involved: it is a
+game-timeline event that happens roughly a minute and a half into the stage,
+whenever the run gets that far.
+
+The fault state is the same in both:
+`eip=0`, `ecx=0`, `edx=0`, `eax`/`ebx` pointing into the heap,
+`esi=0x102DC3B8`, `edi=0`, and the stack still holding `0x43A054` — the return
+site of `call [vtbl+0xC]` inside the manager loop at `0x43A040`
+(`ecx = [0x5DE228 + eax*4]; edx = [ecx]; call [edx+0xC]`) — and `0x464F44`.
+Either a manager object has a NULL virtual method, or an emulated stack got
+skewed and the call landed on zero.
+
+Fastest next probes: `OTOMEDIUS_BADTARGET=skip` (prints `[missing] 00000000
+(caller …)`, which names the exact call site) and `OTOMEDIUS_LOG=2` (the
+`x86: IMBALANCE ret at …` line in `x86_ret_from()` fires when a function
+returns with the wrong `esp`, which is what a wrong stdcall argument count in
+an import thunk looks like).
+
+### 29.5 Commands for this state
+
+```sh
+# build
+./build-game-native.sh
+
+# stage, no render, ~90 s: reproduces the NULL jump around present 9720
+SDL_AUDIODRIVER=dummy OTOMEDIUS_NORENDER=1 OTOMEDIUS_EMPTY_ROOT=1 \
+  OTOMEDIUS_AUTOCOIN=1 OTOMEDIUS_AUTOSTART=1 OTOMEDIUS_LOG=1 \
+  ./out/otomedius-recomp ./out/game
+
+# the same with the caller of the bad jump
+… OTOMEDIUS_BADTARGET=skip …
+
+# state gate (must stay green)
+SDL_AUDIODRIVER=dummy OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 \
+  OTOMEDIUS_QUIT_STATE_HOLD=400 ./out/otomedius-recomp ./out/game
+```

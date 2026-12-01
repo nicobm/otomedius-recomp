@@ -232,9 +232,9 @@ state machine reaches `[0x5de160]=5` and stops drawing the red
 The port reaches **Stage 01**: with the cabinet auto-input the game leaves the
 attract, loads `Stage01.pak`, the stage music and the boss banks, and draws the
 stage models. Still open: the software rasteriser is the wall (~11 fps, 1.5M
-pixels per frame), the first rendered stage attempt aborted once on a NULL
-function pointer, two `xof 0303txt` models are still unparsed, plus the
-`REPLAY RAND ERROR` overlay (the game's replay verification of `rand()`), the
+pixels per frame), the stage hits a NULL function pointer about 1.5 minutes in
+(with or without rendering), two `xof 0303txt` models are still unparsed, plus
+the `REPLAY RAND ERROR` overlay (the game's replay verification of `rand()`), the
 long warning text and the game's own material/texture mapping instead of the
 by-name heuristic. The boot logos and the intro (played when the host ffmpeg
 has WMV3, skipped otherwise) are fixed. Detailed state in

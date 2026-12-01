@@ -87,9 +87,9 @@ Always `SDL_AUDIODRIVER=dummy`; one short hypothesis per run; grep the log.
 
 1. Look at the stage: render a frame around present 6500-6900 and check what is
    missing or misplaced (the `.x` models now load; two text ones do not).
-2. Retest the rendered path for the NULL jump of §29.4 with the fixed parser;
-   if it persists, walk `0x464F73 -> 0x42F5C0 -> 0x43A054` and find which object
-   has the NULL method.
+2. Fix the NULL jump of §29.4 (it is not the renderer: a no-render stage run
+   aborts at ~present 9720). Start with `OTOMEDIUS_BADTARGET=skip` to get the
+   caller and `OTOMEDIUS_LOG=2` to catch `x86: IMBALANCE ret at …`.
 3. Performance: the rasteriser is the wall (~11 fps, `px≈1.5M`). Incremental
    edge functions, one reciprocal per triangle, flat/opaque fast path; measure
    with `OTOMEDIUS_TIMING=1` and the frame stats.
