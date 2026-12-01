@@ -232,10 +232,12 @@ state machine reaches `[0x5de160]=5` and stops drawing the red
 Still open: the `REPLAY RAND ERROR` overlay the game prints in the attract, the
 long warning text, drawing the environment/enemy `.x` models in the scene (the
 per-model store now loads 12 of them; the attract still walks only the player's
-containers) and the game's own material/texture mapping instead of the by-name
-heuristic. The software rasteriser runs at ~26–36 fps. The detailed state and
-the next steps are in [`docs/BOOKLET.md`](docs/BOOKLET.md) (§20–§21); the
-ready-to-paste next-session prompt is
+containers), the game's own material/texture mapping instead of the by-name
+heuristic, and the post-attract scene, which submits ~99 large quads per frame
+and is rasteriser-bound. The boot logos and the intro (played when the host
+ffmpeg has WMV3, skipped otherwise) are fixed. The software rasteriser runs at
+~26–36 fps. The detailed state is in [`docs/BOOKLET.md`](docs/BOOKLET.md)
+(§23–§28); the ready-to-paste next-session prompt is
 [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md).
 
 ## Requirements

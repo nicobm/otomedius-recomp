@@ -11,7 +11,7 @@
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
 > the long warning text. Read **§16** for the port status; §17–§26 are
-> contributions and earlier sessions, and **§27** is the latest session log.
+> contributions and earlier sessions, and **§28** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -47,6 +47,7 @@ purpose. **Do not read it end to end.**
 | 25 | Session 2026-12-01: heap arena and transition loop | 512 MiB heap; Title.bin loads |
 | 26 | Session 2026-12-01: Konami logo distortion | 2D quad repair; x87 leak |
 | 27 | Session 2026-12-01: intro without WMV3 | skip movie; optional decoder |
+| 28 | Session 2026-12-01: boot status and the x87 stack | what is fixed; post-attract raster |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -3423,3 +3424,37 @@ intro`, exit 0. No ~60 s black screen.
 | `native/patches.c` | skip the intro at `0x43F370` when WMV3 is missing |
 | `build-game-native.sh` | interactive ffmpeg choice; sudo install of build deps |
 | `README.md`, skill | the skip is automatic; full ffmpeg optional |
+
+---
+
+## 28. Session 2026-12-01: boot status and the x87 stack
+
+### 28.1 What is fixed
+
+- The Konami and eAMUSE logos render straight (the 2D quad repair, §26).
+- The intro plays when the host `ffmpeg` has WMV3 and is skipped
+  automatically when it does not (§27).
+- The intro audio pipeline is verified: a 20 s dump of the final SDL stream
+  has 1,945,380 of 1,945,600 samples non-zero, peak 30,619 (~-0.6 dBFS). The
+  first "no audio" report was the default sink at 10 % volume, not the port.
+
+### 28.2 The `st0=1.0` at the quad builder
+
+`OTOMEDIUS_FPUDBG=1` shows `st0=1.0` on entry to the logo draw (`0x439BB0`) and
+to the 2D quad builder (`0x41C620`).  The builder then emits `v3.x = 2432`,
+which is the expected 1152 plus 1280 — the screen width — so the third vertex
+of that strip lands outside the frame and the strip draws as a wide sliver.
+What is **measured**: the entry stack value and the resulting vertex.  What is
+**not** established: whether the game pushes that constant on purpose (x87 code
+in MSVC 2005 keeps constants live across calls) or whether our x87 model loses
+precision somewhere earlier in the caller.  The renderer repairs the resulting
+quad (§26), the logos render straight, and the default smoke still passes, so no
+x87 emulation change is pending; a source-level cause is still open work.
+
+### 28.3 Boot path and next work
+
+The boot now goes logos -> warning -> intro (or skipped) -> title -> attract.
+The next blocker is the post-attract scene: ~99 `DrawPrimitiveUP` calls per
+frame with huge bounds make the software rasteriser the bottleneck
+(`OTOMEDIUS_TIMING=1` logs the slow frames). After that, gameplay start and
+the per-model scene walk (§20.4).

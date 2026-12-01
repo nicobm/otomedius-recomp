@@ -1,22 +1,26 @@
 # Otomedius (Arcade) — next-session prompt
 
 Paste this file as the first message. Canonical log: `docs/BOOKLET.md` (read
-the index, then §0, §16 and the latest session §19). Repo:
+the index, then §0, §16 and the latest session §28). Repo:
 `~/Proyectos/otomedius-recomp`, branch `master`.
 
 ## State (verified 2026-12-01)
 
 - Static AOT recompilation of `otomedius.exe` (sha256 `c55796ad…`) to native
   Linux x86-64. No game data in the repo.
-- Boots end to end: Konami logo → eAMUSE → warning → intro → title → attract
-  with `CGameMan` state 5. Player model drawn and textured; 2D HUD works.
+- Boots end to end: Konami logo → eAMUSE logo → warning → intro → title →
+  attract with `CGameMan` state 5. Player model drawn and textured; 2D HUD works.
+- Logos render straight (2D quad repair, §26). The intro plays when the host
+  `ffmpeg` has WMV3 and is skipped automatically when it has not (§27); its
+  audio reaches SDL (verified from a PCM dump of the final stream).
 - `tests/smoke.sh` (4700 presents, dummy audio): **PASS**.
-- Last work: per-model `.x` store + dynamic containers. The attract now parses
-  and keeps **12 models** (player + 11 extras, 2–8 frames each) without
-  crashing; drawing the extras in the scene is the next step (BOOKLET §20).
-- Open: scene walk for stage/enemy containers, engine material→texture mapping,
-  replay RNG overlay (`0x42F6A0` draws `"REPLAY RAND ERROR %d/%d"`), long
-  warning text.
+- Open: the post-attract scene is rasteriser-bound (~99 `DrawPrimitiveUP` per
+  frame with huge bounds → `OTOMEDIUS_TIMING=1`), gameplay start has not been
+  reached, the scene walk still draws only the player's containers (the store
+  keeps 12 models), the engine material→texture mapping, the replay RNG overlay
+  (`0x42F6A0` draws `"REPLAY RAND ERROR %d/%d"`) and the long warning text.
+- `OTOMEDIUS_EMPTY_ROOT=1` fixes the count=0 model hierarchy (0 heap errors,
+  `mask220` stays 0) but exposes the post-attract stall, so it is still opt-in.
 
 ## Build (local; the game is small, keep builds cheap)
 
@@ -26,20 +30,21 @@ The default build is native and one-shot:
 ./build-game-native.sh ["/path/to/dump"]
 ```
 
-It checks the dump hash, regenerates `recomp/gen`, compiles `native/` +
-`rc_*.c` and links `out/otomedius-recomp`. Never build or test the Flatpak
-here; it is optional packaging. The dump is found automatically by
-`python3 tools/find_game.py` (XDG Downloads/Documents, localized names
-included). The host is Fedora Workstation with the native toolchain: ask the
-user to install anything missing with `sudo dnf install` (gcc,
-pkgconf-pkg-config, SDL3-devel, freetype-devel, python3-capstone). Do not use
-toolbox or containers.
+It prints every dependency with its version (and whether `ffmpeg` has WMV3),
+checks the dump hash, regenerates `recomp/gen`, compiles `native/` + `rc_*.c`
+and links `out/otomedius-recomp`. Never build or test the Flatpak here; it is
+optional packaging (`./build-game-flatpak.sh --deps` only reports its host
+dependencies). The dump is found automatically by `python3 tools/find_game.py`
+(XDG Downloads/Documents, localized names included). Missing packages are
+installed through `as_root`: `pkexec` (GNOME password dialog) in a graphical
+session, sudo in the terminal, `OTOMEDIUS_TERMINAL_SUDO=1` to force the latter.
+Do not use toolbox or containers.
 
 Generate (`recomp/gen`) and compile with the three `build-commands` of
 `io.github.nicobm.OtomediusRecomp.json`. Full tree: ~5k functions, 42
 `rc_*.c`; a clean build is a couple of minutes on 12 cores. **For a one-file
-change, recompile only that object and relink** (or let the Flatpak build do
-the full tree). Regenerate `rc_*.c` only if `native/x86rt.h` changes.
+change, recompile only that object and relink**. Regenerate `rc_*.c` only if
+`native/x86rt.h` changes.
 
 Smoke test:
 
@@ -61,13 +66,17 @@ Always `SDL_AUDIODRIVER=dummy`; one short hypothesis per run; grep the log.
   the repository. Report exit code, size and at most ~5 grepped lines.
   Intermediate runs use `OTOMEDIUS_SMOKE_FRAMES=1200` / `OTOMEDIUS_QUIT_AT`;
   the full 4700 only when closing. Every huge log printed once is re-sent on
-  every later turn.
-- No commit/push without `TERMINAR`.
+  every later turn. The fast state gate is `OTOMEDIUS_NORENDER=1
+  OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=400`.
+- No commit/push without `TERMINAR` or explicit user permission.
 
 ## Next steps
 
-1. Make the scene walk draw the stage/enemy containers (they are parsed and
+1. Reduce the post-attract raster cost (find which primitives need full-screen
+   bounds; `OTOMEDIUS_TIMING=1` names the slow presents), then try
+   `OTOMEDIUS_EMPTY_ROOT=1` again and reach gameplay start.
+2. Make the scene walk draw the stage/enemy containers (they are parsed and
    mapped now; the attract still reports only the player's 6 meshes).
-2. Engine material→texture and material alpha (§14.7).
-3. Replay RNG overlay (compare the CRT `rand` sequence; draw path above).
-4. Long warning text and boot logos.
+3. Engine material→texture and material alpha (§14.7).
+4. Replay RNG overlay (compare the CRT `rand` sequence; draw path above).
+5. Long warning text.
