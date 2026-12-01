@@ -56,10 +56,12 @@ Always `SDL_AUDIODRIVER=dummy`; one short hypothesis per run; grep the log.
   `rc_*.c`. No guessing from logs.
 - English for code, comments, docs and commits; Spanish with the user.
 - Surgical diffs, no full rebuilds or smoke runs without a hypothesis.
-- No images or full logs in context. Build/test output goes to a file; report
-  exit code, size and at most ~5 grepped lines. Intermediate runs use
-  `OTOMEDIUS_SMOKE_FRAMES=1200` / `OTOMEDIUS_QUIT_AT`; the full 4700 only when
-  closing. Every huge log printed once is re-sent on every later turn.
+- No images or full logs in context. Build/test output goes to a **tmpfs**
+  path (`/tmp` or `/dev/shm`) and is deleted after use; never write logs into
+  the repository. Report exit code, size and at most ~5 grepped lines.
+  Intermediate runs use `OTOMEDIUS_SMOKE_FRAMES=1200` / `OTOMEDIUS_QUIT_AT`;
+  the full 4700 only when closing. Every huge log printed once is re-sent on
+  every later turn.
 - No commit/push without `TERMINAR`.
 
 ## Next steps

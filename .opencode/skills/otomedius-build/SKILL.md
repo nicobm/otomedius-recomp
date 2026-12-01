@@ -79,8 +79,9 @@ Smoke test (checks clean exit, `DEMO state=5`, `mask220=00000000`, no
 OTOMEDIUS_SMOKE_FRAMES=1200 SDL_AUDIODRIVER=dummy sh tests/smoke.sh
 ```
 
-Use 1200 for intermediate checks and 4700 only when closing. Always redirect
-the log to a file and report `rc`, size and a handful of grepped lines.
+Use 1200 for intermediate checks and 4700 only when closing. Redirect the log
+to a **tmpfs** path (`/tmp` or `/dev/shm`) and delete it after; never write
+logs into the repository. Report `rc`, size and a handful of grepped lines.
 `OTOMEDIUS_NORENDER=1` skips rasterisation/presentation for fast state checks;
 the closing smoke must render. A fast state run stops by game state, not by
 present count:
