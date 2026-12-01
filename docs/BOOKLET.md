@@ -3504,18 +3504,28 @@ intro`, exit 0. No ~60 s black screen.
   has 1,945,380 of 1,945,600 samples non-zero, peak 30,619 (~-0.6 dBFS). The
   first "no audio" report was the default sink at 10 % volume, not the port.
 
-### 28.2 The `st0=1.0` at the quad builder
+### 28.2 The `st0=1.0` at the quad builder is ignored
 
 `OTOMEDIUS_FPUDBG=1` shows `st0=1.0` on entry to the logo draw (`0x439BB0`) and
-to the 2D quad builder (`0x41C620`).  The builder then emits `v3.x = 2432`,
-which is the expected 1152 plus 1280 — the screen width — so the third vertex
-of that strip lands outside the frame and the strip draws as a wide sliver.
-What is **measured**: the entry stack value and the resulting vertex.  What is
-**not** established: whether the game pushes that constant on purpose (x87 code
-in MSVC 2005 keeps constants live across calls) or whether our x87 model loses
-precision somewhere earlier in the caller.  The renderer repairs the resulting
-quad (§26), the logos render straight, and the default smoke still passes, so no
-x87 emulation change is pending; a source-level cause is still open work.
+to the 2D quad builder (`0x41C620`).  Static disassembly of the dump settles
+what that value is: the builder **never reads it**.
+
+- The builder is called from exactly four sites: `0x4054AD`, `0x405600`
+  (`rc_000.c`) and `0x41557E`, `0x415619` (`rc_002.c`).  All four arrive with
+  the x87 stack balanced (`fld`/`fstp` pairs), and none of them pops a result.
+- The builder's own x87 work is balanced too (net 0 over its 56 instructions):
+  it loads the object fields `[eax+0x00..0x24]` and the stack arguments
+  `[esp+4]`, `[esp+8]`, `[esp+0xc]`, stores the four vertices into the
+  `0x5BE8A0` block, and leaves the entry `st0` untouched underneath.
+- So the `1.0` is a leftover from earlier in the frame that the builder ignores,
+  and it cannot explain the wide vertex: `v3.x = 2432` is `1152 + 1280` built
+  from the object fields and arguments, not from the x87 stack.
+
+The renderer still repairs the strip (§26) because the logos render straight
+that way, but the source of the +1280 is the object data or its arguments, not
+the x87 model.  Correcting this matters: it closes the "our x87 may be losing
+precision" branch and points the remaining question at whoever builds the
+`0x5BE8A0` strip for the logo quad.
 
 ### 28.3 Boot path and next work
 
