@@ -3688,6 +3688,26 @@ Fastest next probes: `OTOMEDIUS_BADTARGET=skip` (prints `[missing] 00000000
 returns with the wrong `esp`, which is what a wrong stdcall argument count in
 an import thunk looks like).
 
+`BADTARGET=skip` already names it: **`caller 0x4EC561`**.  The code is
+
+```
+004EC523  mov eax, [esi+0x94]      ; scene object
+004EC529  mov eax, [eax+8]
+004EC52C  mov ecx, [eax+0x1C0]
+004EC532  mov ecx, [ecx+0x44]      ; ← NULL
+004EC535  test ecx, ecx
+004EC542  je 0x4EC549              ; both branches end at 0x4EC54B
+004EC54B  mov edi, [ecx]           ; vtbl, read from address 0
+004EC556  mov edx, [edi+4]
+004EC55F  call edx                 ; call 0
+```
+
+so the game dereferences `[[[esi+0x94]+8]+0x1C0]+0x44` with no NULL guard of
+its own.  Something upstream never created that object; the stage runs for
+~90 s before it is first used.  `D3DXCreateEffect` is not the culprit (the stub
+returns a real object), so the next step is to find which loader fills
+`+0x1C0` and why that entry stays zero.
+
 ### 29.5 Commands for this state
 
 ```sh
