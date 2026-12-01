@@ -21,7 +21,10 @@ the index, then §0, §16 and the latest session §28). Repo:
   (`0x42F6A0` draws `"REPLAY RAND ERROR %d/%d"`) and the long warning text.
 - Just fixed, **not yet gated**: `fstp st(i)` copied to the wrong x87 slot
   (§28.4). `native/x86rt.c` changed; recompile `x86rt.o`, relink, then run the
-  fast state gate and the 4700 smoke on an idle machine.
+  fast state gate and the 4700 smoke on an idle machine. While gating, print
+  the logo quad (`OTOMEDIUS_DRAWDBG=1`): if its bottom-right x is now 1152
+  instead of 2432 the quad is correct by itself and the §26 repair can be
+  narrowed (it is a broad rectangle-UV heuristic today).
 - `OTOMEDIUS_EMPTY_ROOT=1` fixes the count=0 model hierarchy (0 heap errors,
   `mask220` stays 0) but exposes the post-attract stall, so it is still opt-in.
 
