@@ -3375,3 +3375,51 @@ red band, no streaks, no fold). The same 2D path draws the warning quads.
 | `native/render.c` | 2D rectangle repair; DRAWDBG v1/v3/raw |
 | `native/patches.c` | `OTOMEDIUS_FPUDBG` x87 stack log at `0x41C620` |
 | `README.md`, `docs/BOOKLET.md` | logo status |
+
+---
+
+## 27. Session 2026-12-01: the intro movie is skipped without WMV3
+
+### 27.1 Symptom
+
+After the Konami/eAMUSE logos the screen stayed black for ~60 s and looked
+hung. The log showed the movie graph being created and a fullscreen quad with
+`tex0=00000000`, i.e. the game was in the **intro**, not stuck.
+
+### 27.2 Cause
+
+`native/movie.c` decodes the movie by running the `ffmpeg` **CLI**. On this
+host `ffmpeg-free` is installed: it has wmv1/wmv2 but **not wmv3**
+(`ffmpeg -decoders`, and `ffmpeg -i OTOMEDIUS_OP_f.wmv` prints "no decoder
+found for: wmv3"). Fedora excludes WMV3/VC-1 for patent reasons. The full
+ffmpeg (RPM Fusion, or built from source with `--enable-decoder=wmv3`) is open
+source, but the codec carries patent terms in some countries; it is optional.
+
+### 27.3 Fix
+
+- `movie_wmv3_available()` runs `ffmpeg -hide_banner -decoders` once, caches
+  whether `wmv3` is present.
+- The `0x43F370` movie-manager patch, when the decoder is missing, sets the
+  frame counter to `0xDF1` so the manager's own `+1 / cmp 0xDF2` ends the intro
+  immediately and the boot continues to the warning/title. With a full ffmpeg
+  the check passes and the intro plays exactly as before.
+- `build-game-native.sh`: an interactive Fedora run offers the choice between
+  `1` ffmpeg-free (Fedora, no WMV3: intro skipped) and `2` the full ffmpeg
+  from RPM Fusion (intro plays; open-source code, WMV3/VC-1 patent terms).
+  `N`/non-interactive keeps the intro skipped. Missing build packages are
+  installed with `sudo dnf install` in a terminal (sudo asks for the password).
+
+### 27.4 Verified
+
+A dump run from present 600 to 1400 (contact sheet) shows Konami -> eAMUSE ->
+**WARNING** (and the title ship), with `movie: no WMV3 decoder, skipping the
+intro`, exit 0. No ~60 s black screen.
+
+### 27.5 Files
+
+| File | Change |
+|---|---|
+| `native/movie.c`, `native/movie.h` | `movie_wmv3_available()` |
+| `native/patches.c` | skip the intro at `0x43F370` when WMV3 is missing |
+| `build-game-native.sh` | interactive ffmpeg choice; sudo install of build deps |
+| `README.md`, skill | the skip is automatic; full ffmpeg optional |
