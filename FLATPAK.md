@@ -60,6 +60,16 @@ From the repository root:
 ./build-game-flatpak.sh
 ```
 
+To check (and, on Fedora, install) the host dependencies without building,
+and optionally switch the host ffmpeg variant, run:
+
+```sh
+./build-game-flatpak.sh --deps
+```
+
+It prints the versions it found and exits. Root installs use `pkexec` (GNOME
+password dialog) when a graphical session is available, otherwise sudo.
+
 With no argument the script searches the XDG Downloads and Documents folders
 for a `.zip`, `.rar` or `.7z`, looks inside for `otomedius.exe`, checks its
 SHA-256 against [`recomp/exe.sha256`](recomp/exe.sha256) and writes the

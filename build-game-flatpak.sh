@@ -100,6 +100,90 @@ print_install_hint() {
 
 cd "$SCRIPT_DIR"
 
+# Root operations for --deps: GNOME's polkit dialog when available.
+graphical_session() { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; }
+as_root() {
+    if [ -z "${OTOMEDIUS_TERMINAL_SUDO:-}" ] && graphical_session &&
+       command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    else
+        sudo "$@"
+    fi
+}
+
+# --deps: report the host dependencies, install the missing ones and offer the
+# ffmpeg variant.  The Flatpak build itself runs in the SDK, so the host needs
+# only flatpak, flatpak-builder, python3 and curl/wget.
+flatpak_deps() {
+    missing=""
+    printf 'Host dependencies for the Flatpak build:\n'
+    if command -v flatpak >/dev/null 2>&1; then
+        printf '  %-16s %s\n' flatpak "$(flatpak --version 2>/dev/null | head -1)"
+    else
+        printf '  %-16s MISSING\n' flatpak; missing="$missing flatpak"
+    fi
+    if command -v flatpak-builder >/dev/null 2>&1; then
+        printf '  %-16s %s\n' flatpak-builder "$(flatpak-builder --version 2>/dev/null | head -1)"
+    else
+        printf '  %-16s MISSING\n' flatpak-builder; missing="$missing flatpak-builder"
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        printf '  %-16s %s\n' python3 "$(python3 --version 2>&1 | head -1)"
+    else
+        printf '  %-16s MISSING\n' python3; missing="$missing python3"
+    fi
+    if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
+        printf '  %-16s %s\n' 'curl/wget' found
+    else
+        printf '  %-16s MISSING\n' 'curl/wget'; missing="$missing curl"
+    fi
+    if command -v ffmpeg >/dev/null 2>&1; then
+        if ffmpeg -hide_banner -decoders 2>/dev/null | grep -q 'wmv3'; then
+            printf '  %-16s %s (WMV3: yes)\n' ffmpeg \
+                "$(ffmpeg -version 2>/dev/null | head -1)"
+        else
+            printf '  %-16s %s (WMV3: no; the runtime provides codecs-extra)\n' \
+                ffmpeg "$(ffmpeg -version 2>/dev/null | head -1)"
+        fi
+    else
+        printf '  %-16s MISSING (not used by the Flatpak; runtime codecs-extra)\n' ffmpeg
+    fi
+    if [ -n "$missing" ]; then
+        echo "Missing:$missing"
+        if command -v dnf >/dev/null 2>&1 && [ -t 0 ]; then
+            echo "Running: dnf install -y$missing"
+            as_root dnf install -y $missing
+        else
+            print_install_hint
+        fi
+    else
+        echo "All host dependencies found."
+    fi
+    if command -v ffmpeg >/dev/null 2>&1 &&
+       ! ffmpeg -hide_banner -decoders 2>/dev/null | grep -q 'wmv3'; then
+        echo ""
+        echo "The host ffmpeg has no WMV3; the Flatpak runtime already ships"
+        echo "codecs-extra, so this only affects a native run."
+        if command -v dnf >/dev/null 2>&1 && [ -t 0 ]; then
+            echo "  1) keep it       (host intro skipped)          [default]"
+            echo "  2) full ffmpeg   (RPM Fusion; open source, WMV3 patent terms)"
+            printf 'Change the host ffmpeg? [1/2/N] '
+            read -r ffchoice || ffchoice=""
+            case "$ffchoice" in
+                2)
+                    as_root dnf install -y \
+                        "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" ||
+                        true
+                    as_root dnf swap -y ffmpeg-free ffmpeg --allowerasing || true
+                    ;;
+                *) : ;;
+            esac
+        else
+            echo "  install a full ffmpeg if you also run the game natively."
+        fi
+    fi
+}
+
 APP_ID="io.github.nicobm.OtomediusRecomp"
 DEBUG_ID="$APP_ID.Debug"
 LOCAL_REMOTE="otomedius-local"
@@ -109,10 +193,12 @@ MANIFEST="${APP_ID}.json"
 # Everything else is the dump path.  Join the remaining words, so spaces work
 # without quotes; shell metacharacters still need quoting or escaping.
 WITH_DEBUG=0
+WITH_DEPS=0
 GAME_INPUT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --debug) WITH_DEBUG=1 ;;
+        --deps) WITH_DEPS=1 ;;
         --)
             shift
             while [ $# -gt 0 ]; do
@@ -127,6 +213,11 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+if [ "$WITH_DEPS" = 1 ]; then
+    flatpak_deps
+    exit 0
+fi
 
 # 1. Flatpak tooling.  Nothing is installed on the host: be explicit when a
 #    required command is missing.

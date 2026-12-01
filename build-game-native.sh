@@ -42,6 +42,63 @@ as_root() {
     fi
 }
 
+# Dependency report: what is present (with versions) and what is missing.
+dep_summary() {
+    printf 'Dependencies:\n'
+    if command -v cc >/dev/null 2>&1; then
+        printf '  %-12s %s\n' gcc "$(cc --version 2>/dev/null | head -1)"
+    else
+        printf '  %-12s MISSING\n' gcc
+    fi
+    if command -v pkg-config >/dev/null 2>&1; then
+        printf '  %-12s %s\n' pkg-config "$(pkg-config --version 2>/dev/null)"
+        if pkg-config --exists sdl3 2>/dev/null; then
+            printf '  %-12s %s\n' SDL3 "$(pkg-config --modversion sdl3 2>/dev/null)"
+        else
+            printf '  %-12s MISSING (SDL3-devel)\n' SDL3
+        fi
+        if pkg-config --exists freetype2 2>/dev/null; then
+            printf '  %-12s %s\n' FreeType "$(pkg-config --modversion freetype2 2>/dev/null)"
+        else
+            printf '  %-12s MISSING (freetype-devel)\n' FreeType
+        fi
+    else
+        printf '  %-12s MISSING\n' pkg-config
+        printf '  %-12s UNKNOWN (needs pkg-config)\n' SDL3
+        printf '  %-12s UNKNOWN (needs pkg-config)\n' FreeType
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        printf '  %-12s %s\n' python3 "$(python3 --version 2>&1 | head -1)"
+        if python3 -c 'import capstone' 2>/dev/null; then
+            printf '  %-12s %s\n' capstone "$(python3 -c 'import capstone;print(capstone.__version__)' 2>/dev/null)"
+        else
+            printf '  %-12s MISSING (python3-capstone)\n' capstone
+        fi
+    else
+        printf '  %-12s MISSING\n' python3
+        printf '  %-12s UNKNOWN (needs python3)\n' capstone
+    fi
+    command -v xargs >/dev/null 2>&1 &&
+        printf '  %-12s %s\n' xargs found ||
+        printf '  %-12s MISSING (findutils)\n' xargs
+    command -v sha256sum >/dev/null 2>&1 &&
+        printf '  %-12s %s\n' sha256sum found ||
+        printf '  %-12s MISSING (coreutils)\n' sha256sum
+    if command -v ffmpeg >/dev/null 2>&1; then
+        if ffmpeg -hide_banner -decoders 2>/dev/null | grep -q 'wmv3'; then
+            printf '  %-12s %s (WMV3: yes, intro plays)\n' ffmpeg \
+                "$(ffmpeg -version 2>/dev/null | head -1)"
+        else
+            printf '  %-12s %s (WMV3: no, intro skipped)\n' ffmpeg \
+                "$(ffmpeg -version 2>/dev/null | head -1)"
+        fi
+    else
+        printf '  %-12s MISSING (intro skipped)\n' ffmpeg
+    fi
+}
+
+dep_summary
+
 # Print the native build packages for the detected distribution.
 print_install_hint() {
     if command -v dnf >/dev/null 2>&1; then

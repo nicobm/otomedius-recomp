@@ -331,8 +331,10 @@ if missing, downloads the pinned `capstone` wheel (the build sandbox has no
 network), rebuilds everything inside the SDK and installs the app for the
 current user through one local remote (`otomedius-local`, left disabled: run
 the script again to update it). It requires `flatpak` and `flatpak-builder` and
-never installs packages or uses Toolbx. See [`FLATPAK.md`](FLATPAK.md) for the
-per-distribution commands and the sandbox permissions.
+never installs packages or uses Toolbx. `./build-game-flatpak.sh --deps`
+checks (and on Fedora installs) the host dependencies and exits. See
+[`FLATPAK.md`](FLATPAK.md) for the per-distribution commands and the sandbox
+permissions.
 
 ## Testing (headless, silent)
 
