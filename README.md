@@ -77,7 +77,7 @@ graphics 2D   [██████████████████░░]  90
 3D models     [██████████████░░░░░░]  70%   player textured; stage/enemies pending
 audio/video   [████████████████████] 100%   dsound mixer, WMV3 + WMAv2
 boot/attract  [████████████████████] 100%   logo -> title -> attract (state 5)
-gameplay      [█████████░░░░░░░░░░░]  45%   heap fixed; next scene fails MemBlock
+gameplay      [██████████░░░░░░░░░░]  50%   heap + Title.bin fixed; transition loop at ~4200
 performance   [████████░░░░░░░░░░░░]  40%   ~25 fps software rasteriser
 packaging     [████████████████████] 100%   native build + optional Flatpak
 ```
@@ -102,7 +102,7 @@ packaging     [████████████████████] 100
 - [x] Cabinet inputs and coins
 - [x] Virtual e-Amusement card
 - [ ] Draw the stage/enemy containers in the scene (parsed and stored today)
-- [ ] Start gameplay after the attract (heap fixed; next scene fails MemBlock alloc)
+- [ ] Start gameplay after the attract (heap fixed and `Title.bin` loads; the transition loop at ~4200 is the next blocker)
 - [ ] Engine material-to-texture mapping (by-name heuristic today)
 - [ ] Replay RNG overlay (`REPLAY RAND ERROR`)
 - [ ] Long warning text and boot logos

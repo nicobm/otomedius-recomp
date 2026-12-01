@@ -203,6 +203,19 @@ int x86_patch_call(uint32_t addr)
                 fprintf(stderr, "bootdbg: [present %u] free-error at "
                         "FreeLocal(%08x) caller=%08x\n", render_presents(),
                         g_last_free_p, g_last_free_caller);
+            if (msg == 0x559624u) {   /* 2314:Failed Alloc MemBlock:[%s:%d] */
+                uint32_t np = M32(cpu->esp + 12u), sz = M32(cpu->esp + 16u);
+                char b[64];
+                int i = 0;
+                if (np && np < 0xF0000000u)
+                    for (; i < 63 && M8(np + (uint32_t)i); i++) {
+                        uint8_t c = M8(np + (uint32_t)i);
+                        b[i] = (c >= 32 && c < 127) ? (char)c : '?';
+                    }
+                b[i] = 0;
+                fprintf(stderr, "bootdbg: [present %u] 2314 alloc %u bytes "
+                        "(%s)\n", render_presents(), sz, b);
+            }
             if ((int)id != last_id && nlog < 40) {
                 char buf[128];
                 const unsigned char *p = msg ? (const unsigned char *)(MEM + msg) : 0;

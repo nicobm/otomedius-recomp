@@ -113,12 +113,17 @@ static handle_t *handle_get(uint32_t h)
 }
 
 /* ------------------------------------------------------------- allocator */
-/* Two arenas inside the emulated space: heap blocks and page allocations.
- * The file-mapping window must not overlap either of them: the Title/attract
- * paks alone push it past 96 MiB, and the old 0x0A000000..0x20000000 window
- * ran straight into the heap at 0x10000000, overwriting live job lists. */
+/* Arenas inside the emulated space: heap blocks, file mappings and page
+ * allocations.  The heap keeps its base at 0x10000000 (the game boots with it
+ * there) and now runs to 0x30000000: loading Title.bin asked for a ~7 MiB
+ * block when the old 256 MiB window was full.  The map and page arenas move
+ * up accordingly; the d3d9 objects and textures start at 0x60000000. */
 #define HEAP_ARENA_BASE  0x10000000u
-#define HEAP_ARENA_END   0x20000000u
+#define HEAP_ARENA_END   0x30000000u
+#define MAP_ARENA_BASE   0x30000000u
+#define MAP_ARENA_END    0x40000000u
+#define PAGE_ARENA_BASE  0x40000000u
+#define PAGE_ARENA_END   0x60000000u
 #define MAP_ARENA_BASE   0x20000000u
 #define MAP_ARENA_END    0x30000000u
 #define PAGE_ARENA_BASE  0x30000000u

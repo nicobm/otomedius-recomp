@@ -10,8 +10,8 @@
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§23 are
-> contributions and earlier sessions, and **§24** is the latest session log.
+> the long warning text. Read **§16** for the port status; §17–§24 are
+> contributions and earlier sessions, and **§25** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -44,6 +44,7 @@ purpose. **Do not read it end to end.**
 | 22 | Session 2026-12-01: native build default | `build-game-native.sh`; Flatpak optional |
 | 23 | Session 2026-12-01: fast tests and heap diagnosis | no-render gate; FreeLocal double free |
 | 24 | Session 2026-12-01: count=0 model overflow fixed | empty root; next scene MemBlock |
+| 25 | Session 2026-12-01: heap arena and transition loop | 512 MiB heap; Title.bin loads |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -3243,3 +3244,68 @@ models/empty roots, possibly the updated dump's pak layout.
 | `native/d3dx9.c` | empty root frame for unparsed non-player models |
 | `native/patches.c` | FreeLocal header guard, destructor idempotence, BAD/last-free diagnostics |
 | `docs/BOOKLET.md` | this section |
+
+---
+
+## 25. Session 2026-12-01: heap arena, Title.bin and the transition loop
+
+### 25.1 The 2314 was a heap-arena limit
+
+With `OTOMEDIUS_EMPTY_ROOT=1` the heap errors disappear, but the rendered smoke
+spins at ~4200. With `AUTOCOIN/AUTOSTART` the attract cycles and the next load
+logged:
+
+```
+2314:Failed Alloc MemBlock:[Title.bin:7340356]
+```
+
+`0x52F86E` is the CRT `malloc`; the block is 7,340,356 bytes. Our Win32 heap is
+a bump/first-fit arena, `HEAP_ARENA_BASE..HEAP_ARENA_END` = `0x10000000..
+0x20000000` (256 MiB). At that point `g_heap_bump` was `0x1FB1C0F0`, so the
+7 MiB request could not fit (`kernel32: heap arena exhausted`).
+
+### 25.2 Extending the arena
+
+- Lowering the base to `0x01000000` (the region between the stack and the old
+  base) **crashes** the boot with `eip=0` at `0x414E26`: the game assumes the
+  heap starts at `0x10000000`.
+- Extending upward works: keep the base and move the other arenas:
+
+  | Arena | Before | After |
+  |---|---|---|
+  | heap | `0x10000000..0x20000000` (256 MiB) | `0x10000000..0x30000000` (512 MiB) |
+  | file mappings | `0x20000000..0x30000000` | `0x30000000..0x40000000` |
+  | page allocs | `0x30000000..0x60000000` | `0x40000000..0x60000000` |
+
+  The d3d9 objects and textures still start at `0x60000000`.
+
+With the 512 MiB heap, `Title.bin` loads: **0 `2314`/heap-exhausted** messages,
+and in the opt-in run `mask220` never leaves `00000000`. The 2314 diagnostic
+prints the size and block name (`kernel32`/`BOOTDBG`).
+
+### 25.3 The transition loop is a separate bug
+
+The rendered smoke with `OTOMEDIUS_EMPTY_ROOT=1` still stops at present 4200
+with `DEMO state=5` and no error message. The last dispatch chain is a loop
+through the scene managers (`FUN_00475EC0` at `0x475EC0`, `FUN_00477EA0` at
+`0x477EA0`, `FUN_00474C60`, `FUN_00464E80`). It is not memory and not the
+loader: the heap is clean and `Title.bin` fits. The managers are simply never
+suspended by the old heap error, so the loop is now visible.
+
+The default path (empty root off) still has the heap teardown errors that
+suspend the managers, and it keeps the smoke green:
+
+- full rendered smoke, default: **PASS**.
+- full rendered smoke, `OTOMEDIUS_EMPTY_ROOT=1`: hangs at 4200 (documented).
+
+Next session: walk the `0x475EC0`/`0x477EA0` loop (what it waits for: a job
+list entry, a manager flag or an async load) and only then turn the empty-root
+fix on by default.
+
+### 25.4 Files
+
+| File | Change |
+|---|---|
+| `native/win32_kernel32.c` | heap arena 512 MiB; map/page arenas moved up |
+| `native/patches.c` | 2314 `MemBlock` size/name diagnostic |
+| `README.md`, `docs/BOOKLET.md` | this section and the progress note |
