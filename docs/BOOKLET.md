@@ -10,8 +10,8 @@
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§20 are
-> contributions and earlier sessions, and **§21** is the latest session log.
+> the long warning text. Read **§16** for the port status; §17–§21 are
+> contributions and earlier sessions, and **§22** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -41,6 +41,7 @@ purpose. **Do not read it end to end.**
 | 19 | Session 2026-12-01: clean-dump boot | `otomedius.ini`/`oto.ini` alias |
 | 20 | Session 2026-12-01: per-model `.x` store | Stage/enemy models load; containers |
 | 21 | Session 2026-12-01: Wayland-only sandbox | No X11; Vulkan bare metal / virgl in Boxes |
+| 22 | Session 2026-12-01: native build default | `build-game-native.sh`; Flatpak optional |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -3009,4 +3010,51 @@ Atomic users prepare a toolbox themselves and run the script inside it.
 | `native/platform_sdl.c` | VM detection + Vulkan/OpenGL selection + fallback |
 | `build-game-flatpak.sh` | removed Toolbx automation and host installs |
 | `README.md`, `FLATPAK.md`, `docs/HANDOVER_PROMPT.md` | Wayland-only requirements, no Toolbx |
+| `docs/BOOKLET.md` | this section |
+
+---
+
+## 22. Session 2026-12-01: the native build is the default
+
+### 22.1 Distribution model
+
+The repository is distributed as **source**. Users build it themselves:
+
+- `build-game-native.sh [dump]` — the default and the development loop. It
+  checks the dump SHA-256, regenerates `recomp/gen`, compiles `native/` and the
+  generated `rc_*.c`, links `out/otomedius-recomp` and prints the run command.
+- `build-game-flatpak.sh` — **optional** sandboxed packaging for users who want
+  it. It is slower and is not used to iterate on the port.
+
+The README, `FLATPAK.md` and the `otomedius-build` skill now present the native
+build first and the Flatpak as optional.
+
+### 22.2 Per-distribution packages
+
+Native `build-game-native.sh` detects the package manager (`dnf`, `apt`,
+`pacman`, `zypper`, `apk`, `xbps`, `emerge`) and prints the matching command
+when a compiler, `pkg-config`, SDL3, FreeType or the capstone Python module is
+missing. The README carries the same table for Fedora, Debian/Ubuntu, Arch,
+openSUSE and Alpine, with the note that SDL3 3.4 may need to be built from
+source on older releases.
+
+### 22.3 Verified
+
+- `build-game-native.sh` ran end to end: 5022 functions / 42 `rc_*.c`, 43
+  generated files compiled, `out/otomedius-recomp` (12 MB) linked, `rc=0`.
+- The linked binary boots offscreen for 120 presents (exit 0) and reports
+  `platform: opengl renderer (requested opengl, VM)`.
+- The same sources passed the full 4700-present smoke in §21; the Flatpak
+  build itself was not run this session because it is optional and much slower
+  than the native loop.
+
+### 22.4 Files
+
+| File | Change |
+|---|---|
+| `build-game-native.sh` | new: dump check, recompile, compile, link, per-distro hints |
+| `README.md` | native build first, optional Flatpak, per-distro package table |
+| `FLATPAK.md` | optional-build framing |
+| `.opencode/skills/otomedius-build/SKILL.md` | one-shot native build first |
+| `docs/HANDOVER_PROMPT.md` | native one-shot entry point |
 | `docs/BOOKLET.md` | this section |

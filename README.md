@@ -4,8 +4,11 @@ A native **Linux x86-64** port of the 2008 Konami arcade shooter *Otomedius*,
 built by **static recompilation** (AOT translation, not emulation): the
 original 32-bit Windows executable is translated **ahead of time** into C on
 your machine and linked against a hand-written Linux system layer (SDL3,
-Vulkan, pthreads). No Wine, no emulator, no JIT, no interpreter, no
-TeknoParrot.
+pthreads, Vulkan or OpenGL for presentation). No Wine, no emulator, no JIT, no
+interpreter, no TeknoParrot.
+
+The same sources build a **native binary** (the default, and what the port is
+developed on) or an **optional Flatpak** for users who want the sandbox.
 
 What "static" means here, precisely:
 
@@ -154,78 +157,96 @@ state machine reaches `[0x5de160]=5` and stops drawing the red
 `ネットワーク接続状況確認中` overlay.
 
 Still open: the `REPLAY RAND ERROR` overlay the game prints in the attract, the
-long warning text, the environment/enemy `.x` models (the parser holds a single
-model, so loading all of them needs a per-model mesh store) and drawing the
-model with the game's own material/texture mapping instead of the by-name
+long warning text, drawing the environment/enemy `.x` models in the scene (the
+per-model store now loads 12 of them; the attract still walks only the player's
+containers) and the game's own material/texture mapping instead of the by-name
 heuristic. The software rasteriser runs at ~26–36 fps. The detailed state and
-the next steps are in [`docs/BOOKLET.md`](docs/BOOKLET.md) (section 16); the
+the next steps are in [`docs/BOOKLET.md`](docs/BOOKLET.md) (§20–§21); the
 ready-to-paste next-session prompt is
 [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md).
 
 ## Requirements
 
-- Linux with **Wayland** and Flatpak. The sandbox exposes only the Wayland
-  socket: there is no X11/XWayland fallback.
-- `flatpak-builder` on the host (for example
-  `sudo dnf install flatpak flatpak-builder` on Fedora). The build script does
-  not install packages and does not use Toolbx: if something is missing it
-  prints the command for your distribution. On Fedora Atomic, prepare a toolbox
-  yourself and run the script inside it.
-- Your own copy of the Otomedius arcade dump: a `.zip`, `.rar` or `.7z`
-  archive, or the extracted folder with `otomedius.exe` and `Data/`. Reading
-  RAR/7z needs `bsdtar`, `unrar` or `7z`; ZIP needs nothing extra.
+The sources build in two ways: a **native build** (the default, what the port
+is developed and tested on) and an **optional Flatpak** for users who want the
+sandbox.
 
-Nothing else: the SDK, SDL3 3.4.20 and the Python build dependency are fetched
-by the build script.
+Native build:
+- Linux x86-64 with **Wayland** (the headless tests also run on SDL's
+  offscreen driver).
+- `cc`, `pkg-config`, `python3` and the **capstone** Python module, plus the
+  SDL3 and FreeType development headers. `build-game-native.sh` prints the
+  command for your distribution if something is missing; the packages are:
 
-## Build
+  | Distribution | Packages |
+  |---|---|
+  | Fedora | `gcc pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone` |
+  | Debian / Ubuntu | `build-essential pkg-config libsdl3-dev libfreetype-dev python3-capstone` |
+  | Arch | `gcc pkgconf sdl3 freetype2 python-capstone` |
+  | openSUSE | `gcc pkg-config sdl3-devel freetype2-devel python3-capstone` |
+  | Alpine | `build-base pkgconf sdl3-dev freetype-dev py3-capstone` |
+
+  Package names change between releases; if SDL3 3.4 is not packaged yet, build
+  it from `libsdl-org/SDL` or use the optional Flatpak.
+- Your own copy of the Otomedius dump: a `.zip`, `.rar` or `.7z` archive, or
+  the extracted folder with `otomedius.exe` and `Data/`. Reading RAR/7z needs
+  `bsdtar`, `unrar` or `7z`; ZIP needs nothing extra.
+
+Optional Flatpak: `flatpak` and `flatpak-builder`; the script installs the
+Freedesktop runtime and SDK 26.08 on first use. Fedora:
+`sudo dnf install flatpak flatpak-builder`.
+
+Nothing from the game is downloaded or shipped: the recompiler translates
+*your* executable on *your* machine.
+
+## Build (native, default)
 
 ```sh
 git clone https://github.com/nicobm/otomedius-recomp
 cd otomedius-recomp
+./build-game-native.sh
+```
+
+With no argument the script reuses `out/game`, then searches the XDG Downloads
+and Documents folders for a dump, checks `otomedius.exe` against
+[`recomp/exe.sha256`](recomp/exe.sha256), extracts the normalized dump to
+`out/game`, regenerates `recomp/gen/rc_*.c`, compiles `native/` and the
+generated game, and links `out/otomedius-recomp`. You can also pass the dump
+explicitly (archive or extracted folder); spaces are fine without quotes
+because the script joins the words again, but quote shell metacharacters such
+as the parentheses and brackets in dump names:
+
+```sh
+./build-game-native.sh "/path/to/your/otomedius.zip"
+./build-game-native.sh /path/to/extracted-game
+```
+
+It prints the exact run command; typically:
+
+```sh
+./out/otomedius-recomp ./out/game
+```
+
+For the development loop, recompile only the files you touch and relink
+(`cc ... -c native/x.c`, then the final link); `build-game-native.sh` always
+regenerates and rebuilds everything from scratch.
+
+## Build (optional Flatpak)
+
+For a sandboxed install, the same sources build through the Flatpak manifest:
+
+```sh
 ./build-game-flatpak.sh
-```
-
-With no argument the script searches the XDG Downloads and Documents folders
-for a dump, looks inside it for `otomedius.exe` and `Data/`, checks the
-executable SHA-256 against [`recomp/exe.sha256`](recomp/exe.sha256) and writes
-the normalized `game.zip` the manifest expects. You can also pass the dump
-explicitly. Spaces are fine without quotes (the script joins the words again),
-but quote or escape shell metacharacters such as the parentheses and brackets
-in dump names:
-
-```sh
-./build-game-flatpak.sh "/path/to/your/otomedius.zip"
-./build-game-flatpak.sh /path/to/Otomedius.rar
-```
-
-An existing `game.zip` is reused while its executable hash matches, so the
-dump is not copied again on every build. Pass another dump or delete
-`game.zip` to make the script search from scratch.
-
-The script:
-
-1. checks for `flatpak` and `flatpak-builder` and, if they are missing, prints
-   the install command for your distribution (Fedora, Debian/Ubuntu, Arch,
-   openSUSE, …) and exits; it never installs packages on the host and never
-   uses Toolbx;
-2. finds the dump and verifies `otomedius.exe` and `Data/` (SHA-256 against
-   `recomp/exe.sha256`);
-3. installs the Freedesktop runtime **and SDK 26.08** if they are missing;
-4. downloads the pinned `capstone` wheel (the Flatpak build itself has **no
-   network access**);
-5. recompiles the game, builds the native layer, and installs the Flatpak for
-   the current user through a single local remote (`otomedius-local`, left
-   disabled: run the script again to update the app).
-
-Then launch **Otomedius (recompiled)** from your application menu or with:
-
-```sh
 flatpak run io.github.nicobm.OtomediusRecomp
 ```
 
-See [`FLATPAK.md`](FLATPAK.md) for the package names per distribution and for
-what the sandbox is allowed to access.
+It finds the dump the same way, installs the Freedesktop runtime and SDK 26.08
+if missing, downloads the pinned `capstone` wheel (the build sandbox has no
+network), rebuilds everything inside the SDK and installs the app for the
+current user through one local remote (`otomedius-local`, left disabled: run
+the script again to update it). It requires `flatpak` and `flatpak-builder` and
+never installs packages or uses Toolbx. See [`FLATPAK.md`](FLATPAK.md) for the
+per-distribution commands and the sandbox permissions.
 
 ## Testing (headless, silent)
 
@@ -274,7 +295,8 @@ AZERTY, QWERTZ and other layouts.
        │                                        │                 per x86 function)
        │                                        │
        └── native/ (kernel32, user32, d3d9, d3dx9, AVS) ──cc──▶ out/otomedius-recomp
-                SDL3 + Vulkan (Flatpak runtime 26.08)
+                SDL3 presentation: Vulkan on bare metal, OpenGL/virgl in a Boxes VM
+                 └─ optional: flatpak-builder ──▶ Flatpak sandbox
 ```
 
 - The original image is mapped at its original base address inside a reserved
@@ -299,8 +321,9 @@ AZERTY, QWERTZ and other layouts.
 | `tools/recomp/` | PE reader, x86 discovery/decoder, C emitter, driver |
 | `native/` | native Linux system layer (runtime, Win32, Konami AVS, D3D9) |
 | `recomp/exe.sha256` | hash of the executable the port is validated against |
-| `flatpak/`, `*.json` | Flatpak packaging (manifest, icon, launcher) |
-| `tests/` | headless platform backend used while debugging |
+| `build-game-native.sh` | native build: dump check, recompile, compile, link |
+| `build-game-flatpak.sh`, `flatpak/`, `*.json` | optional sandboxed build and packaging |
+| `tests/` | headless platform backend and the smoke test |
 
 ## Environment variables
 
@@ -370,8 +393,9 @@ The static recompilation, the reverse engineering and the native Linux layer in
 this repository are being developed with several LLMs.
 
 Everything runs against a local dump of the arcade build: the agent reads the
-recompiled C, instruments the emulated Win32/D3D9 layer, and iterates on
-`zig`/`flatpak-builder` builds from the command line. If you want to attempt the
+recompiled C, instruments the emulated Win32/D3D9 layer, and iterates on native
+`cc` builds from the command line (the Flatpak is only for packaging). If you
+want to attempt the
 same kind of port (Konami PC arcade titles share the `libacio`/`libbms`/
 `libtouchpanel` stack, Direct3D 9 and a statically linked MSVC 2005 runtime),
 that combination is a practical starting point - the tooling and the notes in

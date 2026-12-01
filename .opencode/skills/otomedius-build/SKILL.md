@@ -29,6 +29,16 @@ python3 tools/recomp/recomp.py --exe <dump>/otomedius.exe \
 Produces ~5k functions in 42 `rc_*.c` (capstone 5.x). Set
 `PYTHONPATH=../.work/pylib` only if capstone is not installed system-wide.
 
+## One-shot native build (default)
+
+```sh
+./build-game-native.sh ["/path/to/dump"]
+```
+
+It checks the dump hash, regenerates `recomp/gen`, compiles `native/` and
+`rc_*.c`, and links `out/otomedius-recomp`. Use the manual steps below only
+when iterating on a single file.
+
 ## Compile and link (native, fast path)
 
 The three `build-commands` of
@@ -61,7 +71,7 @@ OTOMEDIUS_SMOKE_FRAMES=1200 SDL_AUDIODRIVER=dummy sh tests/smoke.sh
 Use 1200 for intermediate checks and 4700 only when closing. Always redirect
 the log to a file and report `rc`, size and a handful of grepped lines.
 
-## Flatpak (packaging check)
+## Optional Flatpak (packaging)
 
 ```sh
 ./build-game-flatpak.sh            # finds the dump, builds and installs the app

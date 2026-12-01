@@ -1,9 +1,11 @@
 # Building the Flatpak
 
-`build-game-flatpak.sh` is the only supported way to build the game. It needs
-`flatpak`, `flatpak-builder`, `python3` and `curl` (or `wget`), plus your own
-copy of the Otomedius dump. It never installs packages on the host and never
-uses Toolbx.
+`build-game-flatpak.sh` is the **optional** sandboxed build. The default,
+faster development build is `build-game-native.sh` (see the main
+[`README.md`](README.md)); the Flatpak is for users who want the sandbox or a
+packaged install. It needs `flatpak`, `flatpak-builder`, `python3` and `curl`
+(or `wget`), plus your own copy of the Otomedius dump. It never installs
+packages on the host and never uses Toolbx.
 
 ## Prerequisites
 
