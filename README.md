@@ -366,14 +366,24 @@ session: report exit code, sizes and hashes as text.
 | Action | Keyboard | Gamepad |
 |---|---|---|
 | Move | Arrows or W A S D | D-pad / left stick |
-| Shot | Z or J | A (south) |
-| Power-up / bomb | X or K | B (east) |
-| Option / rapid | C or L | X (west) |
-| Special | V or I | Y (north) |
+| Shot (B) | Z or J | A (south) |
+| Bomb (C) | X or K | B (east) |
+| Power-up (A) | C or L | X (west) |
+| Special | touch panel (mouse, pen or touchscreen) | — |
 | Start | Enter | Start |
 | Coin | 5 or 6 | Back |
+| Test mode | F1 | — |
+| Service credit | F2 | — |
+| Coin mech | F3 | — |
 | Fullscreen | F11 | — |
 | Quit | Esc | — |
+
+The cabinet has four directions, three action switches (A/B/C, labelled by the
+game's own INPUT CHECK screen) and start; the fourth pad button is unused
+because the game has no switch for it. The "special" attack is the touch
+panel. `F1` opens the game's test mode, `F2` asks for the service credit and
+`F3` reports the coin mech line; all three are the cabinet system switches the
+game remaps through its own table (BOOKLET §4.17).
 
 Letter keys are read by physical position, so they stay in the same place on
 AZERTY, QWERTZ and other layouts.

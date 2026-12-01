@@ -113,7 +113,16 @@ static void io_get_control_status_buffer(void)
         if (pad.b3) sw |= 0x04u;     /* A BUTTON: power-up */
         if (pad.start) sw |= 0x80u;
         M32(buf + 4) = sw;
-        *(uint8_t *)(MEM + buf + 0x10) = 0;   /* system switches: none mapped yet */
+        /* System switches (status buffer +0x10).  0x4132C0 state 5 walks the
+         * table at 0x5C30E8 -- (raw mask, bit) pairs 0x20/0x10/0x04 ->
+         * 0x01/0x02/0x04 -- and ORs the matching bits into 0x5DC98B; the
+         * pressed edges (0x5DC98A) are what drive TEST (0x45480F) and the
+         * service credit (0x40D8D0). */
+        uint32_t sys = 0;
+        if (pad.test) sys |= 0x20u;      /* TEST */
+        if (pad.service) sys |= 0x10u;   /* SERVICE */
+        if (pad.coinmech) sys |= 0x04u;  /* COIN MECH */
+        *(uint8_t *)(MEM + buf + 0x10) = (uint8_t)sys;
         static int coin_prev;
         if (pad.coin && !coin_prev)
             g_coins++;

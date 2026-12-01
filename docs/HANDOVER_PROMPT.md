@@ -25,6 +25,10 @@ the index, then §0, §16 and the latest session §28). Repo:
   the logo quad (`OTOMEDIUS_DRAWDBG=1`): if its bottom-right x is now 1152
   instead of 2432 the quad is correct by itself and the §26 repair can be
   narrowed (it is a broad rectangle-UV heuristic today).
+- Also **not yet built**: the system switches (§4.17). `F1` should open the
+  game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
+  reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled
+  in `platform_sdl.c` and written to status buffer `+0x10` in `avs.c`.
 - `OTOMEDIUS_EMPTY_ROOT=1` fixes the count=0 model hierarchy (0 heap errors,
   `mask220` stays 0) but exposes the post-attract stall, so it is still opt-in.
 

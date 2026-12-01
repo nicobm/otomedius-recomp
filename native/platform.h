@@ -34,6 +34,10 @@ void platform_audio_close(void);
 typedef struct {
     int coin, start, up, down, left, right;
     int b1, b2, b3, b4;
+    /* PJEI system switches, byte at the status buffer +0x10.  The game remaps
+     * them through the table at 0x5C30E8 into bits 0x01/0x02/0x04 of
+     * 0x5DC98B: raw 0x20 TEST, 0x10 SERVICE, 0x04 COIN MECH. */
+    int test, service, coinmech;
 } pad_state_t;
 
 void platform_read_pad(pad_state_t *out);

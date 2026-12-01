@@ -914,6 +914,56 @@ Additional guards in `patches.c`:
   manager at `[0x5DE23C]` every frame.  This draws the logo quad but not the
   real texture (see §5.4).
 
+### 4.17 Input pipeline (Ghidra, 2026-12-01)
+
+`0x4132C0` state 5 is the whole cabinet input update:
+
+1. `ac_io_pjei_update_control_status_buffer()`; when it returns 0 the previous
+   buffer is reused (`[0x5E1FFF] = 1`).
+2. Otherwise `ac_io_pjei_get_control_status_buffer(&0x5DC950)` fills 0x14
+   bytes: dword switches at `+0x04`, system switches at `+0x10`.
+3. `ac_io_pjei_current_coinstock` / `consume_coinstock` handle credits
+   separately from the switches.
+4. Two remap tables turn raw masks into the game's own bit numbers:
+   `0x5C30A0` (u32 mask, u32 bit; terminated by `0xFFFFFFFF`) for the dword
+   and `0x5C30E8` (u8 mask, u8 bit; terminated by `0xFF`) for the byte.
+
+| raw dword switch | game bit (`0x5DC9BC`) | raw byte switch | bit (`0x5DC98B`) |
+|---|---|---|---|
+| `0x10` LEFT | `0x0001` | `0x20` TEST | `0x01` |
+| `0x08` RIGHT | `0x0002` | `0x10` SERVICE | `0x02` |
+| `0x40` UP | `0x0004` | `0x04` COIN MECH | `0x04` |
+| `0x20` DOWN | `0x0008` | | |
+| `0x04` A (power-up) | `0x0010` | | |
+| `0x02` B (shot) | `0x0020` | | |
+| `0x01` C (bomb) | `0x0040` | | |
+| `0x80` START | `0x0080` | | |
+
+`0x412FE0` then derives the edges the game consumes: `0x5DC9B8` = pressed
+`(word & (word ^ previous))`, `0x5DC9B4` = released, `0x5DC9A0` = latched
+word, `0x5DC9A8` = pressed edges, and the byte pair `0x5DC989`/`0x5DC98A` for
+the system switches.  `[0x5E200C]` freezes the latched copy for N frames.
+The port therefore keeps feeding a *steady* word every frame and lets this
+function do the edges; holding a key is one press, and `0x5DC98A & 2` is what
+calls the service-credit routine `0x40D8D0`.
+
+**Port mapping** (`native/avs.c`, `native/platform_sdl.c`): arrows/WASD, `Z/J`
+A, `X/K` B, `C/L` C, `V/I` b4, Enter start, `5`/`6` coin, `F1` TEST, `F2`
+SERVICE, `F3` COIN MECH.  Before §4.17 the system byte was written as zero, so
+TEST and the service credit were unreachable even though the game supports
+them.
+
+**Replay recorder** (`0x405F80`, the `1101 SetReplayInputFlg` path): during
+playback (`[0x5E294C] == 1`) it compares `rand() & 0xF000` against the recorded
+word and, on the first mismatch, stores the position in `[0x5E2954]`; while
+recording it packs `input | rand() & 0xF000` into the 0x1A5E0-entry buffer at
+`[0x5E1F98]+0x78`.  Its bit map is the game-bit word: `0x01..0x08` directions,
+`0x10` B held, `0x20` C held, `0x40` touch, `0x80` A pressed, `0x100` B
+pressed, `0x200` touch pressed, `0x400` special.  The `REPLAY RAND ERROR`
+overlay that the attract prints comes from this verification, so a mismatch
+means our `rand()` sequence (or its seed) differs from the one that recorded
+the replay — not a rendering problem (§28.3).
+
 ## 5. Estado Actual y Bug/Bloqueo Activo
 
 ### 5.1 Lo que funciona (verificado en local y en Flatpak)

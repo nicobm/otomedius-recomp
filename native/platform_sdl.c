@@ -777,6 +777,16 @@ void platform_read_pad(pad_state_t *out)
         out->start = 1;
     if (key_down(SDLK_5) || key_down(SDLK_6))
         out->coin = 1;
+    /* Cabinet system switches.  F1 opens the game's own test mode (INPUT
+     * CHECK among others), F2 asks the service credit that 0x40D8D0 grants,
+     * F3 reports the coin mech line.  They are pulses: the game derives the
+     * press edges itself in 0x412FE0. */
+    if (key_down(SDLK_F1))
+        out->test = 1;
+    if (key_down(SDLK_F2))
+        out->service = 1;
+    if (key_down(SDLK_F3))
+        out->coinmech = 1;
     if (g_pad) {
         if (SDL_GetGamepadButton(g_pad, SDL_GAMEPAD_BUTTON_DPAD_UP) ||
             SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_LEFTY) < -8000)
