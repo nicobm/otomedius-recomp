@@ -54,6 +54,12 @@ static uint32_t fake_model_iface(void)
  */
 int card_skip_pin(void);   /* card.c */
 
+/* The model destructor (0x415790, return at 0x4157ED) frees the same node
+ * array twice and the later frees fail with 1174.  The header guard below
+ * keeps the heap safe; this records the last FreeLocal call so the 1173/1174
+ * diagnostic can print the pointer and caller. */
+static uint32_t g_last_free_p, g_last_free_caller;
+
 static int skip_chksum(void)
 {
     const char *v = getenv("OTOMEDIUS_CHKSUM");
@@ -192,6 +198,11 @@ int x86_patch_call(uint32_t addr)
             uint32_t msg = M32(cpu->esp + 8u), id = M32(cpu->esp + 12u);
             static int last_id = -1;
             static unsigned nlog;
+            if (msg == 0x558998u || msg == 0x5589B0u || msg == 0x5589C8u ||
+                msg == 0x5589E0u)
+                fprintf(stderr, "bootdbg: [present %u] free-error at "
+                        "FreeLocal(%08x) caller=%08x\n", render_presents(),
+                        g_last_free_p, g_last_free_caller);
             if ((int)id != last_id && nlog < 40) {
                 char buf[128];
                 const unsigned char *p = msg ? (const unsigned char *)(MEM + msg) : 0;
@@ -233,6 +244,22 @@ int x86_patch_call(uint32_t addr)
     }
 
     switch (addr) {
+    case 0x414460u: {
+        uint32_t p = cpu->eax;
+        g_last_free_p = p;
+        g_last_free_caller = M32(cpu->esp);
+        if (p >= 0x18u && (M32(p - 0x18u) & 3u)) {
+            /* Not a MallocLocal block: it was already freed (the model
+             * destructor frees [CModel+8] twice) or is a foreign pointer.
+             * FreeLocal's own error path returns without freeing but also
+             * logs 1172-1177 and poisons every manager; skip it here. */
+            cpu->eax = 0;
+            cpu->eip = M32(cpu->esp);
+            cpu->esp += 4u;
+            return 1;
+        }
+        return 0;
+    }
     case 0x4210F3u:                  /* card login: PIN keypad state */
         /* The login machine 0x420F70 switches on [ebx+0x29D] through the
          * table at 0x42140C; state 2 (here) reads the 4-digit PIN and, once

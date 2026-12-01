@@ -84,6 +84,9 @@ crashes the boot, so do not use it.
 
 ## Optional Flatpak (packaging)
 
+Packaging only: do not build or test the Flatpak on Fedora Workstation; the
+native build is the development and test loop.
+
 ```sh
 ./build-game-flatpak.sh            # finds the dump, builds and installs the app
 flatpak run io.github.nicobm.OtomediusRecomp

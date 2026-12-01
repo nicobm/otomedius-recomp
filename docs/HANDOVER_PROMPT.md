@@ -27,7 +27,8 @@ The default build is native and one-shot:
 ```
 
 It checks the dump hash, regenerates `recomp/gen`, compiles `native/` +
-`rc_*.c` and links `out/otomedius-recomp`. The dump is found automatically by
+`rc_*.c` and links `out/otomedius-recomp`. Never build or test the Flatpak
+here; it is optional packaging. The dump is found automatically by
 `python3 tools/find_game.py` (XDG Downloads/Documents, localized names
 included). The host is Fedora Workstation with the native toolchain: ask the
 user to install anything missing with `sudo dnf install` (gcc,

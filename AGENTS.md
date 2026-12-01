@@ -21,6 +21,8 @@ user in **Spanish**.
 
 - Host: Fedora Workstation 45, GNOME VM. Use the **native** toolchain; ask the
   user to `sudo dnf install` anything missing (never toolbox/containers).
+- Flatpak is **optional packaging only**: never build or test it in this
+  environment; the native build is the development and test loop.
 - Regenerate `rc_*.c` only if `native/x86rt.h` changes. Recompile only the
   touched files, then relink; the full tree is ~5k functions / 42 `rc_*.c`.
 - `tests/smoke.sh` always with `SDL_AUDIODRIVER=dummy`; one hypothesis per run.

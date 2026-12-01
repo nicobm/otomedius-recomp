@@ -3108,10 +3108,26 @@ shallow copy of the CModel shares it). The corruption then makes `MallocLocal`
 fail (1168) and sets `mask220 = 0xFFFFFFFF`, which suspends every manager
 before a game can start.
 
-Ignoring the 1172-1177 messages in `0x403DB0` was tried and reverted: the heap
-is already corrupt when they arrive, and the following 1168 still poisons the
-mask. The real fix is to find what frees or copies the CModel twice; the
-diagnostic is left in place (`OTOMEDIUS_BOOTDBG=1`).
+A second, dominant symptom appears once the pointer is instrumented:
+`0x102f7178` is freed **28 times** from `0x409F6F`, inside the CTexFont glyph
+packing function `0x409D20`. A free/malloc cycle can legitimately reuse an
+address, but all 28 fail FreeLocal's free-list check (1174, error 3), so the
+heap is already corrupt when the font path runs. That points at an overflow
+before the teardown, not only at a double free: `0x415CE0` allocates the node
+array as `count * 0x70` and fills it recursively from the frame tree through
+`0x416CC0`; a cycle or a duplicated node in the hierarchy writes past the
+array and corrupts the next block's header (the four BAD `FreeLocal` pointers).
+
+`FreeLocal` now has a guard: a block whose header fails the same alignment
+check that FreeLocal itself uses is skipped (its own error path returns
+without freeing, but also poisons the manager mask). This removes the 1172
+poisoning; the 1174s remain because the heap is already corrupt. Ignoring
+1172-1177 wholesale in `0x403DB0` was tried and reverted: it hides the error
+without fixing the corruption.
+
+Next session: validate the frame hierarchy before filling the node array
+(every frame reachable exactly once, no self-parent) and compare the game's
+count with the traversal; that is where the overflow can be fixed properly.
 
 ### 23.4 Progress bars and packages
 
@@ -3119,6 +3135,10 @@ diagnostic is left in place (`OTOMEDIUS_BOOTDBG=1`).
 `.text`, from `rc_report.txt`), runtime **16/22 milestones (73 %)** and a
 per-area breakdown. The same session added the per-distribution package table
 for the native build (Fedora, Debian/Ubuntu, Arch, openSUSE, Alpine).
+
+The environment is **native Fedora Workstation**; Flatpak is optional
+packaging only and is not built or tested here (its runtimes and remotes were
+removed to keep the machine clean).
 
 ### 23.5 Verified
 
