@@ -14,8 +14,14 @@
 #include <stdint.h>
 
 /* Parse a `xof 03xxbin` image.  Returns 0 on success, -1 on a malformed file.
- * A previous parse is discarded. */
-int xmodel_parse(const uint8_t *data, uint32_t size);
+ * Several models can be kept at once: `is_player` reserves a slot for the
+ * player's .x so a later stage/enemy model can never evict it. */
+int xmodel_parse(const uint8_t *data, uint32_t size, int is_player);
+
+/* Slot of the model parsed most recently, and the global mesh handle for one
+ * of its local mesh indices (the renderer and the HLE containers use these). */
+int xmodel_model(void);
+int xmodel_mesh_global(int local);
 
 int         xmodel_frame_count(void);
 const char *xmodel_frame_name(int i);

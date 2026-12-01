@@ -11,9 +11,10 @@ the index, then §0, §16 and the latest session §19). Repo:
 - Boots end to end: Konami logo → eAMUSE → warning → intro → title → attract
   with `CGameMan` state 5. Player model drawn and textured; 2D HUD works.
 - `tests/smoke.sh` (4700 presents, dummy audio): **PASS**.
-- Last fix: dumps that ship `otomedius.ini` and no `oto.ini` now boot (read-only
-  alias in `win32_kernel32.c`, BOOKLET §19).
-- Open: engine material→texture mapping, per-model `.x` for stage/enemies,
+- Last work: per-model `.x` store + dynamic containers. The attract now parses
+  and keeps **12 models** (player + 11 extras, 2–8 frames each) without
+  crashing; drawing the extras in the scene is the next step (BOOKLET §20).
+- Open: scene walk for stage/enemy containers, engine material→texture mapping,
   replay RNG overlay (`0x42F6A0` draws `"REPLAY RAND ERROR %d/%d"`), long
   warning text.
 
@@ -47,12 +48,16 @@ Always `SDL_AUDIODRIVER=dummy`; one short hypothesis per run; grep the log.
   `rc_*.c`. No guessing from logs.
 - English for code, comments, docs and commits; Spanish with the user.
 - Surgical diffs, no full rebuilds or smoke runs without a hypothesis.
-- No images or full logs in context; report exit codes, hashes and sizes.
+- No images or full logs in context. Build/test output goes to a file; report
+  exit code, size and at most ~5 grepped lines. Intermediate runs use
+  `OTOMEDIUS_SMOKE_FRAMES=1200` / `OTOMEDIUS_QUIT_AT`; the full 4700 only when
+  closing. Every huge log printed once is re-sent on every later turn.
 - No commit/push without `TERMINAR`.
 
 ## Next steps
 
-1. Engine material→texture and material alpha (§14.7).
-2. Per-model `.x` store + dynamic container table for stage/enemies.
+1. Make the scene walk draw the stage/enemy containers (they are parsed and
+   mapped now; the attract still reports only the player's 6 meshes).
+2. Engine material→texture and material alpha (§14.7).
 3. Replay RNG overlay (compare the CRT `rand` sequence; draw path above).
 4. Long warning text and boot logos.

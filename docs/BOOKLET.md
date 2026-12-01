@@ -10,8 +10,8 @@
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§18 are
-> contributions that do not change it and **§19** is the latest session log.
+> the long warning text. Read **§16** for the port status; §17–§19 are
+> contributions and earlier sessions, and **§20** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -38,7 +38,8 @@ purpose. **Do not read it end to end.**
 | 16 | Network banner resolved; current port status and working method | **Start here for the port state** |
 | 17 | Cabinet inputs and coins (2026-11-21 contribution) | Switch/coin HLE |
 | 18 | Virtual e-Amusement card (2026-11-21 contribution) | Card HLE and `OTOMEDIUS_CARD` |
-| 19 | Latest session (2026-12-01): clean-dump boot | `otomedius.ini`/`oto.ini` alias |
+| 19 | Session 2026-12-01: clean-dump boot | `otomedius.ini`/`oto.ini` alias |
+| 20 | Session 2026-12-01: per-model `.x` store | Stage/enemy models load; containers |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -2897,3 +2898,54 @@ Next objectives are unchanged from §16.7: engine material→texture mapping,
 per-model `.x` store for stage/enemies, the replay RNG overlay
 (`0x42F6A0` draws `"REPLAY RAND ERROR %d/%d"` from `0x55BEB0`) and the long
 warning text.
+
+---
+
+## 20. Session 2026-12-01: per-model `.x` store (stage and enemies)
+
+### 20.1 What changed
+
+`native/xmodel.c` used one global model and `native/d3dx9.c` only built a
+hierarchy for the player's `.x` (the `p02_*` names); every other model returned
+`S_OK` with a NULL hierarchy, and the container table was reset on each parse.
+
+- `xmodel.c` now keeps **12 models** at once (slot 0 is reserved for the
+  player, so a stage/enemy model can never evict it). Per model: 128 frames,
+  32 meshes, 32768 vertices/faces.
+- A mesh handle is `model * XM_MAX_MESHES + local`, so the renderer and the HLE
+  containers still take one integer and reach the right model.
+- Parsing the same image again reuses its slot. The key is an FNV-1a hash of
+  the image header plus the size, because the engine may reuse the same
+  decompression buffer for a different model.
+- `d3dx9.c` builds the real frame tree for **every** `.x` the game loads. The
+  container side table is append-only (512 entries, update by address) instead
+  of per-model. A non-player model the parser cannot handle keeps the old
+  `S_OK`/NULL behaviour, so the pak load never fails because of it.
+
+### 20.2 Verified (native GCC 16.2.1, SDL3 3.4.20)
+
+- `tests/smoke.sh` (4700 presents, dummy audio): **PASS**, exit 0,
+  `DEMO state=5`, `mask220=00000000`, no `no recompiled code`.
+- **12 models parsed** in one attract run: the player plus 11 extras
+  (2–8 frames, 1–2 meshes, 250–724 vertices each).
+- The attract still reports only the player's 6 meshes / 7979 faces in the
+  container walk, so drawing the extras in the scene is the pending step.
+- Limits: a 13th extra model falls back to `S_OK`/NULL; 512 containers.
+
+### 20.3 Files
+
+| File | Change |
+|---|---|
+| `native/xmodel.c`, `native/xmodel.h` | model pool, mesh handles, FNV dedupe, bigger per-model limits |
+| `native/d3dx9.c` | hierarchy for every `.x`, append-only container table |
+| `AGENTS.md` | short project rules, oracle and context budget |
+| `.opencode/skills/otomedius-{build,re}/SKILL.md` | on-demand build and RE procedures |
+| `docs/AGENTIC.md` | agentic-recompilation practices and baseline |
+| `docs/HANDOVER_PROMPT.md` | updated state and next steps |
+
+### 20.4 Next
+
+1. Make the scene walk draw the extra containers: the frames are attached to
+   the root returned to the game, so check `0x415810` / `0x416220` and why only
+   the player's six containers reach the draw.
+2. Then the engine material→texture mapping (§14.7) and material alpha.

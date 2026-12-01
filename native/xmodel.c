@@ -27,11 +27,12 @@
 #define XM_MAX_TPL     32
 #define XM_MAX_MEMBERS 8
 #define XM_MAX_DIMS    2
-#define XM_MAX_FRAMES  96
-#define XM_MAX_MESHES  8
-#define XM_MAX_VERTS   8192
-#define XM_MAX_FACES   8192
+#define XM_MAX_FRAMES  128
+#define XM_MAX_MESHES  32
+#define XM_MAX_VERTS   32768
+#define XM_MAX_FACES   32768
 #define XM_MAX_MATS    8
+#define XM_MAX_MODELS  12
 #define XM_NAME        28
 
 enum {
@@ -90,17 +91,42 @@ static int g_irem;
 static const uint8_t *g_flist;
 static int g_frem;
 
-static xm_frame g_frames[XM_MAX_FRAMES];
-static int      g_nframes;
-static xm_mesh  g_meshes[XM_MAX_MESHES];
-static int      g_nmeshes;
+/* Several models live at once: the attract keeps the player's .x while the
+ * stage and its enemies load theirs.  The parser below still speaks in terms
+ * of one model (g_cur) because it fills one image at a time. */
+typedef struct {
+    int      used;
+    int      is_player;
+    uintptr_t src;
+    uint32_t size;
+    uint32_t hash;
+    xm_frame frames[XM_MAX_FRAMES];
+    int      nframes;
+    xm_mesh  meshes[XM_MAX_MESHES];
+    int      nmeshes;
+    float    verts[XM_MAX_VERTS * 3];
+    float    norms[XM_MAX_VERTS * 3];
+    float    uvs[XM_MAX_VERTS * 2];
+    uint32_t idx[XM_MAX_FACES * 3];
+    uint32_t facemat[XM_MAX_FACES];
+    int      nverts, nfaces;
+} xm_model;
 
-static float    g_verts[XM_MAX_VERTS * 3];
-static float    g_norms[XM_MAX_VERTS * 3];
-static float    g_uvs[XM_MAX_VERTS * 2];
-static uint32_t g_idx[XM_MAX_FACES * 3];
-static uint32_t g_facemat[XM_MAX_FACES];
-static int      g_nverts, g_nfaces;
+static xm_model  g_models[XM_MAX_MODELS];
+static xm_model *g_cur;
+static int       g_model;
+
+#define g_frames  (g_cur->frames)
+#define g_nframes (g_cur->nframes)
+#define g_meshes  (g_cur->meshes)
+#define g_nmeshes (g_cur->nmeshes)
+#define g_verts   (g_cur->verts)
+#define g_norms   (g_cur->norms)
+#define g_uvs     (g_cur->uvs)
+#define g_idx     (g_cur->idx)
+#define g_facemat (g_cur->facemat)
+#define g_nverts  (g_cur->nverts)
+#define g_nfaces  (g_cur->nfaces)
 
 /* ---- primitive readers -------------------------------------------------- */
 
@@ -801,8 +827,61 @@ static void read_object(void)
 
 /* ---- public API --------------------------------------------------------- */
 
-int xmodel_parse(const uint8_t *data, uint32_t size)
+/* FNV-1a over the image header: the engine may reuse the same decompression
+ * buffer for a different model, so the source pointer alone is not a key. */
+static uint32_t model_key(const uint8_t *d, uint32_t n)
 {
+    uint32_t h = 2166136261u, i, lim = n < 4096u ? n : 4096u;
+    for (i = 0; i < lim; i++) {
+        h ^= d[i];
+        h *= 16777619u;
+    }
+    return h ^ n;
+}
+
+int xmodel_parse(const uint8_t *data, uint32_t size, int is_player)
+{
+    int slot = -1, reuse = 0, i;
+    uint32_t key;
+
+    if (!data)
+        return -1;
+    key = model_key(data, size);
+    /* Parsing the same image again (the attract rebuilds its scene) reuses
+     * the slot instead of spending another one. */
+    for (i = 0; i < XM_MAX_MODELS; i++) {
+        xm_model *m = &g_models[i];
+        if (m->used && m->hash == key && m->size == size &&
+            m->is_player == is_player) {
+            slot = i;
+            reuse = 1;
+            break;
+        }
+    }
+    if (slot < 0) {
+        if (is_player) {
+            slot = 0;                   /* the player always keeps slot 0 */
+        } else {
+            for (i = 1; i < XM_MAX_MODELS; i++)
+                if (!g_models[i].used) {
+                    slot = i;
+                    break;
+                }
+        }
+        if (slot < 0)
+            return -1;                  /* pool full: caller falls back */
+        memset(&g_models[slot], 0, sizeof g_models[slot]);
+        g_models[slot].used = 1;
+        g_models[slot].is_player = is_player;
+        g_models[slot].src = (uintptr_t)data;
+        g_models[slot].size = size;
+        g_models[slot].hash = key;
+    }
+    g_cur = &g_models[slot];
+    g_model = slot;
+    if (reuse)
+        return g_cur->nframes ? 0 : -1;
+
     g_data = data;
     g_size = size;
     g_pos = 0;
@@ -817,17 +896,21 @@ int xmodel_parse(const uint8_t *data, uint32_t size)
 
     if (size < 16 || memcmp(data, "xof ", 4)) {
         fprintf(stderr, "xmodel: not a binary .x image\n");
+        g_cur->used = 0;
         return -1;
     }
     if (data[8] != 'b' || data[9] != 'i' || data[10] != 'n') {
         fprintf(stderr, "xmodel: only binary .x is supported (\"%.16s\")\n",
                 (const char *)data);
+        g_cur->used = 0;
         return -1;
     }
     g_pos = 16;
     parse_templates();
-    if (g_err)
+    if (g_err) {
+        g_cur->used = 0;
         return -1;
+    }
     if (g_verbose)
         fprintf(stderr, "xmodel: %d templates\n", g_ntpl);
 
@@ -840,12 +923,39 @@ int xmodel_parse(const uint8_t *data, uint32_t size)
         if (g_nframes > before)
             break;
     }
-    if (g_err)
+    if (g_err || !g_nframes) {
+        g_cur->used = 0;
         return -1;
+    }
     if (g_verbose)
-        fprintf(stderr, "xmodel: %d frames, %d meshes, %d verts, %d faces\n",
-                g_nframes, g_nmeshes, g_nverts, g_nfaces);
-    return g_nframes ? 0 : -1;
+        fprintf(stderr, "xmodel: model %d %s: %d frames, %d meshes, "
+                "%d verts, %d faces\n", g_model,
+                is_player ? "player" : "extra", g_nframes, g_nmeshes,
+                g_nverts, g_nfaces);
+    return 0;
+}
+
+int xmodel_model(void) { return g_model; }
+
+int xmodel_mesh_global(int local)
+{
+    if (local < 0 || local >= g_nmeshes)
+        return -1;
+    return g_model * XM_MAX_MESHES + local;
+}
+
+/* A mesh handle is model * XM_MAX_MESHES + local mesh index. */
+static xm_model *mesh_model(int m, int *local)
+{
+    int mi;
+    if (m < 0)
+        return NULL;
+    mi = m / XM_MAX_MESHES;
+    *local = m % XM_MAX_MESHES;
+    if (mi >= XM_MAX_MODELS || !g_models[mi].used ||
+        *local >= g_models[mi].nmeshes)
+        return NULL;
+    return &g_models[mi];
 }
 
 int xmodel_frame_count(void) { return g_nframes; }
@@ -869,45 +979,65 @@ int xmodel_frame_mesh(int i)
 int xmodel_mesh_count(void) { return g_nmeshes; }
 const char *xmodel_mesh_name(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? g_meshes[m].name : "";
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? md->meshes[l].name : "";
 }
 int xmodel_mesh_nverts(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? g_meshes[m].nverts : 0;
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? md->meshes[l].nverts : 0;
 }
 int xmodel_mesh_nfaces(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? g_meshes[m].nfaces : 0;
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? md->meshes[l].nfaces : 0;
 }
 int xmodel_mesh_nmats(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? g_meshes[m].nmats : 0;
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? md->meshes[l].nmats : 0;
 }
 const float *xmodel_mesh_pos(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? &g_verts[g_meshes[m].first_vert * 3] : NULL;
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? &md->verts[md->meshes[l].first_vert * 3] : NULL;
 }
 const float *xmodel_mesh_norm(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? &g_norms[g_meshes[m].first_vert * 3] : NULL;
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? &md->norms[md->meshes[l].first_vert * 3] : NULL;
 }
 const float *xmodel_mesh_uv(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? &g_uvs[g_meshes[m].first_vert * 2] : NULL;
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? &md->uvs[md->meshes[l].first_vert * 2] : NULL;
 }
 const uint32_t *xmodel_mesh_idx(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? &g_idx[g_meshes[m].first_face * 3] : NULL;
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? &md->idx[md->meshes[l].first_face * 3] : NULL;
 }
 const uint32_t *xmodel_mesh_facemat(int m)
 {
-    return (m >= 0 && m < g_nmeshes) ? &g_facemat[g_meshes[m].first_face] : NULL;
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    return md ? &md->facemat[md->meshes[l].first_face] : NULL;
 }
 const float *xmodel_mesh_matcolor(int m, int mat)
 {
-    if (m < 0 || m >= g_nmeshes || mat < 0 || mat >= XM_MAX_MATS)
+    int l;
+    xm_model *md = mesh_model(m, &l);
+    if (!md || mat < 0 || mat >= XM_MAX_MATS)
         return NULL;
-    return &g_meshes[m].mat[mat * 4];
+    return &md->meshes[l].mat[mat * 4];
 }
 
 void xmodel_dump(void)

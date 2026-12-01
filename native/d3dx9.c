@@ -1182,7 +1182,7 @@ static uint32_t hle_mesh_object(void)
 /* Container methods are C++ thiscall: `this` is in ecx, not on the stack. */
 /* Containers do not carry the mesh index themselves (the game's loader and
  * skinning code own that layout), so keep a side table keyed by address. */
-#define HLE_MAX_CONTAINERS 16
+#define HLE_MAX_CONTAINERS 512
 static uint32_t hle_cont_addr[HLE_MAX_CONTAINERS];
 static int      hle_cont_mesh[HLE_MAX_CONTAINERS];
 static float    hle_cont_world[HLE_MAX_CONTAINERS][16];
@@ -1203,6 +1203,19 @@ static void hle_mat_mul(float *out, const float *a, const float *b)
 
 static void hle_cont_map(uint32_t container, int mesh, const float *world)
 {
+    /* The player and the stage/enemy models keep their containers at the same
+     * time, so the table is append-only and updates an address it already
+     * knows instead of assuming one active model. */
+    for (int i = 0; i < hle_cont_n; i++) {
+        if (hle_cont_addr[i] == container) {
+            hle_cont_mesh[i] = mesh;
+            if (world)
+                memcpy(hle_cont_world[i], world, 64);
+            else
+                memset(hle_cont_world[i], 0, 64);
+            return;
+        }
+    }
     if (hle_cont_n < HLE_MAX_CONTAINERS) {
         hle_cont_addr[hle_cont_n] = container;
         hle_cont_mesh[hle_cont_n] = mesh;
@@ -1391,18 +1404,17 @@ static void hle_frame_world(int i, float *out)
 }
 
 static int hle_build_from_x(uint32_t allocator, uint32_t src, uint32_t size,
-                            uint32_t ppFrame)
+                            uint32_t ppFrame, int is_player)
 {
     int n, i;
 
     if (!src || size < 16)
         return 0;
-    if (xmodel_parse((const uint8_t *)(MEM + src), size) != 0)
+    if (xmodel_parse((const uint8_t *)(MEM + src), size, is_player) != 0)
         return 0;
     n = xmodel_frame_count();
     if (n <= 0 || n > HLE_MAX_FRAMES)
         return 0;
-    hle_cont_n = 0;
     for (i = 0; i < n; i++) {
         hle_frame_addr[i] = hle_create_frame(allocator, xmodel_frame_name(i));
         if (!hle_frame_addr[i]) {
@@ -1434,7 +1446,7 @@ static int hle_build_from_x(uint32_t allocator, uint32_t src, uint32_t size,
         c = hle_container();
         M32(hle_frame_addr[i] + 0x44) = c + 4u;     /* pMeshContainer */
         hle_frame_world(i, w);
-        hle_cont_map(c, mesh, w);
+        hle_cont_map(c, xmodel_mesh_global(mesh), w);
     }
     M32(ppFrame) = hle_frame_addr[0];
     if (getenv("OTOMEDIUS_XMODEL_DBG"))
@@ -1579,10 +1591,10 @@ static void d3dx_LoadMeshHierarchyFromXInMemory(void)
         RET32(0);
         return;
     }
-    /* Only synthesise the player hierarchy.  The game loads ~80 .x files;
-     * creating 70 frames for each one exhausts the local heap and aborts the
-     * pak build (2207:Failed Alloc FrameInfs).  The player .x contains the
-     * p02_* frame names. */
+    /* Every model the game loads gets its real hierarchy: the player, the
+     * stage and the enemies.  A bounded per-model store keeps them alive at
+     * the same time (xmodel.c); the synthetic player hierarchy below is only
+     * the last-resort fallback. */
     if (src && size) {
         uint32_t n = size > 0x200000u ? 0x200000u : size;
         const uint8_t *p = MEM + src;
@@ -1592,10 +1604,6 @@ static void d3dx_LoadMeshHierarchyFromXInMemory(void)
                 break;
             }
     }
-    if (!is_player) {
-        RET32(0);
-        return;
-    }
     pak_scan(src, size);
     if (!allocator || !ppFrame) {
         RET32(0x80004005u);
@@ -1604,7 +1612,13 @@ static void d3dx_LoadMeshHierarchyFromXInMemory(void)
     /* Prefer the real frame tree parsed from the .x image.  The synthetic
      * hierarchy below stays as a fallback so the attract never loses its
      * model if a file uses a variant this parser does not understand. */
-    if (hle_build_from_x(allocator, src, size, ppFrame)) {
+    if (hle_build_from_x(allocator, src, size, ppFrame, is_player)) {
+        RET32(0);
+        return;
+    }
+    if (!is_player) {
+        /* A model we cannot parse keeps the old behaviour: S_OK with no
+         * hierarchy, so the game skips it instead of failing the load. */
         RET32(0);
         return;
     }
