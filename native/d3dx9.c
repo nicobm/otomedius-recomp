@@ -1625,8 +1625,17 @@ static void d3dx_LoadMeshHierarchyFromXInMemory(void)
         return;
     }
     if (!is_player) {
-        /* A model we cannot parse keeps the old behaviour: S_OK with no
-         * hierarchy, so the game skips it instead of failing the load. */
+        /* A model we cannot parse must not return count 0: the CModel builder
+         * allocates count*0x70 and then always writes a 0x70-byte root node,
+         * so count 0 corrupts the local heap.  An empty root keeps count >= 1.
+         * It is opt-in until the attract transition hang (the next blocker
+         * once the heap is healthy) is fixed; see booklet §24. */
+        const char *er = getenv("OTOMEDIUS_EMPTY_ROOT");
+        if (er && *er && *er != '0') {
+            uint32_t r = hle_create_frame(allocator, "hle_empty");
+            if (r)
+                M32(ppFrame) = r;
+        }
         RET32(0);
         return;
     }

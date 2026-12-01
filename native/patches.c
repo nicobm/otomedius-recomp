@@ -244,10 +244,27 @@ int x86_patch_call(uint32_t addr)
     }
 
     switch (addr) {
+    case 0x415790u:                  /* CModel destructor */
+        /* 0x415740 increments [root+0x60]; the destructor decrements it,
+         * destroys the frames at zero, then frees the node array [CModel+8]
+         * and releases the animation.  It does not clear +8, so a second
+         * destruction frees the array again and decrements the already-freed
+         * root.  If +8 is already zero the object was destroyed: return. */
+        if (cpu->esi && M32(cpu->esi + 8u) == 0u) {
+            cpu->eax = 0;
+            cpu->eip = M32(cpu->esp);
+            cpu->esp += 4u;
+            return 1;
+        }
+        return 0;
     case 0x414460u: {
         uint32_t p = cpu->eax;
         g_last_free_p = p;
         g_last_free_caller = M32(cpu->esp);
+        /* Make the model destructor idempotent: the node array is freed here,
+         * so clear [CModel+8] before handing it to FreeLocal. */
+        if (g_last_free_caller == 0x4157EDu && cpu->esi)
+            M32(cpu->esi + 8u) = 0u;
         if (p >= 0x18u && (M32(p - 0x18u) & 3u)) {
             /* Not a MallocLocal block: it was already freed (the model
              * destructor frees [CModel+8] twice) or is a foreign pointer.

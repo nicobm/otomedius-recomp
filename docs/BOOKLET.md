@@ -10,8 +10,8 @@
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§22 are
-> contributions and earlier sessions, and **§23** is the latest session log.
+> the long warning text. Read **§16** for the port status; §17–§23 are
+> contributions and earlier sessions, and **§24** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -43,6 +43,7 @@ purpose. **Do not read it end to end.**
 | 21 | Session 2026-12-01: Wayland-only sandbox | No X11; Vulkan bare metal / virgl in Boxes |
 | 22 | Session 2026-12-01: native build default | `build-game-native.sh`; Flatpak optional |
 | 23 | Session 2026-12-01: fast tests and heap diagnosis | no-render gate; FreeLocal double free |
+| 24 | Session 2026-12-01: count=0 model overflow fixed | empty root; next scene MemBlock |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -3156,3 +3157,89 @@ removed to keep the machine clean).
 | `native/avs.c` | `AUTOCOIN/AUTOSTART` wait for the attract (`AUTOINPUT_AT`) |
 | `README.md` | progress bars, fast-test and quit switches |
 | `AGENTS.md`, skill | fast state gate in the context budget |
+
+---
+
+## 24. Session 2026-12-01: the count=0 model overflow (root cause)
+
+### 24.1 Static pass (REA + the recompiled code)
+
+The xrefs answered it without more smokes:
+
+- `0x415CE0` (node-array builder) is called from `0x414BB8`/`0x414CCF` in the
+  `.x` loader with `ebx` = node count.
+- The count is whatever the caller has in `[esp+0x34]`; the bootdbg line
+  `415ce0 model build count(ebx)=...` shows the value per model. Early models
+  logged **0**, and another `0` appeared at present 6883.
+- `0x415CE0` does `imul edi, ebx, 0x70`, `MallocLocal(0x5E1F28, edi)`, and then
+  **always writes the root node** at 0x415D20-0x415D33 (root pointer plus four
+  1.0 floats at +0x20..+0x2c). With `count == 0` the allocation is zero bytes
+  and the 0x70-byte node write overruns the next heap block: this is what
+  produced the garbage headers (`hdr=62c3f3b1`, ...) and the cascade
+  `1172/1174 FreeLocal` -> `1168 MallocLocal` -> `mask220=0xFFFFFFFF`.
+- `0x415740` is the CModel constructor: it stores the root at `[CModel]`,
+  the animation at `+0x14` and increments the root refcount `[root+0x60]`.
+  `0x415790` is the destructor. The "double free" seen earlier was a symptom
+  of the already-corrupted CModel, not the cause.
+- `0x409D20`/`0x409F6F` (CTexFont packing) frees its per-glyph buffer; the 28
+  repeated 1174s were a victim of the same corruption.
+
+### 24.2 Why the count was zero
+
+For a non-player `.x` the parser did not understand, the HLE returned `S_OK`
+with a NULL hierarchy (the old synthetic path only existed for the player).
+The game then built an empty CModel: node count 0. The one-line consequence
+was the overflow above.
+
+### 24.3 Fix
+
+`native/d3dx9.c`: a non-player model that cannot be parsed can now return one
+frame, an empty root (`hle_empty`) allocated through the game's
+`ID3DXAllocateHierarchy`. The count is then at least 1, the node array is
+0x70 bytes and the root write fits. A model with no mesh draws nothing, which
+is the intended behaviour for an unsupported file.
+
+The fix is behind `OTOMEDIUS_EMPTY_ROOT=1` for now: enabling it removes the
+heap corruption but exposes a hang in the attract transition (below), so the
+default keeps the old path and the smoke gate green.
+
+The defensive pieces from §23 are kept: the `FreeLocal` header guard (skips a
+block whose header fails the same alignment check FreeLocal uses) and the
+BOOTDBG `BAD FreeLocal`/last-free diagnostics.
+
+### 24.4 Verified
+
+- Fast gate with `OTOMEDIUS_EMPTY_ROOT=1` (`NORENDER`, 400 presents after
+  `DEMO state=5`): **0 FreeLocal errors, 0 MallocLocal errors, mask220 only
+  `00000000`** (it used to reach `0xFFFFFFFF`), and the attract state machine
+  cycles (`5 -> 0 -> 1 -> 2 -> 3 -> 4 -> 5`).
+- Full rendered smoke with the flag: hangs around present 4200 in the scene
+  managers (`0x47xxxx` dispatch loop), so the flag stays opt-in.
+- Full rendered smoke with the default: **PASS** (old path; state 5 reached,
+  the heap teardown errors remain).
+
+### 24.5 New blocker: the next scene's pak load
+
+With the heap healthy the attract transition no longer gets suspended: the
+rendered smoke (no input) spins in the scene managers around `0x47xxxx` and
+never reaches present 4700. With `AUTOCOIN/AUTOSTART` the cycle completes and
+the next scene load logs:
+
+```
+2314:Failed Alloc MemBlock:[%s:%d]   mask220=001f8000
+2300:Failed Decompress:[%s]          mask220=ffffffff
+```
+
+This is the pak loader's `MemBlock` pool, not the local heap: the count=0
+overflow is gone, but the follow-up load cannot get/decompress its block. Next
+session: identify the MemBlock allocator (the `2314` caller and the pool
+sizes) and why the second scene's block does not fit — possibly the extra
+models/empty roots, possibly the updated dump's pak layout.
+
+### 24.6 Files
+
+| File | Change |
+|---|---|
+| `native/d3dx9.c` | empty root frame for unparsed non-player models |
+| `native/patches.c` | FreeLocal header guard, destructor idempotence, BAD/last-free diagnostics |
+| `docs/BOOKLET.md` | this section |

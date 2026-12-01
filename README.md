@@ -77,7 +77,7 @@ graphics 2D   [██████████████████░░]  90
 3D models     [██████████████░░░░░░]  70%   player textured; stage/enemies pending
 audio/video   [████████████████████] 100%   dsound mixer, WMV3 + WMAv2
 boot/attract  [████████████████████] 100%   logo -> title -> attract (state 5)
-gameplay      [████████░░░░░░░░░░░░]  40%   stage start blocked by a heap bug
+gameplay      [█████████░░░░░░░░░░░]  45%   heap fixed; next scene fails MemBlock
 performance   [████████░░░░░░░░░░░░]  40%   ~25 fps software rasteriser
 packaging     [████████████████████] 100%   native build + optional Flatpak
 ```
@@ -102,7 +102,7 @@ packaging     [████████████████████] 100
 - [x] Cabinet inputs and coins
 - [x] Virtual e-Amusement card
 - [ ] Draw the stage/enemy containers in the scene (parsed and stored today)
-- [ ] Start gameplay after the attract (local-heap fix under test)
+- [ ] Start gameplay after the attract (heap fixed; next scene fails MemBlock alloc)
 - [ ] Engine material-to-texture mapping (by-name heuristic today)
 - [ ] Replay RNG overlay (`REPLAY RAND ERROR`)
 - [ ] Long warning text and boot logos
@@ -403,6 +403,7 @@ AZERTY, QWERTZ and other layouts.
 | `OTOMEDIUS_DUMP_FB=frame.ppm` | write one software frame (headless verification); Esc/window close also writes `frame.ppm.quit` |
 | `OTOMEDIUS_QUIT_AT=n` | request a clean quit at present `n` (test harness) |
 | `OTOMEDIUS_QUIT_STATE=n` | quit `OTOMEDIUS_QUIT_STATE_HOLD` presents (default 60) after `CDemoPlayMan` reaches state `n` |
+| `OTOMEDIUS_EMPTY_ROOT=1` | return an empty root for unparsed models (fixes the count=0 heap overflow; exposes the attract transition hang) |
 | `OTOMEDIUS_DUMP_AT=n` | which frame to dump (default 200) |
 | `OTOMEDIUS_TEST_QUAD=1\|2` | renderer self-test / texture preview |
 | `OTOMEDIUS_TEXTURES=1` | real `LockRect`/surface uploads (see HANDOVER §7.6) |
