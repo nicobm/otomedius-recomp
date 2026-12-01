@@ -55,19 +55,25 @@ what to do without guessing. The rules live in
 
 ## Progress
 
-Translation (objective, from `recomp/gen/rc_report.txt`):
+> Only the **translation** number is measured. The runtime and per-area bars
+> are a **milestone checklist turned into a rough percentage**: the weights are
+> subjective and move when a milestone is added, split or re-scoped. Read them
+> as direction, not precision.
+
+Translation (measured, from `recomp/gen/rc_report.txt`):
 
 ```
 translation   [███████████████████░]  95.7%   5022 functions · 381 616 instructions
 ```
+`= 1 299 193 / 1 357 495 bytes` of `.text` decoded.
 
-Runtime (milestone estimate, not a byte metric):
+Runtime (estimate: 16 of 22 checklist items):
 
 ```
-runtime       [███████████████░░░░░]  73%     16 / 22 milestones
+runtime       [███████████████░░░░░]  73%*    16 / 22 milestones
 ```
 
-Breakdown (same milestone estimate, by area):
+Breakdown (same rough estimate, subjective weights):
 
 ```
 core          [████████████████████] 100%   PE loader, recompiler, CPU runtime
@@ -110,12 +116,15 @@ packaging     [████████████████████] 100
 
 </details>
 
-A full native rebuild takes about two minutes on 12 cores (generation ~57 s
-plus compile ~1 min); the optional Flatpak takes longer. Both bars are updated
-by hand when a session closes: the translation number is bytes of `.text`
-decoded, while the runtime number counts verified milestones (16/22 ≈ 73 %).
-The remaining ~4 % of translation is mostly unhandled mnemonics in CRT/debug
-code, so the remaining work is runtime/HLE, not more decoding.
+Only the translation number comes from a tool (`recomp/gen/rc_report.txt`:
+1 299 193 / 1 357 495 bytes, 95.71 %); everything else is a hand-maintained
+checklist. A milestone can move inside without changing the count: the
+`count=0` heap overflow and `Title.bin` are fixed, but "Start gameplay" stays
+unchecked until the 4200 transition loop is solved. A full native rebuild
+takes about two minutes on 12 cores (generation ~57 s plus compile ~1 min);
+the optional Flatpak takes longer. The remaining ~4 % of translation is mostly
+unhandled mnemonics in CRT/debug code, so the remaining work is runtime/HLE,
+not more decoding.
 
 ## Status
 
