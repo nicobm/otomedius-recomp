@@ -262,11 +262,13 @@ Native build:
   Package names change between releases; if SDL3 3.4 is not packaged yet, build
   it from `libsdl-org/SDL` or use the optional Flatpak.
 
-- `ffmpeg` (the CLI) to decode the intro movie (WMV3). Without it the game
-  still boots, but the ~60 s intro is black. Fedora's `ffmpeg-free` does not
-  include the WMV3 decoder: install the full `ffmpeg` from RPM Fusion
-  (`sudo dnf swap ffmpeg-free ffmpeg --allowerasing`).
-  `build-game-native.sh` warns and prints the command when it is missing.
+- `ffmpeg` (the CLI) to play the intro movie (WMV3). Without it, or with
+  Fedora's `ffmpeg-free` (no WMV3 decoder, omitted for patent reasons), the
+  port **skips the intro automatically** instead of showing ~60 s of black.
+  The full ffmpeg from RPM Fusion (or built from source with
+  `--enable-decoder=wmv3`) enables the video; the code is open source, but
+  WMV3/VC-1 carries patent terms in some countries. It is optional.
+  `build-game-native.sh` prints the commands and this note.
 - Your own copy of the Otomedius dump: a `.zip`, `.rar` or `.7z` archive, or
   the extracted folder with `otomedius.exe` and `Data/`. Reading RAR/7z needs
   `bsdtar`, `unrar` or `7z`; ZIP needs nothing extra.

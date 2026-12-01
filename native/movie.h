@@ -22,6 +22,12 @@ int  movie_active(void);
 /* 1 once the stream ended and every frame was consumed. */
 int  movie_finished(void);
 
+/* 1 when the installed ffmpeg has the WMV3 decoder.  Fedora's ffmpeg-free
+ * does not (patent policy); the caller then skips the intro instead of
+ * waiting ~60 s on a black screen.  The full ffmpeg from source or RPM Fusion
+ * is open source but carries the codec's patent terms, so it stays optional. */
+int  movie_wmv3_available(void);
+
 /* Copy the newest BGRA frame into dst (dst_w x dst_h, scaled with a nearest
  * filter and alpha forced opaque).  Returns 1 when a new frame was written. */
 int  movie_frame(uint8_t *dst, int dst_w, int dst_h);

@@ -10,8 +10,8 @@
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
 > model is drawn and textured, and the 2D HUD works. Open work: engine
 > material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§25 are
-> contributions and earlier sessions, and **§26** is the latest session log.
+> the long warning text. Read **§16** for the port status; §17–§26 are
+> contributions and earlier sessions, and **§27** is the latest session log.
 
 ## How to use this document (agents)
 
@@ -46,6 +46,7 @@ purpose. **Do not read it end to end.**
 | 24 | Session 2026-12-01: count=0 model overflow fixed | empty root; next scene MemBlock |
 | 25 | Session 2026-12-01: heap arena and transition loop | 512 MiB heap; Title.bin loads |
 | 26 | Session 2026-12-01: Konami logo distortion | 2D quad repair; x87 leak |
+| 27 | Session 2026-12-01: intro without WMV3 | skip movie; optional decoder |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).

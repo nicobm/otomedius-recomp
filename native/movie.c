@@ -264,6 +264,27 @@ void movie_close(void)
 int movie_active(void) { return g_thread_started || g_latest >= 0; }
 int movie_finished(void) { return g_eof && g_serial == g_shown; }
 
+int movie_wmv3_available(void)
+{
+    static int cached = -1;
+    if (cached >= 0)
+        return cached;
+    cached = 0;
+    {
+        FILE *p = popen("ffmpeg -hide_banner -decoders 2>/dev/null", "r");
+        if (p) {
+            char line[256];
+            while (fgets(line, sizeof line, p))
+                if (strstr(line, "wmv3")) {
+                    cached = 1;
+                    break;
+                }
+            pclose(p);
+        }
+    }
+    return cached;
+}
+
 double movie_position(void)
 {
     return g_fps > 0 ? (double)g_shown / (double)g_fps : 0.0;

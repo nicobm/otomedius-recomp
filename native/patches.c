@@ -257,6 +257,21 @@ int x86_patch_call(uint32_t addr)
     }
 
     switch (addr) {
+    case 0x439BB0u:                  /* Konami logo draw */
+    case 0x40E150u:                  /* helper called before the 2D quad */
+        if (getenv("OTOMEDIUS_FPUDBG") &&
+            (addr == 0x439BB0u || M32(cpu->esp) == 0x439C2Du)) {
+            int d = 0;
+            for (int i = 0; i < 8; i++)
+                if (cpu->tag[i])
+                    d++;
+            fprintf(stderr, "fpu@%06x present=%u top=%d valid=%d "
+                    "st0..3=(%.2Lf,%.2Lf,%.2Lf,%.2Lf)\n", addr,
+                    render_presents(), cpu->top, d,
+                    cpu->st[(cpu->top + 0) & 7], cpu->st[(cpu->top + 1) & 7],
+                    cpu->st[(cpu->top + 2) & 7], cpu->st[(cpu->top + 3) & 7]);
+        }
+        return 0;
     case 0x415790u:                  /* CModel destructor */
         /* 0x415740 increments [root+0x60]; the destructor decrements it,
          * destroys the frames at zero, then frees the node array [CModel+8]
@@ -544,6 +559,18 @@ int x86_patch_call(uint32_t addr)
          * so the movie closes in step with the 60 s WMV.  Clamp to 0xDF1 so
          * the manager's own "+1 / cmp 0xDF2" still fires exactly. */
         if (cpu->ecx && M8(cpu->ecx + 0xAu) == 3) {
+            extern int movie_wmv3_available(void);
+            if (!movie_wmv3_available()) {
+                /* Fedora's ffmpeg-free has no WMV3 decoder (patent policy).
+                 * Jump the intro's frame counter to its end so the boot
+                 * advances to the warning/title instead of ~60 s of black. */
+                static int once;
+                if (!once++)
+                    fprintf(stderr, "movie: no WMV3 decoder, skipping the "
+                            "intro\n");
+                M16(cpu->ecx + 8u) = 0xDF1u;
+                return 0;
+            }
             static uint64_t last_ms;
             struct timespec ts;
             uint64_t now;
