@@ -8,17 +8,21 @@
 >
 > **Current state:** the port boots end to end (Konami logo → eAMUSE logo →
 > warning → intro movie → title → attract with `CGameMan` state 5), the player
-> model is drawn and textured, and the 2D HUD works. Open work: engine
-> material→texture mapping, stage/enemy `.x` models, the replay RNG overlay and
-> the long warning text. Read **§16** for the port status; §17–§26 are
-> contributions and earlier sessions, and **§28** is the latest session log.
+> model is drawn and textured, and the 2D HUD works. The intro plays when the
+> host `ffmpeg` has WMV3 and is skipped otherwise, with its audio on the same
+> SDL stream as the game mixer. Open work: the post-attract scene is
+> rasteriser-bound (~99 `DrawPrimitiveUP` per frame) and gameplay start has not
+> been reached, then the engine material→texture mapping, the stage/enemy `.x`
+> models in the scene, the replay RNG overlay and the long warning text. Read
+> **§16** for the port status and **§28** for the latest session.
 
 ## How to use this document (agents)
 
 This booklet is the canonical, cumulative engineering log, so it is large on
 purpose. **Do not read it end to end.**
 
-1. Read §0 (session protocol) and the latest **status** section (§16).
+1. Read §0 (session protocol), §16 (port status) and the latest session
+   section (§28).
 2. Jump to a subsystem with the index below. `grep -n '^## ' docs/BOOKLET.md`
    prints the same list with current line numbers.
 3. Keep `docs/HANDOVER_PROMPT.md` short: it is the plan for the next session,
@@ -124,10 +128,15 @@ Las secciones de sesión son acumulativas: la última manda sobre las anteriores
 | C compiler in Flatpak | SDK `cc` with `-O2 -std=c11 -w -Inative $(pkg-config --cflags sdl3)` |
 | Link line | `cc -O2 -o out/otomedius-recomp out/obj/*.o -lm -lpthread $(pkg-config --libs sdl3)` |
 
-There is **no CMake and no MSVC**: the build is a single manifest script
-(§1.3). Local agent builds use **zig 0.17.1** as `cc` (`.work/zig/zig`).
+There is **no CMake and no MSVC**: the Flatpak build is a single manifest script
+(§1.3). Local builds use the host `cc` through `build-game-native.sh`; earlier
+agent builds used **zig 0.17.1** (`.work/zig/zig`), see §1.2.
 
 ### 1.2 Local (agent) build, no Flatpak
+
+> **Current loop:** `./build-game-native.sh` with the host `cc` (Fedora
+> Workstation, §22). The zig/`.work` recipe below is the historical agent setup
+> and is kept for reference; the paths and helper scripts may be gone.
 
 * Compiler: `zig cc` (`<>/.work/zig/zig`).
 * Headless backend: `tests/platform_null.c` implements every `platform_*`
@@ -205,16 +214,17 @@ Game data → `/app/share/otomedius-recomp/game/`; the launcher
 ```
 otomedius-recomp/
 ├── README.md  FLATPAK.md  LICENSE (MIT © 2026 nicobm)  VERSION (0.1.0)
-├── build-game-flatpak.sh                 # the only user-facing script
+├── build-game-native.sh                  # default build (host toolchain)
+├── build-game-flatpak.sh                 # optional packaging; --deps reports only
 ├── tools/find_game.py                    # dump search + SHA-256 check + normalized game.zip
 ├── io.github.nicobm.OtomediusRecomp.json # Flatpak manifest (python-capstone, sdl3, otomedius-recomp)
 ├── flatpak/                              # launcher, .desktop, .svg, .metainfo.xml, wheels/
-├── native/                               # the Linux system layer (18 files, ~7.5k lines)
+├── native/                               # the Linux system layer (27 files, ~17k lines)
 │   ├── main.c            boot, fault handler, watchdog, x86_thread_begin, ExitThread longjmp
 │   ├── memory.c          MEM mmap, PE image load, TEB/PEB setup
 │   ├── imports.c         PE import binding, native thunks, x86_native_call/tail/invoke
-│   ├── patches.c         NEW: address overrides (ChkSum bypass, loader guard, finalise skip)
-│   ├── config.c          NEW: oto.ini loader (game's own variable table) + loader-ring init
+│   ├── patches.c         address overrides (ChkSum bypass, loader guard, finalise skip)
+│   ├── config.c          oto.ini loader (game's own variable table) + loader-ring init
 │   ├── x86rt.h/.c        cpu_t, dispatcher, watch/watchmem/watchchg hooks, ALU/x87/SSE2
 │   ├── win32.h           shared helpers (ARG32, RET32, log_printf…)
 │   ├── win32_kernel32.c  files, heaps, vm, threads, TLS, code pages (iconv), time, mappings
@@ -222,13 +232,16 @@ otomedius-recomp/
 │   ├── win32_misc.c      gdi32 (incl. GetGlyphOutlineA), ole32/oleaut32/shlwapi/imm32, winmm
 │   ├── d3d9.h/.c         IDirect3D9 (17 methods) + IDirect3DDevice9 (119), D3DCAPS9
 │   ├── d3d9_objects.c    texture(22)/surface(17)/buffer(14)/shader(5) + LockRect + DXT decode
-│   ├── d3dx9.c           maths, DDS header parse, D3DX stubs
-│   ├── dsound.c          IDirectSound8(12) + IDirectSoundBuffer8(24) (silent)
+│   ├── d3dx9.c           maths, DDS header parse, .x hierarchy load, D3DX stubs
+│   ├── xmodel.c/.h       per-model `.x` store + hierarchy containers (12 models)
+│   ├── dsound.c          IDirectSound8(12) + IDirectSoundBuffer8(24) + mixer thread
 │   ├── dshow.c           fake DirectShow graph (drives the game's own TextureRenderer filter)
+│   ├── movie.c/.h        ffmpeg decoder for the WMV3 intro (video + WMAv2 audio)
+│   ├── card.c            virtual e-Amusement card (`OTOMEDIUS_CARD`, files under card/)
 │   ├── avs.c             Konami libacio/libbms/libtouchpanel replacement (+ touch input)
 │   ├── render.c          software rasteriser, frame stats, PPM dump, renderer self-test
-│   ├── font.c / font.h   NEW: FreeType GDI backend (metrics, ABC, GGO_NATIVE outlines)
-│   └── platform.h/_sdl.c SDL3 window, events, input, framebuffer upload
+│   ├── font.c / font.h   FreeType GDI backend (metrics, ABC, GGO_NATIVE outlines)
+│   └── platform.h/_sdl.c SDL3 window, events, input, framebuffer upload, audio stream
 ├── tools/recomp/         pe.py (own PE parser), xdis.py (discovery), emit.py (x86→C), recomp.py
 ├── recomp/exe.sha256     c55796ad1f2d6ea9bd0fb0d33ed6b6eb6463d0e3ad8f2e1d7c4608ca9dfcf112
 ├── recomp/seeds.txt      NEW: 7 manual entry points the discovery misses
@@ -239,40 +252,73 @@ otomedius-recomp/
 ### 1.5 Diagnostic switches (all implemented, keep them)
 
 ```sh
+# Logging, dispatch and memory
 OTOMEDIUS_LOG=0|1|2|3            # 0 quiet, 1 boot/file/thread, 2 Win32+D3D detail, 3 per-dispatch
 OTOMEDIUS_WATCH="addr[:n],…"     # print entries to code addresses (hex) + registers
 OTOMEDIUS_WATCHMEM="addr,…"      # dump those dwords on every watch hit
 OTOMEDIUS_PEEKREGS=1             # also dump [esi]/[ecx] object fields at a hit
 OTOMEDIUS_PEEKARGS=1             # also dump the stack arguments at a hit
 OTOMEDIUS_WATCHCHG=auto|<addr>   # poll a dword every dispatch; on change print old/new + who
-OTOMEDIUS_VERTDBG=1              # dump the first draw of every 120th frame (vertices+UV)
-OTOMEDIUS_DUMP_FB=/tmp/x.ppm     # write one frame (P6) — headless verification
-OTOMEDIUS_DUMP_AT=n              # which frame to dump (default 200)
-OTOMEDIUS_TEST_QUAD=1|2          # 1 = full-screen quad test, 2 = texture preview
-OTOMEDIUS_TEST_TEX=0xADDR        # texture object to preview with TEST_QUAD=2
-OTOMEDIUS_TEXTURES=1             # real LockRect + surface sharing (now the default)
-OTOMEDIUS_TEXTURES=0             # restore the old "LockRect always fails" path
+OTOMEDIUS_TRIPWIRE=0xADDR,…      # abort and dump when one of these addresses is entered
+OTOMEDIUS_BADTARGET=skip         # report missing functions instead of aborting
+OTOMEDIUS_WATCHDOG=1             # every 2 s: per-thread eip/regs + current native import
+OTOMEDIUS_NOTHREDS=1             # create thread handles but never run them
+OTOMEDIUS_MALLOCDBG=1            # name the first 400 local-heap allocations by caller
+OTOMEDIUS_FPUDBG=1               # x87 stack at the 2D entry points (0x439BB0, 0x41C620)
+OTOMEDIUS_BOOTDBG=1              # boot/attract state machine + local heap trace
 OTOMEDIUS_CHKSUM=1               # keep the original ChkSum.bin integrity gate
 OTOMEDIUS_LOADER_GUARD=1         # OPT-IN: force the loader to finish (52 polls / 70 polls);
                                  # off by default since §9.1 (NO_LOADER_GUARD no longer exists)
 OTOMEDIUS_FORCE_JOB=1            # experiment: relax the 0x419E30 gate (breaks the boot)
-OTOMEDIUS_WATCHDOG=1             # every 2 s: per-thread eip/regs + current native import
-OTOMEDIUS_AUTOCOIN=1             # pulse the coin line every 2 s (input testing)
-OTOMEDIUS_AUTOSTART=1            # pulse start
-OTOMEDIUS_BADTARGET=skip         # report missing functions instead of aborting
-OTOMEDIUS_NOTHREDS=1             # create thread handles but never run them
-OTOMEDIUS_NOMOVIE=1              # force VFW_E_NOT_FOUND
+
+# Game data, models and scenes
+OTOMEDIUS_DIR=path               # game directory
+OTOMEDIUS_PAKDBG=path            # look for the given .x inside the pak when the player model arrives
+OTOMEDIUS_PAKDUMP=dir            # write the .x files found inside a pak
+OTOMEDIUS_PAKSCAN=<present>      # from that present on, scan the whole pak for .x models
+OTOMEDIUS_XMODEL_DBG=1           # per-model `.x` store: parse and draw trace
+OTOMEDIUS_EMPTY_ROOT=1           # OPT-IN: empty root for count=0 models (no heap corruption;
+                                 # exposes the post-attract raster stall; §24)
+OTOMEDIUS_NO_SHIP=1              # old path: no mesh container for the ship effect
+OTOMEDIUS_MODELTEX=file.dds      # force one texture onto the model meshes (material experiment)
+OTOMEDIUS_HARVESTDUMP=1          # dump the textures the mesh harvester collects to /tmp/opencode
+OTOMEDIUS_TEXFMT=1               # print the DDS format/size of D3DXCreateTextureFromFileInMemoryEx
+OTOMEDIUS_TEXDUMP=WxH            # dump the first texture of that size (/tmp/opencode/tex_*.ppm)
+
+# Rendering and frame gates
+OTOMEDIUS_NORENDER=1             # no framebuffer writes, no present (fast logic/state gates)
+OTOMEDIUS_QUIT_AT=n              # request quit at present n (shutdown testing)
+OTOMEDIUS_QUIT_STATE=n           # quit once CDemoPlayMan (+0xA) reaches state n
+OTOMEDIUS_QUIT_STATE_HOLD=f      # presents to wait after that state (default 60)
+OTOMEDIUS_TIMING=1               # log every frame slower than 100 ms with its draw counts
+OTOMEDIUS_ORDERDBG=1|<present>   # submission order: clears, 2D quads, model draws
+OTOMEDIUS_DUMP_FB=/tmp/x.ppm     # write one frame (P6) — headless verification
+OTOMEDIUS_DUMP_AT=n              # which frame to dump (default 200)
+OTOMEDIUS_DUMP_EVERY=n           # with DUMP_FB: dump every n presents from DUMP_AT (file.NNNNN)
+OTOMEDIUS_DUMP_MODEL=path        # capture the first frame that drew the 3D model
+OTOMEDIUS_DRAWDBG=n              # print every 2D draw of present n (fvf, tex, rs/tss/ss, verts)
+OTOMEDIUS_VERTDBG=1              # dump the first draw of every 120th frame (vertices+UV)
+OTOMEDIUS_TEST_QUAD=1|2          # 1 = full-screen quad test, 2 = texture preview
+OTOMEDIUS_TEST_TEX=0xADDR        # texture object to preview with TEST_QUAD=2
+OTOMEDIUS_TEST_3D=1              # XYZ-pipeline smoke test (first 600 presents)
+OTOMEDIUS_SHIP_OVERLAY=1         # draw the HLE ship in the centre over the frame
+OTOMEDIUS_SHIP_CENTER=0          # keep the ship where its model puts it (no centring)
+OTOMEDIUS_TEXTURES=1             # real LockRect + surface sharing (now the default)
+OTOMEDIUS_TEXTURES=0             # restore the old "LockRect always fails" path
+OTOMEDIUS_TEXDBG=1               # dump each font atlas to /tmp/opencode/tex_*.pgm
+
+# D3D9 / D3DX internals
+OTOMEDIUS_3DDBG=1                # effect/viewport trace of the 3D path (capped at 800 presents)
+OTOMEDIUS_VPDBG=1                # viewport trace (also enabled by LOG=2)
+OTOMEDIUS_RTDBG=1                # render-target trace (SetRenderTarget + viewport)
+OTOMEDIUS_EFFECTDBG=1            # trace which D3DX effect methods the game calls
+OTOMEDIUS_EFFECTDUMP=dir         # write every effect source the game compiles
+OTOMEDIUS_USE_EFFECT_XFORM=1     # prefer the effect's own transform matrix
 OTOMEDIUS_NO_FREETYPE=1          # force the synthetic rectangle glyph path
 OTOMEDIUS_FONT=/path/font.ttf    # override the FreeType font (CJK, etc.)
-OTOMEDIUS_TEXDBG=1               # dump each font atlas to /tmp/opencode/tex_*.pgm
-OTOMEDIUS_KONAMI=1               # experimental: drive the KonamiLogo manager
-                                 # directly from render.c (0x439920 + 0x4395B0)
-OTOMEDIUS_DIR=path               # game directory
-OTOMEDIUS_BEZEL=path|0           # cabinet artwork (default: <game>/bezel.png)
-OTOMEDIUS_WINDOWED=1             # start windowed (1366x768) instead of fullscreen
-OTOMEDIUS_FULLSCREEN=1           # force fullscreen (also without a bezel)
-OTOMEDIUS_BEZEL_DUMP=file.ppm    # dump the composed window (bezel+game)
-OTOMEDIUS_BEZEL_DUMP_AT=n        # present at which to dump (default 0 = first)
+OTOMEDIUS_SYSFONT=1              # ignore the game's own memory font, use a system TTF
+
+# Movie, audio and cabinet
 OTOMEDIUS_MOVIE=1                # create the movie manager and show the intro
 OTOMEDIUS_MOVIE_PREVIEW=1        # show the intro over the frame (no manager)
 OTOMEDIUS_MOVIE_FILE=path        # override the movie file (host path)
@@ -280,11 +326,27 @@ OTOMEDIUS_MOVIE_SIZE=WxH         # decoder size (default 640x512)
 OTOMEDIUS_MOVIE_DBG=1            # movie/dshow diagnostics
 OTOMEDIUS_NATIVE_MOVIE=1         # skip the port's video composition, draw the
                                  # movie with the game's own 0x43F540 quad
-OTOMEDIUS_BOOTDBG=1              # boot/attract state machine + local heap trace
-OTOMEDIUS_QUIT_AT=n              # request quit at present n (shutdown testing)
-OTOMEDIUS_DUMP_EVERY=n           # with DUMP_FB: dump every n presents from DUMP_AT (file.NNNNN)
-OTOMEDIUS_DRAWDBG=n              # print every 2D draw of present n (fvf, tex, rs/tss/ss, verts)
-OTOMEDIUS_TEXFMT=1               # print the DDS format/size of D3DXCreateTextureFromFileInMemoryEx
+OTOMEDIUS_NOMOVIE=1              # force VFW_E_NOT_FOUND
+OTOMEDIUS_DSDBG=1                # DirectSound trace
+OTOMEDIUS_AUDIO_DUMP=path        # dump the dsound mixer output (s16le)
+OTOMEDIUS_AUDIO_STREAM_DUMP=path # dump the final SDL stream (movie + mixer)
+OTOMEDIUS_KONAMI=1               # experimental: drive the KonamiLogo manager
+                                 # directly from render.c (0x439920 + 0x4395B0)
+OTOMEDIUS_CARD=1|<16 hex>        # virtual e-Amusement card (see card.c)
+OTOMEDIUS_CARD_PIN=1             # keep the 4-digit PIN entry (skipped by default)
+OTOMEDIUS_NETDBG=1               # libbms network/card replies
+OTOMEDIUS_AUTOCOIN=1             # pulse the coin line every 2 s (input testing)
+OTOMEDIUS_AUTOSTART=1            # pulse start
+OTOMEDIUS_AUTOINPUT_AT=n         # allow AUTOCOIN/AUTOSTART from present n (else from the demo)
+
+# Window and presentation
+OTOMEDIUS_BEZEL=path|0           # cabinet artwork (default: <game>/bezel.png)
+OTOMEDIUS_WINDOWED=1             # start windowed (1366x768) instead of fullscreen
+OTOMEDIUS_FULLSCREEN=1           # force fullscreen (also without a bezel)
+OTOMEDIUS_WINDOW_SIZE=WxH        # windowed size override (tests)
+OTOMEDIUS_RENDERER=vulkan|opengl # SDL render driver; default: Vulkan bare metal, OpenGL in a VM
+OTOMEDIUS_BEZEL_DUMP=file.ppm    # dump the composed window (bezel+game)
+OTOMEDIUS_BEZEL_DUMP_AT=n        # present at which to dump (default 0 = first)
 ```
 
 ---
@@ -533,10 +595,14 @@ Dispatcher extras added this session: `x86_watch_hit`, `x86_peek_dump`,
   PerspectiveFovLH/Transpose/Inverse`, `Vec3*`, `QuaternionSlerp`,
   `PlaneTransform`, `Vec2Hermite`), `D3DXCreateTexture` (creates a D3D texture),
   DDS header parse (`decode_dds` records the format; the DXT decode happens at
-  sample time), `D3DXLoadMeshHierarchyFromXInMemory` returns `S_OK` with **NULL**
-  outputs (the .x parser is not implemented).
+  sample time), and `D3DXLoadMeshHierarchyFromXInMemory` builds a real
+  hierarchy from the `.x` bytes: `xmodel.c` keeps a bounded per-model store
+  (12 models, containers allocated with the game's own `MallocLocal`), with a
+  synthetic player hierarchy only as the last-resort fallback (§20, §24).
 * **dsound** – `IDirectSound8`(12) + `IDirectSoundBuffer8`(24); buffers hold
-  emulated sample memory, `Lock/Unlock/Play/Stop`/volume/pan work, **audio silent**.
+  emulated sample memory, `Lock/Unlock/Play/Stop`/volume/pan work, and a mixer
+  thread feeds the final SDL stream through `platform_audio_write`
+  (`OTOMEDIUS_AUDIO_DUMP` dumps it; the movie decoder shares the stream).
 * **dshow** – full fake pipeline: `IGraphBuilder`(18), `IBaseFilter`(15),
   `IPin`(19), `IMediaControl`(16), `IMediaEvent`(13), `IMediaEventEx`(16),
   `IVideoWindow`(46), `IBasicAudio`(11), `IMediaPosition`(18),
