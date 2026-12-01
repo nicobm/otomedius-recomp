@@ -3362,10 +3362,10 @@ Diagnostics added: `DRAWDBG` now prints v1/v3 and the raw vertex floats, and
 
 ### 26.3 Verified
 
-A boot run dumping the frame with the most red pixels and viewing it as a
-320x256 JPEG (quality 20) shows the logo **KONAMI** straight: white text on the
-red band, no streaks, no fold. The same 2D path draws the eAMUSE and warning
-quads, so they get the same repair.
+A boot run dumping every 20 frames from present 620 to 1000 and shown as a
+contact sheet confirms both the Konami slide and the eAMUSE logo are clean; a
+320x256 JPEG of frame 610 shows the Konami logo straight (white text on the
+red band, no streaks, no fold). The same 2D path draws the warning quads.
 
 ### 26.4 Files
 
