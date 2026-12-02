@@ -1,7 +1,7 @@
 # Otomedius (Arcade) — next-session prompt
 
 Paste this file as the first message. Canonical log: `docs/BOOKLET.md` (read
-the index, then §0, §16 and the latest session §31). Repo:
+the index, then §0, §16 and the latest session §32). Repo:
 `~/Proyectos/otomedius-recomp`, branch `master`.
 
 ## State (verified 2026-12-01)
@@ -36,9 +36,20 @@ the index, then §0, §16 and the latest session §31). Repo:
 - `OTOMEDIUS_EMPTY_ROOT=1` fixes the count=0 model hierarchy (0 heap errors,
   `mask220` stays 0) but exposes the post-attract stall, so it is still opt-in.
 
-## Build (Flatpak; the only build)
+## Build and test (local; the Flatpak is packaging)
 
-The game is compiled inside the Freedesktop SDK and installed as a Flatpak:
+Development loop, outside the sandbox:
+
+```sh
+python3 tests/build_local.py ["/path/to/dump"]   # -> out/dev/otomedius-recomp
+python3 tests/smoke.py                           # runs that binary
+```
+
+`tests/build_local.py` finds the dump (or extracts it to `out/game`), checks the
+host `cc`/pkg-config/SDL3/FreeType/capstone and rebuilds the whole tree (~5k
+functions, about a minute). Do not use `flatpak-builder` for iteration.
+
+Packaging for players (only when validating a package or when the user asks):
 
 ```sh
 python3 build-flatpak.py ["/path/to/dump"]
@@ -46,40 +57,14 @@ flatpak run io.github.nicobm.OtomediusRecomp
 ```
 
 It checks the dump hash, installs the runtime/SDK when missing, downloads the
-pinned capstone wheel into `flatpak/wheels/`, regenerates `recomp/gen` and
-compiles `native/` + `rc_*.c` with the SDK's `cc` (the manifest calls
-`tools/build_game.py`), then installs the app through the local
-`otomedius-local` remote. Nothing is built on the host: the host needs only
-`flatpak`, `flatpak-builder` and `python3` (`python3 build-flatpak.py --deps`
-reports them). The dump is found automatically by `tools/find_game.py` (XDG
-Downloads/Documents, localized names included). Do not use toolbox or
-containers.
+pinned capstone wheel into `flatpak/wheels/`, compiles inside the SDK (the
+manifest calls `tools/build_game.py` + `tools/install_app.py`) and installs
+through the local `otomedius-local` remote. `python3 build-flatpak.py --deps`
+reports the host packages. The optional package check is
+`OTOMEDIUS_SMOKE_TARGET=flatpak python3 tests/smoke.py`.
 
-Full tree: ~5k functions, 42 `rc_*.c`; every build regenerates and recompiles
-them inside the sandbox, which takes a few minutes.
-
-Fast test loop outside the sandbox (development only; the artifact is still the
-Flatpak):
-
-```sh
-python3 tests/build_local.py                 # -> out/dev/otomedius-recomp
-OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
-  python3 tests/smoke.py
-```
-
-`tests/build_local.py` needs the host `cc`, `pkg-config`, SDL3/FreeType headers
-and capstone; it is the only host compile.
-
-Smoke test, the closing gate (drives the installed Flatpak; the app carries the
-game data):
-
-```sh
-OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log python3 tests/smoke.py
-```
-
-Always `SDL_AUDIODRIVER=dummy` (the script sets it locally and passes it with
-`flatpak run --env` for the Flatpak); one short hypothesis per run; grep the
-log.
+Always `SDL_AUDIODRIVER=dummy` (the smoke sets it), one short hypothesis per
+run; grep the log.
 
 ## Rules
 
@@ -90,11 +75,10 @@ log.
 - No images or full logs in context. Build/test output goes to a **tmpfs**
   path (`/tmp` or `/dev/shm`) and is deleted after use; never write logs into
   the repository. Report exit code, size and at most ~5 grepped lines.
-  Intermediate runs use `OTOMEDIUS_SMOKE_FRAMES=1200` or
-  `flatpak run --env=OTOMEDIUS_QUIT_AT=...`; the full 4700 only when closing.
-  Every huge log printed once is re-sent on every later turn. The fast state
-  gate is `flatpak run --env=OTOMEDIUS_NORENDER=1
-  --env=OTOMEDIUS_QUIT_STATE=5 --env=OTOMEDIUS_QUIT_STATE_HOLD=400 ...`.
+  Intermediate runs use `OTOMEDIUS_SMOKE_FRAMES=1200` or the no-render state
+  gate `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
+  OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tests/smoke.py`; the full 4700 only
+  when closing. Every huge log printed once is re-sent on every later turn.
 - No commit/push without `TERMINAR` or explicit user permission.
 
 ## Next steps

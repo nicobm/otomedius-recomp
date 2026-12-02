@@ -34,9 +34,10 @@ Corollaries from those projects:
 
 ## The oracle for this repo
 
-`tests/smoke.py` (4700 presents, dummy audio) is the gate. It runs a local test
-binary for the fast loop, but the closing gate is the **installed Flatpak**, so
-what it certifies is exactly what a user runs:
+`tests/smoke.py` (4700 presents, dummy audio) is the gate. It runs the **local
+test build** by default (`tests/build_local.py`, host toolchain); the packaged
+app is checked only when validating the Flatpak
+(`OTOMEDIUS_SMOKE_TARGET=flatpak`):
 
 - exit 0, no `no recompiled code`, no exhausted native-thunk table;
 - `DEMO state=5`, `CGameMan ctor ... mask220=00000000`;
@@ -44,9 +45,10 @@ what it certifies is exactly what a user runs:
   baseline to compare after a change.
 
 Never edit the smoke test or its thresholds to make a change pass; that is a
-user decision. Intermediate checks may use `OTOMEDIUS_SMOKE_FRAMES=1200` or a
-`flatpak run --env=OTOMEDIUS_QUIT_AT=600 …` run, but the closing gate is the
-full run.
+user decision. Intermediate checks may use `OTOMEDIUS_SMOKE_FRAMES=1200` or the
+no-render gate `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
+OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tests/smoke.py`, but the closing gate is
+the full rendered run.
 
 Baseline recorded 2026-12-01 (GCC in the Freedesktop SDK, SDL3 3.4.20):
 

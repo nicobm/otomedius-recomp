@@ -15,7 +15,7 @@
 > 1.5 minutes in (both with and without rendering, §29.4). Then the engine
 > material→texture mapping, the replay RNG overlay and the long warning text.
 > Read **§16** for the port status, **§29** for Stage 01, **§30** for the
-> Python/Flatpak-only build and **§31** for the local test loop.
+> Python/Flatpak tooling and **§32** for the build/test model.
 
 ## How to use this document (agents)
 
@@ -23,7 +23,7 @@ This booklet is the canonical, cumulative engineering log, so it is large on
 purpose. **Do not read it end to end.**
 
 1. Read §0 (session protocol), §16 (port status) and the latest session
-   section (§31).
+   section (§32).
 2. Jump to a subsystem with the index below. `grep -n '^## ' docs/BOOKLET.md`
    prints the same list with current line numbers.
 3. Keep `docs/HANDOVER_PROMPT.md` short: it is the plan for the next session,
@@ -56,6 +56,7 @@ purpose. **Do not read it end to end.**
 | 29 | Session 2026-12-01: Stage 01 | stage loads; `.x` parser fixed; 11 fps |
 | 30 | Session 2026-12-01: Python tooling, Flatpak only | `build-flatpak.py`, `tools/build_game.py`, `tools/install_app.py`, `tests/smoke.py` |
 | 31 | Session 2026-12-01: local test build | `tests/build_local.py`; smoke runs the Flatpak or a local binary |
+| 32 | Session 2026-12-01: Flatpak = players only | local build+smoke is the loop; Flatpak is packaging |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -136,9 +137,11 @@ used zig or the host `cc` (§1.2, historical); that path was removed in §31.
 
 ### 1.2 Local (agent) build, no Flatpak — historical
 
-> **Removed in §31.** The only build is the Flatpak: `python3 build-flatpak.py`
-> followed by `flatpak run io.github.nicobm.OtomediusRecomp`. The zig/`.work`
-> recipe below is kept for reference; the paths and helper scripts are gone.
+> **Removed in §31.** The Flatpak is now packaging for players
+> (`python3 build-flatpak.py`); the development loop is the local build
+> (`python3 tests/build_local.py` + `python3 tests/smoke.py`, §31–§32). The
+> zig/`.work` recipe below is kept for reference; the paths and helper scripts
+> are gone.
 
 * Compiler: `zig cc` (`<>/.work/zig/zig`).
 * Headless backend: `tests/platform_null.c` implements every `platform_*`
@@ -216,7 +219,7 @@ Game data → `/app/share/otomedius-recomp/game/`; the launcher
 ```
 otomedius-recomp/
 ├── README.md  FLATPAK.md  LICENSE (MIT © 2026 nicobm)  VERSION (0.1.0)
-├── build-flatpak.py                      # the only build: flatpak-builder + install
+├── build-flatpak.py                      # packaging for players: flatpak-builder + install
 ├── tools/build_game.py                   # sandbox build: recompile, compile, link
 ├── tools/install_app.py                  # sandbox install: /app tree, no shell
 ├── tools/find_game.py                    # dump search + SHA-256 check + normalized game.zip
@@ -249,7 +252,7 @@ otomedius-recomp/
 ├── recomp/exe.sha256     c55796ad1f2d6ea9bd0fb0d33ed6b6eb6463d0e3ad8f2e1d7c4608ca9dfcf112
 ├── recomp/seeds.txt      NEW: 7 manual entry points the discovery misses
 ├── tests/build_local.py  fast test build outside the Flatpak -> out/dev/
-├── tests/smoke.py        headless gate (installed Flatpak or local binary)
+├── tests/smoke.py        headless gate (local build by default; Flatpak opt-in)
 ├── tests/platform_null.c headless backend
 └── docs/BOOKLET.md      this file
 ```
@@ -3827,6 +3830,10 @@ Python way to test the game outside the sandbox.
   installed Flatpak by default, and a local binary when `OTOMEDIUS_BIN` and
   `OTOMEDIUS_DIR` are set. A local run sets `SDL_AUDIODRIVER`/`SDL_VIDEODRIVER`
   in the environment; the Flatpak run passes them with `flatpak run --env`.
+  The other `OTOMEDIUS_*` switches are forwarded too, so the cheap no-render
+  gate is one command (`OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
+  OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tests/smoke.py`); the frame cap is not
+  set when the run stops by game state.
 * The release build is unchanged: `python3 build-flatpak.py`. `out/dev/` is
   inside the ignored `out/`.
 
@@ -3851,6 +3858,55 @@ only.
 
 ### 31.4 What is not allowed
 
-The local build does not replace the Flatpak for anything the user gets: no
-release, no packaging and no "final" verdict come from it. The closing gate is
-still `tests/smoke.py` against the installed app.
+The local build never produces the artifact the user gets: no release, no
+packaging and no install come from it. Originally this section made the
+installed app the closing gate; §32 moves the gate to the local build and
+leaves the Flatpak as an optional packaging check.
+
+---
+
+## 32. Session 2026-12-01: the Flatpak is for players; the local build is the loop
+
+### 32.1 Decision
+
+The Flatpak exists for a user who wants to play: `python3 build-flatpak.py`
+packages the app and installs it. It is **not** the development or test loop.
+Iteration and the smoke gate run a local binary built with the host toolchain.
+
+### 32.2 What changed
+
+* `tests/smoke.py` now defaults to the local build
+  (`out/dev/otomedius-recomp` + `out/game`, both produced by
+  `tests/build_local.py`). The installed app is tested only on purpose, with
+  `OTOMEDIUS_SMOKE_TARGET=flatpak`.
+* The smoke forwards the caller's `OTOMEDIUS_*` switches (environment for the
+  local target, `flatpak run --env` for the Flatpak), and a run stopped by
+  `OTOMEDIUS_QUIT_STATE` no longer gets a frame cap. The cheap gate is:
+
+  ```sh
+  OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
+    python3 tests/smoke.py
+  ```
+
+* README, FLATPAK.md, AGENTS.md, the handover, AGENTIC and both skills were
+  reoriented: local build + smoke for development, `build-flatpak.py` for
+  players (and only when validating a package). §31.4's "the closing gate is
+  the installed Flatpak" is superseded: the gate is the local smoke; the
+  packaged app is an optional packaging check.
+* §30/§31 already document the Python-only tooling and the local build; nothing
+  in the tree is shell.
+
+### 32.3 Verification
+
+```
+python3 tests/build_local.py     # rc 0, 5022 functions, 42 C files, linked
+python3 tests/smoke.py           # local binary: PASS 4700 presents
+  DEMO state=5, CGameMan ctor ... mask220=00000000
+
+OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
+  OTOMEDIUS_SMOKE_TIMEOUT=240 python3 tests/smoke.py
+  smoke: PASS (state 5 reached, clean exit), 1m05, no rasterisation
+```
+
+The packaged app (built before this decision) also ran the gate; from now on it
+is only built when packaging for players.

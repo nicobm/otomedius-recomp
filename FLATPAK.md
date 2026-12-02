@@ -1,12 +1,13 @@
 # Building the Flatpak
 
-`build-flatpak.py` is **the** build: it compiles the game inside the
-Freedesktop SDK and installs it as a Flatpak, so the artifact is never built on
-the host (only the optional `tests/build_local.py` test helper compiles there).
-See the main [`README.md`](README.md) for the project tour. It needs `flatpak`,
-`flatpak-builder` and `python3` (which also downloads the build wheel), plus
-your own copy of the Otomedius dump. The build never installs packages on the
-host (only `--deps` can, on Fedora with dnf) and never uses Toolbx.
+`build-flatpak.py` is the **packaged build**: it compiles the game inside the
+Freedesktop SDK and installs it as a Flatpak, for people who just want to play.
+Development and tests use the local build (`python3 tests/build_local.py`), not
+this script. See the main [`README.md`](README.md) for the project tour. It
+needs `flatpak`, `flatpak-builder` and `python3` (which also downloads the
+build wheel), plus your own copy of the Otomedius dump. The packaging never
+installs packages on the host (only `--deps` can, on Fedora with dnf) and never
+uses Toolbx.
 
 ## Prerequisites
 
@@ -124,34 +125,30 @@ flatpak remote-modify --user --disable otomedius-local
 
 ## Testing
 
-The smoke test runs two targets with the same checks. The **final gate** is the
-installed app, because that is exactly what a user runs:
-
-```sh
-python3 tests/smoke.py                     # 4700 presents, ~5 min
-OTOMEDIUS_SMOKE_FRAMES=1200 python3 tests/smoke.py
-```
-
-It runs `flatpak run` with `--env=SDL_AUDIODRIVER=dummy
---env=SDL_VIDEODRIVER=offscreen --env=OTOMEDIUS_BOOTDBG=1
---env=OTOMEDIUS_QUIT_AT=<frames>`, writes the app log to
-`/tmp/opencode/otomedius-smoke.log` and checks a clean exit, `DEMO state=5`,
-`mask220=00000000`, no `no recompiled code` and an unexhausted native-thunk
-table.
-
-For a fast loop outside the sandbox, `tests/build_local.py` compiles the same
-sources with the host toolchain into `out/dev/` (it needs `cc`, `pkg-config`,
-the SDL3/FreeType development files and capstone) and the smoke test takes the
-binary and the dump by path:
+Development and tests are local; the smoke test runs the local binary by
+default (`tests/build_local.py` -> `out/dev/otomedius-recomp`, dump in
+`out/game`):
 
 ```sh
 python3 tests/build_local.py
-OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
-  python3 tests/smoke.py
+python3 tests/smoke.py                     # 4700 presents
+OTOMEDIUS_SMOKE_FRAMES=1200 python3 tests/smoke.py
 ```
 
-The local build is a test helper only; `build-flatpak.py` remains the release
-build.
+It boots the game with the software renderer and SDL's dummy audio driver,
+writes the log to `/tmp/opencode/otomedius-smoke.log` and checks a clean exit,
+`DEMO state=5`, `mask220=00000000`, no `no recompiled code` and an unexhausted
+native-thunk table.
+
+Only when validating the packaged artifact, run the same test against the
+installed app:
+
+```sh
+OTOMEDIUS_SMOKE_TARGET=flatpak python3 tests/smoke.py
+```
+
+The local build needs `cc`, `pkg-config`, the SDL3/FreeType development files
+and capstone; the Flatpak target needs no host toolchain.
 
 ## Troubleshooting
 

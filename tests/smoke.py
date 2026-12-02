@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """smoke.py - headless, silent end-to-end smoke test of the recompiled game.
 
-Two targets, same checks:
-
-* the **installed Flatpak** (default): `flatpak run io.github.nicobm.OtomediusRecomp`;
-* a **local test binary** outside the sandbox, when OTOMEDIUS_BIN and
-  OTOMEDIUS_DIR are set (see `tests/build_local.py`).
+Runs the **local test build** by default (`tests/build_local.py` ->
+`out/dev/otomedius-recomp` with the dump in `out/game`).  Set
+`OTOMEDIUS_SMOKE_TARGET=flatpak` to test the installed app instead; that is
+only for validating the packaged artifact, not the development loop.
 
 It boots the game with the software renderer and SDL's dummy audio driver,
 stops after a fixed number of presents and checks that:
@@ -14,8 +13,8 @@ stops after a fixed number of presents and checks that:
   * CDemoPlayMan reached state 5 (the attract gameplay scene),
   * CGameMan was constructed without poisoning the manager mask.
 
-The repository does not contain game data: the installed app carries it, and a
-local run reads it from OTOMEDIUS_DIR.  The log is the game's own stdout/stderr.
+The repository does not contain game data: a local run reads it from
+OTOMEDIUS_DIR (default `out/game`) and the installed app carries it.
 """
 
 import os
@@ -26,7 +25,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
 APP = os.environ.get("OTOMEDIUS_FLATPAK_APP", "io.github.nicobm.OtomediusRecomp")
+TARGET = os.environ.get("OTOMEDIUS_SMOKE_TARGET", "local").strip().lower()
 FLATPAK = shutil.which("flatpak")
 BIN = os.environ.get("OTOMEDIUS_BIN")
 DIR = os.environ.get("OTOMEDIUS_DIR")
@@ -34,6 +35,18 @@ TMP = Path(os.environ.get("OTOMEDIUS_SMOKE_TMP", "/tmp/opencode"))
 LOG = Path(os.environ.get("OTOMEDIUS_SMOKE_LOG", TMP / "otomedius-smoke.log"))
 FRAMES = os.environ.get("OTOMEDIUS_SMOKE_FRAMES", "4700")
 LIMIT = int(os.environ.get("OTOMEDIUS_SMOKE_TIMEOUT", "900"))
+# A state-based run (OTOMEDIUS_QUIT_STATE) must not also stop at a frame count.
+STATE_STOP = bool(os.environ.get("OTOMEDIUS_QUIT_STATE"))
+SMOKE_ONLY = {
+    "OTOMEDIUS_BIN",
+    "OTOMEDIUS_DIR",
+    "OTOMEDIUS_FLATPAK_APP",
+    "OTOMEDIUS_SMOKE_FRAMES",
+    "OTOMEDIUS_SMOKE_LOG",
+    "OTOMEDIUS_SMOKE_TARGET",
+    "OTOMEDIUS_SMOKE_TMP",
+    "OTOMEDIUS_SMOKE_TIMEOUT",
+}
 
 
 def fail(message):
@@ -52,54 +65,60 @@ def app_installed():
 
 
 def local_target():
-    """Command, working directory and environment for a local binary run."""
-    if not (BIN and DIR):
-        fail("set both OTOMEDIUS_BIN and OTOMEDIUS_DIR for a local run "
-             "(or neither, to test the installed Flatpak)")
-    binary = Path(BIN).expanduser().resolve()
-    directory = Path(DIR).expanduser().resolve()
+    """Command, working directory and environment for the local test build."""
+    binary = Path(BIN).expanduser().resolve() if BIN else ROOT / "out" / "dev" / "otomedius-recomp"
+    directory = Path(DIR).expanduser().resolve() if DIR else ROOT / "out" / "game"
     if not (binary.is_file() and os.access(binary, os.X_OK)):
-        fail("no executable at %s (set OTOMEDIUS_BIN)" % binary)
+        fail("no executable at %s (run: python3 tests/build_local.py, or set OTOMEDIUS_BIN)" % binary)
     if not (directory / "otomedius.exe").is_file():
-        fail("no otomedius.exe in %s (set OTOMEDIUS_DIR)" % directory)
+        fail("no otomedius.exe in %s (set OTOMEDIUS_DIR, or pass a dump to tests/build_local.py)" % directory)
 
     env = dict(os.environ)
     env["SDL_VIDEODRIVER"] = "offscreen"
     env["SDL_AUDIODRIVER"] = "dummy"
     env["OTOMEDIUS_BOOTDBG"] = "1"
-    env["OTOMEDIUS_QUIT_AT"] = FRAMES
+    if not STATE_STOP:
+        env["OTOMEDIUS_QUIT_AT"] = FRAMES
     return [str(binary), "."], directory, env, str(binary)
+
+
+def passthrough_env():
+    """OTOMEDIUS_* switches from the caller, for `flatpak run --env`."""
+    return [
+        "--env=%s=%s" % (name, value)
+        for name, value in sorted(os.environ.items())
+        if name.startswith("OTOMEDIUS_") and name not in SMOKE_ONLY
+    ]
 
 
 def flatpak_target():
     """Command for the installed Flatpak; environment goes through --env."""
     if FLATPAK is None:
-        fail("flatpak is not installed (or set OTOMEDIUS_BIN/OTOMEDIUS_DIR "
-             "to test a local binary)")
+        fail("flatpak is not installed")
     if not app_installed():
         fail("no installed Flatpak %s (run: python3 build-flatpak.py)" % APP)
-    return (
-        [
-            FLATPAK,
-            "run",
-            "--die-with-parent",
-            "--env=SDL_VIDEODRIVER=offscreen",
-            "--env=SDL_AUDIODRIVER=dummy",
-            "--env=OTOMEDIUS_BOOTDBG=1",
-            "--env=OTOMEDIUS_QUIT_AT=%s" % FRAMES,
-            APP,
-        ],
-        None,
-        None,
-        "flatpak run " + APP,
-    )
+    command = [
+        FLATPAK,
+        "run",
+        "--die-with-parent",
+        *passthrough_env(),
+        "--env=SDL_VIDEODRIVER=offscreen",
+        "--env=SDL_AUDIODRIVER=dummy",
+        "--env=OTOMEDIUS_BOOTDBG=1",
+    ]
+    if not STATE_STOP:
+        command.append("--env=OTOMEDIUS_QUIT_AT=%s" % FRAMES)
+    command.append(APP)
+    return command, None, None, "flatpak run " + APP
 
 
 def main():
-    if BIN or DIR:
+    if TARGET == "local":
         command, directory, env, label = local_target()
-    else:
+    elif TARGET == "flatpak":
         command, directory, env, label = flatpak_target()
+    else:
+        fail("OTOMEDIUS_SMOKE_TARGET must be 'local' or 'flatpak', not %r" % TARGET)
 
     try:
         TMP.mkdir(parents=True, exist_ok=True)
@@ -107,7 +126,14 @@ def main():
         raise SystemExit(1)
 
     print(
-        "smoke: running %s for %s presents (log: %s)" % (label, FRAMES, LOG),
+        "smoke: running %s %s (log: %s)"
+        % (
+            label,
+            "until game state %s" % os.environ["OTOMEDIUS_QUIT_STATE"]
+            if STATE_STOP
+            else "for %s presents" % FRAMES,
+            LOG,
+        ),
         flush=True,
     )
 
