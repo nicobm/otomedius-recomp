@@ -4,8 +4,8 @@
 Freedesktop SDK and installed as a Flatpak, so nothing is built on the host.
 See the main [`README.md`](README.md) for the project tour. It needs `flatpak`,
 `flatpak-builder` and `python3` (which also downloads the build wheel), plus
-your own copy of the Otomedius dump. It never installs packages on the host and
-never uses Toolbx.
+your own copy of the Otomedius dump. The build never installs packages on the
+host (only `--deps` can, on Fedora with dnf) and never uses Toolbx.
 
 ## Prerequisites
 

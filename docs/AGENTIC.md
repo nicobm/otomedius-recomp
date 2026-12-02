@@ -43,8 +43,9 @@ installed Flatpak, so what it certifies is exactly what a user runs:
   baseline to compare after a change.
 
 Never edit the smoke test or its thresholds to make a change pass; that is a
-user decision. Intermediate checks may use `OTOMEDIUS_SMOKE_FRAMES=1200` or
-`OTOMEDIUS_QUIT_AT=600`, but the closing gate is the full run.
+user decision. Intermediate checks may use `OTOMEDIUS_SMOKE_FRAMES=1200` or a
+`flatpak run --env=OTOMEDIUS_QUIT_AT=600 …` run, but the closing gate is the
+full run.
 
 Baseline recorded 2026-12-01 (GCC in the Freedesktop SDK, SDL3 3.4.20):
 

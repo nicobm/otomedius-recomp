@@ -240,7 +240,7 @@ long warning text and the game's own material/texture mapping instead of the
 by-name heuristic. The boot logos and the intro (played when the runtime's
 `codecs-extra` extension provides WMV3, skipped otherwise) are fixed. Detailed
 state in
-[`docs/BOOKLET.md`](docs/BOOKLET.md) (§28–§29); the ready-to-paste next-session
+[`docs/BOOKLET.md`](docs/BOOKLET.md) (§28–§30); the ready-to-paste next-session
 prompt is [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md).
 
 ## Requirements
@@ -295,8 +295,9 @@ It installs the Freedesktop runtime and SDK 26.08 if missing, downloads the
 pinned `capstone` wheel, rebuilds everything inside the SDK (SDL3, the
 recompiled game and the native layer) and installs the app for the current
 user through one local remote (`otomedius-local`, left disabled: run the script
-again to update it). It requires `flatpak` and `flatpak-builder` and never
-installs packages or uses Toolbx. `python3 build-flatpak.py --deps` checks (and
+again to update it). It requires `flatpak` and `flatpak-builder`; the build
+never installs packages on the host (only `--deps` can, on Fedora with dnf) and
+never uses Toolbx. `python3 build-flatpak.py --deps` checks (and
 on Fedora installs) the host dependencies and exits. See
 [`FLATPAK.md`](FLATPAK.md) for the per-distribution commands, the sandbox
 permissions and the launcher.
@@ -393,6 +394,10 @@ AZERTY, QWERTZ and other layouts.
 | `tests/` | headless platform backend and the smoke test (Python) |
 
 ## Environment variables
+
+The game runs inside the Flatpak sandbox: pass the variables through
+`flatpak run --env=NAME=value io.github.nicobm.OtomediusRecomp` (the smoke
+test does exactly that).
 
 | Variable | Effect |
 |---|---|

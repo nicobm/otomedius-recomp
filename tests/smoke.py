@@ -62,7 +62,12 @@ def main():
         flush=True,
     )
 
-    with open(LOG, "w") as log:
+    try:
+        log = open(LOG, "w")
+    except OSError as exc:
+        fail("cannot write the log %s: %s" % (LOG, exc))
+
+    with log:
         try:
             process = subprocess.Popen(
                 [

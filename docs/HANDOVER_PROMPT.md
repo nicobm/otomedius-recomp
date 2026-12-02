@@ -1,7 +1,7 @@
 # Otomedius (Arcade) — next-session prompt
 
 Paste this file as the first message. Canonical log: `docs/BOOKLET.md` (read
-the index, then §0, §16 and the latest session §28). Repo:
+the index, then §0, §16 and the latest session §30). Repo:
 `~/Proyectos/otomedius-recomp`, branch `master`.
 
 ## State (verified 2026-12-01)

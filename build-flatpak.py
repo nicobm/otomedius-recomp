@@ -170,7 +170,7 @@ def flatpak_deps():
 
     if missing:
         say("Missing: %s" % " ".join(missing))
-        if have("dnf") and sys.stdin.isatty():
+        if have("dnf") and sys.stdin.isatty() and (have("pkexec") or have("sudo")):
             say("Running: dnf install -y %s" % " ".join(missing))
             run(as_root(["dnf", "install", "-y", *missing]), check=False)
         else:

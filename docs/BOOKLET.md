@@ -14,7 +14,8 @@
 > images are still unparsed, and the stage hits a NULL function pointer about
 > 1.5 minutes in (both with and without rendering, §29.4). Then the engine
 > material→texture mapping, the replay RNG overlay and the long warning text.
-> Read **§16** for the port status and **§29** for the latest session.
+> Read **§16** for the port status, **§29** for Stage 01 and **§30** for the
+> Python/Flatpak-only build.
 
 ## How to use this document (agents)
 
@@ -22,7 +23,7 @@ This booklet is the canonical, cumulative engineering log, so it is large on
 purpose. **Do not read it end to end.**
 
 1. Read §0 (session protocol), §16 (port status) and the latest session
-   section (§29).
+   section (§30).
 2. Jump to a subsystem with the index below. `grep -n '^## ' docs/BOOKLET.md`
    prints the same list with current line numbers.
 3. Keep `docs/HANDOVER_PROMPT.md` short: it is the plan for the next session,
