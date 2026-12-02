@@ -65,9 +65,9 @@ Translation (measured; the Flatpak build prints the `[recomp]` line and leaves
 `recomp/gen/rc_report.txt` inside the sandbox build tree):
 
 ```
-translation   [███████████████████░]  95.7%   5022 functions · 381 616 instructions
+translation   [███████████████████░]  95.2%   4879 functions · 379 363 instructions
 ```
-`= 1 299 193 / 1 357 495 bytes` of `.text` decoded.
+`= 1 291 777 / 1 357 495 bytes` of `.text` decoded.
 
 Runtime (estimate: 16 of 22 checklist items):
 
@@ -94,7 +94,7 @@ packaging     [████████████████████] 100
 <summary>Milestones</summary>
 
 - [x] PE loader + emulated 4 GiB address space
-- [x] x86-to-C recompiler (95.7 % of `.text`)
+- [x] x86-to-C recompiler (95.2 % of `.text`)
 - [x] CPU runtime (dispatcher, x87, SSE2, string ops)
 - [x] `kernel32` (files, heap, threads, TLS, time, mappings)
 - [x] Konami AVS HLE (`libacio`, `libbms`, `libtouchpanel`)
@@ -119,8 +119,8 @@ packaging     [████████████████████] 100
 </details>
 
 Only the translation number comes from a tool (the build log's `[recomp] ...
-covered 95.71 %` line; the full report is `recomp/gen/rc_report.txt` in the
-sandbox build tree: 1 299 193 / 1 357 495 bytes); everything else is a
+covered 95.16 %` line; the full report is `recomp/gen/rc_report.txt` in the
+sandbox build tree: 1 291 777 / 1 357 495 bytes); everything else is a
 hand-maintained checklist. A milestone can move inside without changing the
 count: the `count=0` heap overflow and `Title.bin` are fixed, but "Start
 gameplay" stays unchecked until the 4200 transition loop is solved. A local

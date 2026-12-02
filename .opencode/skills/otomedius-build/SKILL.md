@@ -104,10 +104,10 @@ flatpak run --env=SDL_VIDEODRIVER=offscreen --env=SDL_AUDIODRIVER=dummy \
   --env=OTOMEDIUS_QUIT_AT=600 io.github.nicobm.OtomediusRecomp
 ```
 
-The ~60 s intro movie still runs (it is wall-clock); `OTOMEDIUS_NOMOVIE=1`
-crashes the boot, so do not use it. Its WMV3 decoder comes from the runtime's
-`codecs-extra` extension (the launcher prepends it to `LD_LIBRARY_PATH`), so no
-host `ffmpeg` is involved.
+The ~60 s intro movie is wall-clock; `OTOMEDIUS_NOMOVIE=1` skips it cleanly
+(it exercises the DirectShow failure path fixed in BOOKLET §33). Its WMV3
+decoder comes from the runtime's `codecs-extra` extension (the launcher
+prepends it to `LD_LIBRARY_PATH`), so no host `ffmpeg` is involved.
 
 ## Known traps
 

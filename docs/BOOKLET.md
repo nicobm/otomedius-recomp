@@ -14,8 +14,8 @@
 > images are still unparsed, and the stage hits a NULL function pointer about
 > 1.5 minutes in (both with and without rendering, §29.4). Then the engine
 > material→texture mapping, the replay RNG overlay and the long warning text.
-> Read **§16** for the port status, **§29** for Stage 01, **§30** for the
-> Python/Flatpak tooling and **§32** for the build/test model.
+> Read **§16** for the port status, **§29** for Stage 01, **§32** for the
+> build/test model and **§33** for the latest fix (the movie-skip crash).
 
 ## How to use this document (agents)
 
@@ -23,7 +23,7 @@ This booklet is the canonical, cumulative engineering log, so it is large on
 purpose. **Do not read it end to end.**
 
 1. Read §0 (session protocol), §16 (port status) and the latest session
-   section (§32).
+   section (§33).
 2. Jump to a subsystem with the index below. `grep -n '^## ' docs/BOOKLET.md`
    prints the same list with current line numbers.
 3. Keep `docs/HANDOVER_PROMPT.md` short: it is the plan for the next session,
@@ -57,6 +57,7 @@ purpose. **Do not read it end to end.**
 | 30 | Session 2026-12-01: Python tooling, Flatpak only | `build-flatpak.py`, `tools/build_game.py`, `tools/install_app.py`, `tests/smoke.py` |
 | 31 | Session 2026-12-01: local test build | `tests/build_local.py`; smoke runs the Flatpak or a local binary |
 | 32 | Session 2026-12-01: Flatpak = players only | local build+smoke is the loop; Flatpak is packaging |
+| 33 | Session 2026-12-01: movie-skip crash | mid-instruction `.rdata` pointer; `NOMOVIE=1` now works |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -488,7 +489,7 @@ gdi32 imports (relevant to the active blocker): `CreateFontA`,
   targets / call-return sites → **adoption** of data words pointing to unowned
   code (only if not inside an already decoded instruction).
 * Jump tables: `jmp dword ptr [reg*4+table]` read strictly from `table`.
-* Output: **5 022 functions**, **381 616 instructions**, **95.7 %** of `.text`,
+* Output: **4 879 functions**, **379 363 instructions**, **95.2 %** of `.text`,
   **78 955 dispatch entries**, 85 files (`rc_000.c`…`rc_084.c`).
 * Code model: one C function per x86 function, C `goto` for intra-function flow,
   `cpu->eip = target; return;` for inter-function transfers, dispatcher
@@ -3910,3 +3911,67 @@ OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
 
 The packaged app (built before this decision) also ran the gate; from now on it
 is only built when packaging for players.
+
+---
+
+## 33. Session 2026-12-01: the movie-skip crash came from a fake function
+
+### 33.1 Symptom
+
+`OTOMEDIUS_NOMOVIE=1` (the diagnostic that makes `AddSourceFilter` return
+`VFW_E_NOT_FOUND`) aborted the boot before the first present:
+
+```
+kernel32: unhandled exception (caller 00531aca, code c0000409 at 00417584, ...)
+```
+
+`c0000409` is `STATUS_STACK_BUFFER_OVERRUN`: the CRT's `__security_check_cookie`
+(`0x52dce0`) failed. It happens right after the DirectShow probe
+(`0x4174b0`) fails.
+
+### 33.2 Root cause
+
+The probe has two epilogues. Its failure path ends at `0x41756C` with
+`add esp, 0x20C; ret` (`0x417572`). The recompiler had created a function at
+`0x41756E`, two bytes inside that `add`, because a dword in
+`.rdata+0x44C7C` equals `0x0041756E`. Those four bytes are actually the ASCII
+`"nuA\0"`, not a pointer. That fake function claimed `0x41756E/0x417570/
+0x417572`, so the real failure path lost its `ret` and fell through into the
+success epilogue; the `esp` cleanup then tripped the canary.
+
+### 33.3 Fix
+
+`tools/recomp/xdis.py` now remembers which seeds come from data words (weak)
+and, after discovery, reports the weak entries that sit **inside another
+function's instruction** (`overlapping_weak`). `tools/recomp/recomp.py` re-runs
+discovery without them (up to six passes) and prints `dropped N mid-instruction
+data pointer(s)`; a direct call clears the weak mark, so a real function is
+never dropped by this rule.
+
+This run dropped **159** fake entries and recovered **16** real functions they
+had shadowed. The generated `fn_004174B0` now ends its failure path with the
+`ret` at `0x417572`.
+
+The old translation figure counted instructions that overlapping fake
+functions decoded twice. The honest report is now:
+
+```
+functions 4879   instructions 379363   code covered 95.16% (1291777/1357495 bytes)
+```
+
+### 33.4 Verification
+
+```
+OTOMEDIUS_NOMOVIE=1 OTOMEDIUS_QUIT_AT=600   # local build, offscreen/dummy
+  rc 0, no "unhandled exception", boot continues
+
+OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
+  python3 tests/smoke.py
+  smoke: PASS (state 5 reached, clean exit), 1m03
+```
+
+### 33.5 Follow-up
+
+`OTOMEDIUS_NOMOVIE=1` is now a cheap way to skip the ~60 s wall-clock intro in
+short runs. The 159 dropped seeds are a reminder that data sections can hold
+non-pointer dwords whose bytes happen to look like code.

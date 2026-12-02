@@ -78,8 +78,9 @@ def decode_at(image, addr, limit=1):
 
 
 class Program:
-    def __init__(self, pe):
+    def __init__(self, pe, exclude=()):
         self.pe = pe
+        self.excluded = set(exclude)   # weak seeds rejected as mid-instruction
         self.base = pe.image_base
         # Image indexed by absolute VA (the recompiled code uses 32-bit
         # addresses with the image base baked in, like the original loader).
@@ -99,6 +100,7 @@ class Program:
         self.jt_targets = {}     # va of jmp insn -> tuple of targets
         self.bad = {}            # addr -> reason
         self.seeds = {}          # authoritative seeds (va -> description)
+        self.weak_seeds = set()  # data-pointer seeds: may land mid-instruction
         self.prologue_seeds = set()  # heuristic seeds: traced last
         self.attempted = set()   # entries whose trace already ran
         self.code_ptrs = set()   # immediate operands that point into .text
@@ -169,6 +171,8 @@ class Program:
         if entry in self.funcs or entry in self.attempted:
             return
         self.attempted.add(entry)
+        if entry in self.excluded:
+            return
         body = set()
         self.funcs[entry] = body
         work = [entry]
@@ -197,6 +201,7 @@ class Program:
                     kind, imm, _s, _m = insn.ops[0]
                     if kind == "imm" and self.is_code(imm):
                         self.seeds.setdefault(imm, "call from %08x" % addr)
+                        self.weak_seeds.discard(imm)
                     self._continuation(insn.next, entry)
                     addr = insn.next
                     continue
@@ -250,6 +255,7 @@ class Program:
                 v = struct.unpack_from("<I", blob, k)[0]
                 if self.is_code(v) and v not in self.seeds:
                     self.seeds[v] = "pointer in %s+%x" % (s.name, k)
+                    self.weak_seeds.add(v)
 
     def discover(self):
         self.seed_all()
@@ -293,7 +299,9 @@ class Program:
                     leaders.add(i.next)
                     if i.ops and i.ops[0][0] == "imm":
                         leaders.add(i.ops[0][1])
-            fresh = [a for a in sorted(leaders) if a not in self.owner and self.is_code(a)]
+            fresh = [a for a in sorted(leaders)
+                     if a not in self.owner and a not in self.attempted
+                     and a not in self.excluded and self.is_code(a)]
             if not fresh:
                 break
             for a in fresh:
@@ -315,7 +323,8 @@ class Program:
                     continue
                 if v in self.insns:
                     self.extra_leaders.add(v)
-                elif not covered[v] and v not in self.attempted:
+                elif not covered[v] and v not in self.attempted \
+                        and v not in self.excluded:
                     adopted.append(v)
         # Code that only a data word points at (an irregular jump table, a
         # chunk of memcpy, ...) is adopted as its own entry point.  This runs
@@ -329,6 +338,27 @@ class Program:
                 self.extra_leaders.add(v)
 
     # ------------------------------------------------------------- statistics
+    def overlapping_weak(self):
+        """Weak (data-pointer) seeds whose entry is inside an instruction.
+
+        A .rdata dword can point two bytes into an instruction (string bytes,
+        tables of non-code values, ...).  Tracing such an address creates a
+        bogus function that steals the tail of the real one, so the caller
+        re-runs discovery without it.
+        """
+        bad = set()
+        for entry in sorted(self.weak_seeds):
+            if entry not in self.funcs:
+                continue
+            for back in range(1, 16):
+                start = entry - back
+                insn = self.insns.get(start)
+                if insn is not None and start + insn.size > entry \
+                        and self.owner.get(start) != entry:
+                    bad.add(entry)
+                    break
+        return bad
+
     def coverage(self):
         total = sum(b - a for a, b in self.text)
         covered = sum(i.size for i in self.insns.values())

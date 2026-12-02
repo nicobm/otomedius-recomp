@@ -55,8 +55,6 @@ def main(argv=None):
              image.image_base + image.entry, sha[:16]))
 
     prog = xdis.Program(image)
-    t = time.time()
-    prog.seed_all()
     seeds = list(args.seed)
     try:
         with open(args.seeds_file) as fh:
@@ -66,11 +64,23 @@ def main(argv=None):
                     seeds.append(line)
     except OSError:
         pass
-    for s in seeds:
-        prog.seeds[int(s, 16)] = "manual seed"
+    t = time.time()
+    excluded = set()
+    for _attempt in range(6):
+        prog = xdis.Program(image, exclude=excluded)
+        prog.seed_all()
+        for s in seeds:
+            prog.seeds[int(s, 16)] = "manual seed"
+        prog.discover()
+        bad = prog.overlapping_weak()
+        if not bad:
+            break
+        excluded |= bad
     if seeds:
         print("[recomp] manual seeds: %d" % len(seeds))
-    prog.discover()
+    if excluded:
+        print("[recomp] dropped %d mid-instruction data pointer(s)"
+              % len(excluded))
     print("[recomp] discovery: %d functions, %d instructions, %.1fs"
           % (len(prog.funcs), len(prog.insns), time.time() - t))
 

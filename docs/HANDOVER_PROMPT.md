@@ -14,8 +14,13 @@ the index, then §0, §16 and the latest session §32). Repo:
   runtime's `codecs-extra` extension and is skipped automatically when the
   decoder is absent (§27); its audio reaches SDL (verified from a PCM dump of
   the final stream).
-- `tests/smoke.py` (4700 presents, dummy audio) against the installed Flatpak:
-  **PASS** (`DEMO state=5`, `mask220=00000000`).
+- `OTOMEDIUS_NOMOVIE=1` now boots cleanly (§33): the recompiler no longer
+  invents a function at `0x41756E` from an ASCII dword in `.rdata`. Use it to
+  skip the ~60 s intro in short runs. Translation is 4 879 functions /
+  379 363 instructions / 95.16 %.
+- `tests/smoke.py` (dummy audio) on the local build and on the installed
+  Flatpak: **PASS** 4700 presents (`DEMO state=5`, `mask220=00000000`); the
+  no-render gate also passes after the §33 recompiler change.
 - **Reaches Stage 01** (§29): with `OTOMEDIUS_EMPTY_ROOT=1` and the cabinet
   auto-input (`AUTOCOIN=1 AUTOSTART=1`) the game leaves the attract at ~present
   6840, loads `Stage01.pak`, `stage1.xwb` and both boss `.xwb`, and draws stage
