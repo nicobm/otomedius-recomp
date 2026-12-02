@@ -61,7 +61,8 @@ what to do without guessing. The rules live in
 > subjective and move when a milestone is added, split or re-scoped. Read them
 > as direction, not precision.
 
-Translation (measured, from `recomp/gen/rc_report.txt`):
+Translation (measured; the Flatpak build prints the `[recomp]` line and leaves
+`recomp/gen/rc_report.txt` inside the sandbox build tree):
 
 ```
 translation   [███████████████████░]  95.7%   5022 functions · 381 616 instructions
@@ -117,15 +118,16 @@ packaging     [████████████████████] 100
 
 </details>
 
-Only the translation number comes from a tool (`recomp/gen/rc_report.txt`:
-1 299 193 / 1 357 495 bytes, 95.71 %); everything else is a hand-maintained
-checklist. A milestone can move inside without changing the count: the
-`count=0` heap overflow and `Title.bin` are fixed, but "Start gameplay" stays
-unchecked until the 4200 transition loop is solved. A full Flatpak build takes
-a few minutes: it rebuilds SDL3 3.4.20 and then translates (generation ~57 s)
-and compiles the game inside the SDK. The remaining ~4 % of translation is
-mostly unhandled mnemonics in CRT/debug code, so the remaining work is
-runtime/HLE, not more decoding.
+Only the translation number comes from a tool (the build log's `[recomp] ...
+covered 95.71 %` line; the full report is `recomp/gen/rc_report.txt` in the
+sandbox build tree: 1 299 193 / 1 357 495 bytes); everything else is a
+hand-maintained checklist. A milestone can move inside without changing the
+count: the `count=0` heap overflow and `Title.bin` are fixed, but "Start
+gameplay" stays unchecked until the 4200 transition loop is solved. A full
+Flatpak build takes a few minutes: it rebuilds SDL3 3.4.20 and then translates
+(generation ~57 s) and compiles the game inside the SDK. The remaining ~4 % of
+translation is mostly unhandled mnemonics in CRT/debug code, so the remaining
+work is runtime/HLE, not more decoding.
 
 ## Status
 
@@ -432,7 +434,7 @@ test does exactly that).
 | `OTOMEDIUS_FULLSCREEN=1` | force fullscreen when there is no bezel |
 | `OTOMEDIUS_MOVIE=1` | create the game's movie-player manager and show the intro video |
 | `OTOMEDIUS_MOVIE_PREVIEW=1` | play the intro video on top of the frame, without the game's manager |
-| `OTOMEDIUS_MOVIE_FILE=path` | override the movie file (host path) |
+| `OTOMEDIUS_MOVIE_FILE=path` | override the movie file (path inside the sandbox) |
 | `OTOMEDIUS_MOVIE_SIZE=WxH` | override the movie size used by the decoder (default 640x512) |
 | `OTOMEDIUS_NATIVE_MOVIE=1` | leave the movie to the game's own `0x43F540` draw instead of compositing the texture (diagnostic) |
 | `OTOMEDIUS_LOADER_GUARD=1` | force the async loader to report "done" after ~7 s (old workaround, off by default) |

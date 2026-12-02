@@ -7,8 +7,18 @@ description: Reverse-engineer Otomedius game code with REA/Ghidra or the recompi
 
 The original binary is the `otomedius.exe` from the user's dump (sha256
 `c55796ad…`, PE32, image base `0x400000`). The recompiler emits one C
-function per x86 function: `../.work/gen/rc_NNN.c`, `fn_XXXXXXXX`.
+function per x86 function: `recomp/gen/rc_NNN.c`, `fn_XXXXXXXX`.
 `rc_table.c` maps addresses to `(function, continuation)`.
+
+The build is Flatpak-only, so `recomp/gen` exists inside the sandbox build
+tree, not in the checkout. To read the C on the host, re-run the recompiler
+(it only needs the capstone module; the build and the game do not):
+
+```sh
+python3 tools/recomp/recomp.py --exe <dump>/otomedius.exe --out recomp/gen
+```
+
+Add `--expect-sha256 <hash>` to make the recompiler refuse a different dump.
 
 ## Workflow
 
@@ -16,8 +26,9 @@ function per x86 function: `../.work/gen/rc_NNN.c`, `fn_XXXXXXXX`.
    `fn_XXXX` and read only that function.
 2. Confirm the ABI: cdecl/stdcall/thiscall change where arguments live.
    Imports are bound by name in `native/imports.c`.
-3. Patch surgically in `native/`, recompile that file, relink, then one short
-   run with a concrete hypothesis.
+3. Patch surgically in `native/`, rebuild the Flatpak
+   (`python3 build-flatpak.py`), then one short run with a concrete hypothesis
+   (`flatpak run --env=...`). There is no host compile loop.
 4. Document the finding in `docs/BOOKLET.md` (new numbered section) and in the
    code comment. Do not guess from logs.
 

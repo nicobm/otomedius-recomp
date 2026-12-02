@@ -43,7 +43,8 @@ The manifest runs two Python programs. `tools/build_game.py`:
 1. recompiles `data/otomedius.exe` into `recomp/gen` with
    `tools/recomp/recomp.py` (~5k functions in 42 `rc_*.c`, capstone 5.x),
 2. compiles `native/` and the generated `rc_*.c`, one `cc` per file in
-   parallel, and
+   parallel (equivalent to these commands, with the pkg-config output
+   expanded), and
 3. links `out/otomedius-recomp`:
 
 ```sh
