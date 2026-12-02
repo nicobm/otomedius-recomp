@@ -69,22 +69,26 @@ static int file_exists(const char *p)
 
 static int try_fc_match(const char *pattern, char *out, size_t n)
 {
-    char cmd[512];
-    FILE *p;
+    char buffer[1024];
+    char *argv[] = {
+        (char *)"fc-match", (char *)"-f", (char *)"%{file}", (char *)pattern, NULL
+    };
+    char *nl;
     size_t l;
 
-    snprintf(cmd, sizeof(cmd), "fc-match -f '%%{file}' '%s' 2>/dev/null",
-             pattern);
-    p = popen(cmd, "r");
-    if (!p)
-        return 0;
     out[0] = 0;
-    if (!fgets(out, (int)n, p))
-        out[0] = 0;
-    pclose(p);
-    l = strlen(out);
-    while (l && (out[l - 1] == '\n' || out[l - 1] == '\r'))
-        out[--l] = 0;
+    if (win_capture(argv, buffer, sizeof buffer) <= 0)
+        return 0;
+    nl = strchr(buffer, '\n');
+    if (nl)
+        *nl = 0;
+    l = strlen(buffer);
+    while (l && (buffer[l - 1] == '\r'))
+        buffer[--l] = 0;
+    if (l >= n)
+        l = n - 1;
+    memcpy(out, buffer, l);
+    out[l] = 0;
     return file_exists(out);
 }
 

@@ -606,7 +606,7 @@ def main():
         print("note: %s" % note, file=sys.stderr)
     fail("no dump with the supported %s was found in:\n%s\n"
          "Pass the dump as an argument, e.g.:\n"
-         "  ./build-game-flatpak.sh \"/path/to/dump.zip\""
+         "  python3 build-flatpak.py \"/path/to/dump.zip\""
          % (EXE_NAME, "\n".join("  %s" % folder for folder in folders)))
 
 

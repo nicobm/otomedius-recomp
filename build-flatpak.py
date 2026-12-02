@@ -1,0 +1,514 @@
+#!/usr/bin/env python3
+"""Build and install the Otomedius Flatpak locally.
+
+This is the only build: the game is compiled inside the Freedesktop SDK, never
+on the host.  Run it from the repository root.  The script requires `flatpak`
+and `flatpak-builder`; it does not install anything on the host and does not
+use Toolbx.  If they are missing it prints the package-manager command for the
+detected distribution and exits.  On Fedora Atomic, where `flatpak-builder`
+cannot be layered with dnf, run the script inside a toolbox/container you
+prepared yourself.
+
+    python3 build-flatpak.py [--debug] "/path/to/your/game/dump.zip"
+    python3 build-flatpak.py [--debug] /path/to/dump.rar
+    python3 build-flatpak.py [--debug]
+
+With no path it searches the XDG Downloads and Documents folders.  The dump
+may be a .zip, .rar, .7z or an extracted folder: the script looks inside it
+for otomedius.exe, checks its SHA-256 against recomp/exe.sha256 and writes a
+normalized game.zip for the manifest.  A path with spaces may be passed
+unquoted: the words are joined again.
+
+--debug also installs the <app-id>.Debug runtime (the debug symbols that
+flatpak-builder splits out of the build); it is only useful with gdb and is
+not needed to play, so it is not installed by default.
+
+The manifest uses this directory as its source tree and a generic game.zip
+for the game data: the repository never hardcodes the name of a particular
+dump, and no source snapshot is needed.  tools/find_game.py does the
+searching, hash check and zip normalization.  tools/build_game.py does the
+translation and the compile/link inside the sandbox.  The Freedesktop Platform
+and SDK 26.08 are installed automatically if they are missing, and the Python
+build dependency is downloaded into flatpak/wheels/ on the first run; the
+Flatpak build itself has no network access.
+
+The result is exported to the persistent repo/ directory and installed
+through one local remote, "otomedius-local", which is left disabled: the app
+is built locally, so `flatpak update` has nothing to fetch.  To update it,
+run this script again.
+"""
+
+import argparse
+import hashlib
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+APP_ID = "io.github.nicobm.OtomediusRecomp"
+DEBUG_ID = APP_ID + ".Debug"
+LOCAL_REMOTE = "otomedius-local"
+MANIFEST = APP_ID + ".json"
+RUNTIME_REF = "org.freedesktop.Platform//26.08"
+SDK_REF = "org.freedesktop.Sdk//26.08"
+WHEELS = ROOT / "flatpak" / "wheels"
+CAPSTONE = "capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+CAPSTONE_SHA256 = "273fd8d747d2e35c88f91450be51a603ecfaafb00d96d9f315dcb8689c86193e"
+CAPSTONE_URL = (
+    "https://files.pythonhosted.org/packages/d1/39/17747862222bb062e86b501f1f148d5ff589b77908b080d30f7f085cbfb7/"
+    + CAPSTONE
+)
+FLATPAK_REMOTES = ("flathub", "flathub-verified_floss", "flathub-floss", "fedora")
+
+
+def say(*parts):
+    print(*parts, flush=True)
+
+
+def die(message):
+    print("error: %s" % message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def have(command):
+    return shutil.which(command) is not None
+
+
+def run(command, *, check=True, quiet=False):
+    result = subprocess.run(command, text=True, capture_output=quiet)
+    if check and result.returncode != 0:
+        if quiet and result.stderr:
+            print(result.stderr.rstrip(), file=sys.stderr)
+        die("command failed: %s" % " ".join(str(word) for word in command))
+    return result
+
+
+def capture(command):
+    result = subprocess.run(command, text=True, capture_output=True)
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def first_line(text):
+    lines = [line for line in text.splitlines() if line.strip()]
+    return lines[0] if lines else ""
+
+
+def graphical_session():
+    return bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
+
+
+def as_root(command):
+    """Ask for the password through pkexec in a graphical session."""
+    if not os.environ.get("OTOMEDIUS_TERMINAL_SUDO") and graphical_session() and have("pkexec"):
+        return ["pkexec", *command]
+    return ["sudo", *command]
+
+
+# Explain the local package-manager command instead of touching the host.
+def os_name():
+    release = Path("/etc/os-release")
+    if release.is_file():
+        for line in release.read_text(errors="replace").splitlines():
+            if line.startswith(("PRETTY_NAME=", "NAME=")):
+                return line.split("=", 1)[1].strip().strip('"')
+    return "your distribution"
+
+
+def print_install_hint():
+    say("  Detected: %s" % os_name())
+    if have("rpm-ostree"):
+        say("  Fedora Atomic cannot layer flatpak-builder with dnf.")
+        say("  Prepare a toolbox yourself and run this script inside it:")
+        say("    toolbox enter --container otomedius-recomp")
+        say("    sudo dnf install flatpak flatpak-builder")
+        return
+    hints = (
+        ("apt", "sudo apt install flatpak flatpak-builder"),
+        ("apt-get", "sudo apt-get install flatpak flatpak-builder"),
+        ("dnf", "sudo dnf install flatpak flatpak-builder"),
+        ("yum", "sudo yum install flatpak flatpak-builder"),
+        ("pacman", "sudo pacman -S flatpak flatpak-builder"),
+        ("zypper", "sudo zypper install flatpak flatpak-builder"),
+        ("apk", "sudo apk add flatpak flatpak-builder"),
+        ("xbps-install", "sudo xbps-install -S flatpak flatpak-builder"),
+        ("eopkg", "sudo eopkg install flatpak flatpak-builder"),
+        ("emerge", "sudo emerge --ask sys-apps/flatpak dev-util/flatpak-builder"),
+        ("nix-env", "nix-env -iA nixpkgs.flatpak nixpkgs.flatpak-builder"),
+        ("guix", "guix install flatpak flatpak-builder"),
+    )
+    for manager, command in hints:
+        if have(manager):
+            say("  Install them with:")
+            say("    " + command)
+            say("  Then run this script again.")
+            return
+    say("  Install the packages 'flatpak' and 'flatpak-builder' with your")
+    say("  distribution's package manager.")
+    say("  Then run this script again.")
+
+
+# --deps: report the host dependencies and install the missing ones.  The
+# Flatpak build itself runs in the SDK, so the host needs only flatpak,
+# flatpak-builder and python3.
+def flatpak_deps():
+    missing = []
+    say("Host dependencies for the Flatpak build:")
+    say("  %-16s %s" % ("python3", "Python " + platform.python_version()))
+    for command, label in (("flatpak", "flatpak"), ("flatpak-builder", "flatpak-builder")):
+        if have(command):
+            version = first_line(capture([command, "--version"]) or "")
+            say("  %-16s %s" % (label, version or "?"))
+        else:
+            say("  %-16s %s" % (label, "MISSING"))
+            missing.append(command)
+
+    if missing:
+        say("Missing: %s" % " ".join(missing))
+        if have("dnf") and sys.stdin.isatty():
+            say("Running: dnf install -y %s" % " ".join(missing))
+            run(as_root(["dnf", "install", "-y", *missing]), check=False)
+        else:
+            print_install_hint()
+    else:
+        say("All host dependencies found.")
+
+
+def flatpak_ref_installed(ref):
+    return subprocess.run(["flatpak", "info", ref], capture_output=True).returncode == 0
+
+
+def flatpak_has_remote(scope, name):
+    # `flatpak remotes` hides disabled remotes unless --show-disabled is given,
+    # and otomedius-local is disabled between builds; without it, a second run
+    # would not find the remote and `remote-add` would fail with
+    # "Remote otomedius-local already exists".  Older flatpak has no
+    # --show-disabled, so fall back to the plain listing.
+    output = capture(["flatpak", "remotes", scope, "--show-disabled", "--columns=name"])
+    if output is None:
+        output = capture(["flatpak", "remotes", scope, "--columns=name"])
+    if output is None:
+        return False
+    return name in (line.strip() for line in output.splitlines())
+
+
+def install_flatpak_ref(ref):
+    if flatpak_ref_installed(ref):
+        return True
+
+    # Prefer the user installation: it needs no root and is the same
+    # installation flatpak-builder --user uses.
+    for remote in FLATPAK_REMOTES:
+        if flatpak_has_remote("--user", remote):
+            say("Installing %s from %s (user)..." % (ref, remote))
+            if run(["flatpak", "install", "-y", "--user", remote, ref], check=False).returncode == 0:
+                if flatpak_ref_installed(ref):
+                    return True
+
+    # Fedora normally configures its remotes system-wide, and --user cannot
+    # use a system remote.  Try the system installation next.
+    for remote in FLATPAK_REMOTES:
+        if flatpak_has_remote("--system", remote):
+            say("Installing %s from %s (system)..." % (ref, remote))
+            if run(["flatpak", "install", "-y", remote, ref], check=False).returncode == 0:
+                if flatpak_ref_installed(ref):
+                    return True
+
+    # Last resort: add Flathub as a user remote and install there.
+    if not flatpak_has_remote("--user", "flathub"):
+        say("Adding the Flathub remote (user)...")
+        added = run(
+            [
+                "flatpak",
+                "remote-add",
+                "--if-not-exists",
+                "--user",
+                "flathub",
+                "https://flathub.org/repo/flathub.flatpakrepo",
+            ],
+            check=False,
+        ).returncode == 0
+        if added:
+            say("Installing %s from flathub (user)..." % ref)
+            if run(["flatpak", "install", "-y", "--user", "flathub", ref], check=False).returncode == 0:
+                if flatpak_ref_installed(ref):
+                    return True
+
+    print("error: could not install %s" % ref, file=sys.stderr)
+    print("  install it manually with:", file=sys.stderr)
+    print("    flatpak install -y flathub %s %s" % (RUNTIME_REF, SDK_REF), file=sys.stderr)
+    print("  (or add Flathub to your user installation and use --user)", file=sys.stderr)
+    return False
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_sha256(path, expected):
+    return path.is_file() and sha256_of(path) == expected
+
+
+def fetch_wheel(url, path, expected):
+    if check_sha256(path, expected):
+        return
+    part = path.with_name(path.name + ".part")
+    part.unlink(missing_ok=True)
+    say("Downloading %s..." % path.name)
+    request = urllib.request.Request(url, headers={"User-Agent": "otomedius-recomp"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response, open(part, "wb") as stream:
+                shutil.copyfileobj(response, stream)
+            break
+        except OSError as exc:
+            part.unlink(missing_ok=True)
+            if attempt == 2:
+                die("could not download %s: %s" % (path.name, exc))
+    if not check_sha256(part, expected):
+        part.unlink(missing_ok=True)
+        print("error: wrong sha256 for %s" % path, file=sys.stderr)
+        print("  expected: %s" % expected, file=sys.stderr)
+        raise SystemExit(1)
+    os.replace(part, path)
+
+
+def list_refs(*command):
+    output = capture(list(command))
+    return [line.strip() for line in output.splitlines() if line.strip()] if output else []
+
+
+def flatpak_origin_of(ref):
+    return (capture(["flatpak", "info", "--user", "--show-origin", ref]) or "").strip()
+
+
+def stale_origins():
+    """Origin remotes left by an older `flatpak-builder --install` run."""
+    origins = []
+    for ref in list_refs("flatpak", "list", "--user", "--all", "--columns=ref"):
+        if not (
+            ref.startswith("app/" + APP_ID + "/")
+            or ref.startswith(APP_ID + "/")
+            or ref.startswith("runtime/" + DEBUG_ID + "/")
+            or ref.startswith(DEBUG_ID + "/")
+        ):
+            continue
+        origin = flatpak_origin_of(ref)
+        if origin in ("", "-", LOCAL_REMOTE) or not origin.endswith("-origin"):
+            continue
+        if origin not in origins:
+            origins.append(origin)
+    return origins
+
+
+def game_zip(dump):
+    command = [
+        sys.executable,
+        str(ROOT / "tools" / "find_game.py"),
+        "--sha256-file",
+        str(ROOT / "recomp" / "exe.sha256"),
+        "--output",
+        str(ROOT / "game.zip"),
+    ]
+    if dump:
+        command += ["--input", dump]
+    run(command)
+
+
+def build_and_install(with_debug, origins):
+    say("Building %s (this takes a few minutes)..." % APP_ID)
+    run(
+        [
+            "flatpak-builder",
+            "--user",
+            "--force-clean",
+            "--disable-rofiles-fuse",
+            "--repo=" + str(ROOT / "repo"),
+            str(ROOT / "build-dir"),
+            str(ROOT / MANIFEST),
+        ]
+    )
+
+    # The remote URL is a file:// URI; the checkout path may contain spaces.
+    repo_uri = (ROOT / "repo").as_uri()
+
+    # Do not add --no-enumerate: flatpak hides the refs of a no-enumerate
+    # remote from `flatpak remote-ls` unless it has an xa.main-ref set (see
+    # flatpak_dir_list_remote_refs), and `flatpak remote-add` does not set one,
+    # so the remote would be listed but appear empty.  The remote is disabled
+    # after the install instead, which also keeps it out of app stores and
+    # updates.
+    if flatpak_has_remote("--user", LOCAL_REMOTE):
+        run(
+            [
+                "flatpak",
+                "remote-modify",
+                "--user",
+                "--no-gpg-verify",
+                "--no-use-for-deps",
+                "--enumerate",
+                "--enable",
+                "--url=" + repo_uri,
+                LOCAL_REMOTE,
+            ]
+        )
+    else:
+        run(
+            [
+                "flatpak",
+                "remote-add",
+                "--user",
+                "--no-gpg-verify",
+                "--no-use-for-deps",
+                LOCAL_REMOTE,
+                repo_uri,
+            ]
+        )
+
+    # Install the app, plus the debug runtime only with --debug: installing
+    # the app does not pull its debug extension.
+    # `flatpak remote-ls` prints full refs, `flatpak list` prints them without
+    # the kind prefix; both spellings are accepted here.
+    refs = []
+    for ref in list_refs("flatpak", "remote-ls", "--user", "--all", "--columns=ref", LOCAL_REMOTE):
+        if ref.startswith("app/" + APP_ID + "/"):
+            refs.append(ref)
+        elif ref.startswith(APP_ID + "/"):
+            refs.append("app/" + ref)
+        elif ref.startswith("runtime/" + DEBUG_ID + "/"):
+            if with_debug:
+                refs.append(ref)
+        elif ref.startswith(DEBUG_ID + "/"):
+            if with_debug:
+                refs.append("runtime/" + ref)
+
+    if not refs:
+        # The remote could not be listed: use the refs the export just wrote
+        # (repo/refs/heads/<kind>/<id>/<arch>/<branch>).
+        heads = ROOT / "repo" / "refs" / "heads"
+        patterns = ["app/" + APP_ID]
+        if with_debug:
+            patterns.append("runtime/" + DEBUG_ID)
+        for pattern in patterns:
+            for ref in sorted(heads.glob(pattern + "/*/*")):
+                if ref.is_file():
+                    refs.append(str(ref.relative_to(heads)))
+
+    if not refs:
+        print("error: %s (%s) does not provide %s" % (LOCAL_REMOTE, repo_uri, APP_ID), file=sys.stderr)
+        print("  check it with: flatpak remote-ls --user %s" % LOCAL_REMOTE, file=sys.stderr)
+        raise SystemExit(1)
+
+    run(["flatpak", "install", "--user", "--reinstall", "--noninteractive", LOCAL_REMOTE, *refs])
+
+    # The debug runtime is opt-in: remove one left installed by an older build
+    # (or installed by hand) so it stops showing up as a pinned runtime in
+    # `flatpak uninstall --unused`.  Run the script with --debug to keep it.
+    if not with_debug:
+        for ref in list_refs("flatpak", "list", "--user", "--all", "--columns=ref"):
+            if not (ref.startswith("runtime/" + DEBUG_ID + "/") or ref.startswith(DEBUG_ID + "/")):
+                continue
+            say("Removing the debug runtime %s (use --debug to keep it)..." % ref)
+            run(
+                ["flatpak", "uninstall", "--user", "-y", "--noninteractive", ref],
+                check=False,
+                quiet=True,
+            )
+
+    # Local builds are updated by running this script, not by `flatpak update`.
+    if run(["flatpak", "remote-modify", "--user", "--disable", LOCAL_REMOTE], check=False).returncode != 0:
+        print("warning: could not disable the %s remote" % LOCAL_REMOTE, file=sys.stderr)
+
+    # Now the old origin remotes have no installed refs left.  --force is what
+    # makes the deletion work: without it flatpak refuses (and prompts to
+    # remove the refs) when a remote still has installed refs.
+    for remote in origins:
+        if not flatpak_has_remote("--user", remote):
+            continue
+        installed_origins = list_refs("flatpak", "list", "--user", "--all", "--columns=origin")
+        if remote in installed_origins:
+            print("warning: %s is still the origin of an installed ref; keeping it" % remote, file=sys.stderr)
+            continue
+        say("Removing the old Flatpak remote %s..." % remote)
+        if run(
+            ["flatpak", "remote-delete", "--user", "--force", "--noninteractive", remote],
+            check=False,
+            quiet=True,
+        ).returncode != 0:
+            print("warning: could not remove the Flatpak remote %s" % remote, file=sys.stderr)
+
+    say("Installed %s. Run it with: flatpak run %s" % (APP_ID, APP_ID))
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Build and install the Otomedius Flatpak locally.")
+    parser.add_argument("dump", nargs="*", help="path to the dump (.zip/.rar/.7z or an extracted folder)")
+    parser.add_argument("--debug", action="store_true", help="also install the Debug runtime (gdb symbols)")
+    parser.add_argument("--deps", action="store_true", help="report (and on Fedora install) host dependencies, then exit")
+    args = parser.parse_args(argv)
+
+    os.chdir(ROOT)
+
+    if args.deps:
+        flatpak_deps()
+        return
+
+    # 1. Flatpak tooling.  Nothing is installed on the host: be explicit when
+    #    a required command is missing.
+    for command in ("flatpak", "flatpak-builder"):
+        if not have(command):
+            print("error: %s is not installed." % command, file=sys.stderr)
+            print_install_hint()
+            raise SystemExit(1)
+
+    # 2. The user's game data, under the generic name the manifest expects.
+    #    find_game.py resolves the XDG Downloads and Documents folders, checks
+    #    the executable hash inside zip/rar/7z dumps and writes game.zip.
+    game_zip(" ".join(args.dump) if args.dump else "")
+
+    # 3. The Freedesktop runtime and SDK required by the manifest.  Install
+    #    them if they are missing: use existing user remotes first, then system
+    #    remotes (Fedora usually configures its remotes system-wide), and add
+    #    Flathub as a user remote only as a last resort.
+    if not install_flatpak_ref(RUNTIME_REF):
+        raise SystemExit(1)
+    if not install_flatpak_ref(SDK_REF):
+        raise SystemExit(1)
+
+    # 4. Python build dependencies.  flatpak-builder needs them before it
+    #    starts the build, and the build sandbox has no network: fetch the
+    #    exact wheel once and keep it in flatpak/wheels/ (ignored by git).
+    WHEELS.mkdir(parents=True, exist_ok=True)
+    fetch_wheel(CAPSTONE_URL, WHEELS / CAPSTONE, CAPSTONE_SHA256)
+
+    # 5. Build, export and install for the current user.
+    #    `flatpak-builder --install` installs the app through throw-away
+    #    "<last-id-component>-origin" remotes (otomediusrecomp-origin,
+    #    debug-origin, and otomediusrecomp1-origin/... when those names are
+    #    taken).  Those remotes point at the repository of one particular
+    #    build, so as soon as the checkout moves, or the repository is rebuilt
+    #    elsewhere, every `flatpak update` complains that it cannot find the
+    #    ref in that origin remote.  Deleting the remote alone is not enough
+    #    either: flatpak then cannot resolve the origin of the installed refs
+    #    and reports "Remote ... not found".
+    #
+    #    Instead, export into the persistent repo/ directory and install from
+    #    one stable local remote, "otomedius-local".  The remote is left
+    #    disabled: the app is built locally, so `flatpak update` has nothing
+    #    to fetch, and a disabled remote cannot fail later (for example if
+    #    repo/ is deleted).  To update the app, run this script again.
+    origins = stale_origins()
+    build_and_install(args.debug, origins)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

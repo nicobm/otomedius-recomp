@@ -34,7 +34,8 @@ Corollaries from those projects:
 
 ## The oracle for this repo
 
-`tests/smoke.sh` (4700 presents, dummy audio) is the gate:
+`tests/smoke.py` (4700 presents, dummy audio) is the gate; it drives the
+installed Flatpak, so what it certifies is exactly what a user runs:
 
 - exit 0, no `no recompiled code`, no exhausted native-thunk table;
 - `DEMO state=5`, `CGameMan ctor ... mask220=00000000`;
@@ -45,7 +46,7 @@ Never edit the smoke test or its thresholds to make a change pass; that is a
 user decision. Intermediate checks may use `OTOMEDIUS_SMOKE_FRAMES=1200` or
 `OTOMEDIUS_QUIT_AT=600`, but the closing gate is the full run.
 
-Baseline recorded 2026-12-01 (native GCC 16.2.1, SDL3 3.4.20):
+Baseline recorded 2026-12-01 (GCC in the Freedesktop SDK, SDL3 3.4.20):
 
 | Check | Value |
 |---|---|

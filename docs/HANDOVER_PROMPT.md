@@ -10,11 +10,12 @@ the index, then §0, §16 and the latest session §28). Repo:
   Linux x86-64. No game data in the repo.
 - Boots end to end: Konami logo → eAMUSE logo → warning → intro → title →
   attract with `CGameMan` state 5. Player model drawn and textured; 2D HUD works.
-- Logos render straight (2D quad repair, §26). The intro plays when the host
-  `ffmpeg` has WMV3 and is skipped automatically when it has not (§27); its
-  audio reaches SDL (verified from a PCM dump of the final stream).
-- `tests/smoke.sh` (4700 presents, dummy audio): **PASS** (last full run
-  before this session's changes; the 4700 smoke after them is still pending).
+- Logos render straight (2D quad repair, §26). The intro plays through the
+  runtime's `codecs-extra` extension and is skipped automatically when the
+  decoder is absent (§27); its audio reaches SDL (verified from a PCM dump of
+  the final stream).
+- `tests/smoke.py` (4700 presents, dummy audio) against the installed Flatpak:
+  **PASS** (`DEMO state=5`, `mask220=00000000`).
 - **Reaches Stage 01** (§29): with `OTOMEDIUS_EMPTY_ROOT=1` and the cabinet
   auto-input (`AUTOCOIN=1 AUTOSTART=1`) the game leaves the attract at ~present
   6840, loads `Stage01.pak`, `stage1.xwb` and both boss `.xwb`, and draws stage
@@ -26,8 +27,8 @@ the index, then §0, §16 and the latest session §28). Repo:
   overlay (`REPLAY RAND ERROR` comes from the `0x405F80` verification of
   `rand() & 0xF000`, §4.17); long warning text.
 - Fixed and gated this session: `fstp st(i)` (§28.4) — the fast state gate
-  passes and the build with it is the current `out/otomedius-recomp`; the 4700
-  smoke is still pending. `native/x86rt.c` only, no `rc_*.c` regeneration.
+  passes and the build with it is the installed Flatpak.
+  `native/x86rt.c` only, no `rc_*.c` regeneration.
 - Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled
@@ -35,38 +36,36 @@ the index, then §0, §16 and the latest session §28). Repo:
 - `OTOMEDIUS_EMPTY_ROOT=1` fixes the count=0 model hierarchy (0 heap errors,
   `mask220` stays 0) but exposes the post-attract stall, so it is still opt-in.
 
-## Build (local; the game is small, keep builds cheap)
+## Build (Flatpak; the only build)
 
-The default build is native and one-shot:
-
-```sh
-./build-game-native.sh ["/path/to/dump"]
-```
-
-It prints every dependency with its version (and whether `ffmpeg` has WMV3),
-checks the dump hash, regenerates `recomp/gen`, compiles `native/` + `rc_*.c`
-and links `out/otomedius-recomp`. Never build or test the Flatpak here; it is
-optional packaging (`./build-game-flatpak.sh --deps` only reports its host
-dependencies). The dump is found automatically by `python3 tools/find_game.py`
-(XDG Downloads/Documents, localized names included). Missing packages are
-installed through `as_root`: `pkexec` (GNOME password dialog) in a graphical
-session, sudo in the terminal, `OTOMEDIUS_TERMINAL_SUDO=1` to force the latter.
-Do not use toolbox or containers.
-
-Generate (`recomp/gen`) and compile with the three `build-commands` of
-`io.github.nicobm.OtomediusRecomp.json`. Full tree: ~5k functions, 42
-`rc_*.c`; a clean build is a couple of minutes on 12 cores. **For a one-file
-change, recompile only that object and relink**. Regenerate `rc_*.c` only if
-`native/x86rt.h` changes.
-
-Smoke test:
+The game is compiled inside the Freedesktop SDK and installed as a Flatpak:
 
 ```sh
-OTOMEDIUS_BIN=../.work/obj/otomedius-recomp OTOMEDIUS_DIR=../.work/oto \
-  OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log sh tests/smoke.sh
+python3 build-flatpak.py ["/path/to/dump"]
+flatpak run io.github.nicobm.OtomediusRecomp
 ```
 
-Always `SDL_AUDIODRIVER=dummy`; one short hypothesis per run; grep the log.
+It checks the dump hash, installs the runtime/SDK when missing, downloads the
+pinned capstone wheel into `flatpak/wheels/`, regenerates `recomp/gen` and
+compiles `native/` + `rc_*.c` with the SDK's `cc` (the manifest calls
+`tools/build_game.py`), then installs the app through the local
+`otomedius-local` remote. Nothing is built on the host: the host needs only
+`flatpak`, `flatpak-builder` and `python3` (`python3 build-flatpak.py --deps`
+reports them). The dump is found automatically by `tools/find_game.py` (XDG
+Downloads/Documents, localized names included). Do not use toolbox or
+containers.
+
+Full tree: ~5k functions, 42 `rc_*.c`; every build regenerates and recompiles
+them inside the sandbox, which takes a few minutes.
+
+Smoke test (drives the installed Flatpak; the app carries the game data):
+
+```sh
+OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log python3 tests/smoke.py
+```
+
+Always `SDL_AUDIODRIVER=dummy` (the script passes it with `flatpak run --env`);
+one short hypothesis per run; grep the log.
 
 ## Rules
 

@@ -19,13 +19,14 @@ user in **Spanish**.
 
 ## Build and test
 
-- Host: Fedora Workstation 45, GNOME VM. Use the **native** toolchain; ask the
-  user to `sudo dnf install` anything missing (never toolbox/containers).
-- Flatpak is **optional packaging only**: never build or test it in this
-  environment; the native build is the development and test loop.
-- Regenerate `rc_*.c` only if `native/x86rt.h` changes. Recompile only the
-  touched files, then relink; the full tree is ~5k functions / 42 `rc_*.c`.
-- `tests/smoke.sh` always with `SDL_AUDIODRIVER=dummy`; one hypothesis per run.
+- Host: Fedora Workstation 45, GNOME VM. The port builds **only as a Flatpak**:
+  `python3 build-flatpak.py` runs `flatpak-builder`; the C compiler, SDL3,
+  FreeType and capstone live in the Freedesktop SDK, so nothing is compiled on
+  the host (never toolbox/containers, no host dev packages).
+- The whole tree (~5k functions / 42 `rc_*.c`) is regenerated and compiled
+  inside the sandbox on every build; a full build takes a few minutes.
+- `tests/smoke.py` tests the **installed** Flatpak and always runs with
+  `SDL_AUDIODRIVER=dummy`; one hypothesis per run.
 - Detailed recipes: load the `otomedius-build` skill.
 
 ## Context budget
@@ -33,17 +34,17 @@ user in **Spanish**.
 - Build/test output goes to a **tmpfs** file (`/tmp` or `/dev/shm`), never the
   repository or another disk path, and is deleted after use. Report exit code,
   size and at most ~5 grepped lines; never paste full logs or images.
-- Intermediate runs: `OTOMEDIUS_SMOKE_FRAMES=1200`, `OTOMEDIUS_QUIT_AT=600`, or
-  the fast state gate `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
-  OTOMEDIUS_QUIT_STATE_HOLD=400`. The full 4700 rendered smoke only when
-  closing.
+- Intermediate runs: `OTOMEDIUS_SMOKE_FRAMES=1200` or a no-render run through
+  `flatpak run --env=OTOMEDIUS_NORENDER=1 --env=OTOMEDIUS_QUIT_STATE=5
+  --env=OTOMEDIUS_QUIT_STATE_HOLD=400 io.github.nicobm.OtomediusRecomp`. The
+  full 4700 rendered smoke only when closing.
 - Read code with `grep -n` + ranges; jump through the BOOKLET index.
 
 ## Rules
 
 - Original semantics first: REA/Ghidra, then the recompiled `rc_*.c`. Load the
   `otomedius-re` skill for the workflow and known addresses.
-- The deterministic oracle is `tests/smoke.sh` plus the frame counters. Never
+- The deterministic oracle is `tests/smoke.py` plus the frame counters. Never
   weaken it or edit it to make a change pass; ask the user. Background and
   sources: `docs/AGENTIC.md`.
 - Surgical, self-explanatory diffs; no broad rebuilds without a reason.

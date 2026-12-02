@@ -271,16 +271,13 @@ int movie_wmv3_available(void)
         return cached;
     cached = 0;
     {
-        FILE *p = popen("ffmpeg -hide_banner -decoders 2>/dev/null", "r");
-        if (p) {
-            char line[256];
-            while (fgets(line, sizeof line, p))
-                if (strstr(line, "wmv3")) {
-                    cached = 1;
-                    break;
-                }
-            pclose(p);
-        }
+        static char listing[32768];
+        char *argv[] = {
+            (char *)"ffmpeg", (char *)"-hide_banner", (char *)"-decoders", NULL
+        };
+        if (win_capture(argv, listing, sizeof listing) > 0 &&
+            strstr(listing, "wmv3"))
+            cached = 1;
     }
     return cached;
 }

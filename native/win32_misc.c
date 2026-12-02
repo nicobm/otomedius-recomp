@@ -7,8 +7,56 @@
 #include <string.h>
 #include <stdlib.h>
 #include <iconv.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static void misc_stub(void) { RET32(0); }
+
+/* Run a program without a shell (execvp, not popen) and capture its stdout.
+ * The child only performs async-signal-safe calls between fork and exec, so
+ * this is safe from the loader thread too.  stderr is discarded: callers use
+ * the output as data, not as a diagnostic channel. */
+int win_capture(char *const argv[], char *buf, size_t cap)
+{
+    int fds[2];
+    pid_t pid;
+    size_t used = 0;
+    ssize_t got;
+
+    if (!buf || cap == 0)
+        return 0;
+    buf[0] = 0;
+    if (pipe(fds) != 0)
+        return 0;
+    pid = fork();
+    if (pid < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return 0;
+    }
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_WRONLY);
+        close(fds[0]);
+        if (dup2(fds[1], STDOUT_FILENO) < 0)
+            _exit(127);
+        if (devnull >= 0) {
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        close(fds[1]);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(fds[1]);
+    while (used + 1 < cap &&
+           (got = read(fds[0], buf + used, cap - 1 - used)) > 0)
+        used += (size_t)got;
+    close(fds[0]);
+    waitpid(pid, NULL, 0);
+    buf[used] = 0;
+    return (int)used;
+}
 
 /* Log helper: the game passes Shift-JIS face names, which look like garbage in
  * a UTF-8 terminal.  Convert CP932 -> UTF-8 for the message, fall back to a

@@ -7,8 +7,9 @@ your machine and linked against a hand-written Linux system layer (SDL3,
 pthreads, Vulkan or OpenGL for presentation). No Wine, no emulator, no JIT, no
 interpreter, no TeknoParrot.
 
-The same sources build a **native binary** (the default, and what the port is
-developed on) or an **optional Flatpak** for users who want the sandbox.
+The same sources build **only as a Flatpak**: the whole toolchain (C compiler,
+SDL3, FreeType, capstone, the recompiler) lives in the Freedesktop SDK, and
+nothing is compiled on the host.
 
 What "static" means here, precisely:
 
@@ -85,7 +86,7 @@ audio/video   [████████████████████] 100
 boot/attract  [████████████████████] 100%   logo -> title -> attract (state 5)
 gameplay      [██████████░░░░░░░░░░]  50%   heap + Title.bin fixed; post-attract scene is raster-bound
 performance   [████████░░░░░░░░░░░░]  40%   ~25 fps software rasteriser
-packaging     [████████████████████] 100%   native build + optional Flatpak
+packaging     [████████████████████] 100%   Flatpak build + local install
 ```
 
 <details>
@@ -120,11 +121,11 @@ Only the translation number comes from a tool (`recomp/gen/rc_report.txt`:
 1 299 193 / 1 357 495 bytes, 95.71 %); everything else is a hand-maintained
 checklist. A milestone can move inside without changing the count: the
 `count=0` heap overflow and `Title.bin` are fixed, but "Start gameplay" stays
-unchecked until the 4200 transition loop is solved. A full native rebuild
-takes about two minutes on 12 cores (generation ~57 s plus compile ~1 min);
-the optional Flatpak takes longer. The remaining ~4 % of translation is mostly
-unhandled mnemonics in CRT/debug code, so the remaining work is runtime/HLE,
-not more decoding.
+unchecked until the 4200 transition loop is solved. A full Flatpak build takes
+a few minutes: it rebuilds SDL3 3.4.20 and then translates (generation ~57 s)
+and compiles the game inside the SDK. The remaining ~4 % of translation is
+mostly unhandled mnemonics in CRT/debug code, so the remaining work is
+runtime/HLE, not more decoding.
 
 ## Status
 
@@ -236,127 +237,91 @@ pixels per frame), the stage hits a NULL function pointer about 1.5 minutes in
 (with or without rendering), two `xof 0303txt` models are still unparsed, plus
 the `REPLAY RAND ERROR` overlay (the game's replay verification of `rand()`), the
 long warning text and the game's own material/texture mapping instead of the
-by-name heuristic. The boot logos and the intro (played when the host ffmpeg
-has WMV3, skipped otherwise) are fixed. Detailed state in
+by-name heuristic. The boot logos and the intro (played when the runtime's
+`codecs-extra` extension provides WMV3, skipped otherwise) are fixed. Detailed
+state in
 [`docs/BOOKLET.md`](docs/BOOKLET.md) (§28–§29); the ready-to-paste next-session
 prompt is [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md).
 
 ## Requirements
 
-The sources build in two ways: a **native build** (the default, what the port
-is developed and tested on) and an **optional Flatpak** for users who want the
-sandbox.
+The port builds **only as a Flatpak**. Everything that compiles the game
+(the C compiler, pkg-config, SDL3, FreeType and the capstone module for the
+recompiler) lives in the Freedesktop SDK, so the host needs no development
+packages at all.
 
-Native build:
-- Linux x86-64 with **Wayland** (the headless tests also run on SDL's
-  offscreen driver).
-- `cc`, `pkg-config`, `python3` and the **capstone** Python module, plus the
-  SDL3 and FreeType development headers. `build-game-native.sh` prints the
-  command for your distribution if something is missing; on Fedora, when run
-  in a terminal, it installs the missing build packages itself. In a graphical
-  session it uses `pkexec`, so GNOME's polkit dialog asks for the password;
-  otherwise sudo prompts in the terminal (`OTOMEDIUS_TERMINAL_SUDO=1` forces
-  the terminal prompt). The packages are:
-
-  | Distribution | Packages |
-  |---|---|
-  | Fedora | `gcc pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone` |
-  | Debian / Ubuntu | `build-essential pkg-config libsdl3-dev libfreetype-dev python3-capstone` |
-  | Arch | `gcc pkgconf sdl3 freetype2 python-capstone` |
-  | openSUSE | `gcc pkg-config sdl3-devel freetype2-devel python3-capstone` |
-  | Alpine | `build-base pkgconf sdl3-dev freetype-dev py3-capstone` |
-
-  Package names change between releases; if SDL3 3.4 is not packaged yet, build
-  it from `libsdl-org/SDL` or use the optional Flatpak.
-
-- `ffmpeg` (the CLI) to play the intro movie (WMV3). Whether it includes the
-  WMV3 decoder depends on the distribution's build: Fedora's `ffmpeg-free`
-  excludes it for patent reasons, Debian/Arch usually include it, and some
-  openSUSE repos need Packman. If the decoder is missing, the port **skips the
-  intro automatically** instead of showing ~60 s of black. `build-game-native.sh`
-  detects the decoder (not the distro) and offers the distro's ffmpeg install;
-  on Fedora it offers `ffmpeg-free` (skip) or the full RPM Fusion one (play).
-  WMV3/VC-1 may carry patent terms; installing is optional.
+- Linux x86-64 with **Wayland** (the headless test runs on SDL's offscreen
+  driver through `flatpak run`).
+- `flatpak` and `flatpak-builder`: Fedora
+  `sudo dnf install flatpak flatpak-builder`. The build script installs the
+  Freedesktop Platform and SDK 26.08 on first use.
+- `python3` (standard library only) to run the build and test scripts; the
+  repository has no shell scripts.
 - Your own copy of the Otomedius dump: a `.zip`, `.rar` or `.7z` archive, or
   the extracted folder with `otomedius.exe` and `Data/`. Reading RAR/7z needs
   `bsdtar`, `unrar` or `7z`; ZIP needs nothing extra.
 
-Optional Flatpak: `flatpak` and `flatpak-builder`; the script installs the
-Freedesktop runtime and SDK 26.08 on first use. Fedora:
-`sudo dnf install flatpak flatpak-builder`.
+The SDL3 3.4.20 tarball and the pinned `capstone` wheel are downloaded by the
+build script on the first run (the sandboxed build itself has no network), and
+the intro movie plays through the runtime's `codecs-extra` extension, so no
+host `ffmpeg` is involved.
 
 Nothing from the game is downloaded or shipped: the recompiler translates
 *your* executable on *your* machine.
 
-## Build (native, default)
+## Build (Flatpak)
 
 ```sh
 git clone https://github.com/nicobm/otomedius-recomp
 cd otomedius-recomp
-./build-game-native.sh
-```
-
-With no argument the script reuses `out/game`, then searches the XDG Downloads
-and Documents folders for a dump, checks `otomedius.exe` against
-[`recomp/exe.sha256`](recomp/exe.sha256), extracts the normalized dump to
-`out/game`, regenerates `recomp/gen/rc_*.c`, compiles `native/` and the
-generated game, and links `out/otomedius-recomp`. You can also pass the dump
-explicitly (archive or extracted folder); spaces are fine without quotes
-because the script joins the words again, but quote shell metacharacters such
-as the parentheses and brackets in dump names:
-
-```sh
-./build-game-native.sh "/path/to/your/otomedius.zip"
-./build-game-native.sh /path/to/extracted-game
-```
-
-It prints the exact run command; typically:
-
-```sh
-./out/otomedius-recomp ./out/game
-```
-
-For the development loop, recompile only the files you touch and relink
-(`cc ... -c native/x.c`, then the final link); `build-game-native.sh` always
-regenerates and rebuilds everything from scratch.
-
-## Build (optional Flatpak)
-
-For a sandboxed install, the same sources build through the Flatpak manifest:
-
-```sh
-./build-game-flatpak.sh
+python3 build-flatpak.py
 flatpak run io.github.nicobm.OtomediusRecomp
 ```
 
-It finds the dump the same way, installs the Freedesktop runtime and SDK 26.08
-if missing, downloads the pinned `capstone` wheel (the build sandbox has no
-network), rebuilds everything inside the SDK and installs the app for the
-current user through one local remote (`otomedius-local`, left disabled: run
-the script again to update it). It requires `flatpak` and `flatpak-builder` and
-never installs packages or uses Toolbx. `./build-game-flatpak.sh --deps`
-checks (and on Fedora installs) the host dependencies and exits. See
-[`FLATPAK.md`](FLATPAK.md) for the per-distribution commands and the sandbox
-permissions.
+With no argument the script searches the XDG Downloads and Documents folders
+for a dump, checks `otomedius.exe` against
+[`recomp/exe.sha256`](recomp/exe.sha256) and writes the normalized `game.zip`
+the manifest expects. You can also pass the dump explicitly (archive or
+extracted folder); spaces are fine without quotes because the script joins the
+words again, but quote shell metacharacters such as the parentheses and
+brackets in dump names:
+
+```sh
+python3 build-flatpak.py "/path/to/your/otomedius.zip"
+python3 build-flatpak.py /path/to/extracted-game
+```
+
+It installs the Freedesktop runtime and SDK 26.08 if missing, downloads the
+pinned `capstone` wheel, rebuilds everything inside the SDK (SDL3, the
+recompiled game and the native layer) and installs the app for the current
+user through one local remote (`otomedius-local`, left disabled: run the script
+again to update it). It requires `flatpak` and `flatpak-builder` and never
+installs packages or uses Toolbx. `python3 build-flatpak.py --deps` checks (and
+on Fedora installs) the host dependencies and exits. See
+[`FLATPAK.md`](FLATPAK.md) for the per-distribution commands, the sandbox
+permissions and the launcher.
 
 ## Testing (headless, silent)
 
-[`tests/smoke.sh`](tests/smoke.sh) is the reproducible smoke test. It boots the
-game with the software renderer and SDL's **dummy audio driver**, stops after a
-fixed number of presents and checks: clean exit, no dispatch outside the
-recompiled code, `CDemoPlayMan` reaching state 5, `CGameMan` leaving
-`mask220 = 0`, and the native-thunk table not being exhausted.
+[`tests/smoke.py`](tests/smoke.py) is the reproducible smoke test of the
+**installed** app. It runs `flatpak run` with the software renderer and SDL's
+**dummy audio driver**, stops after a fixed number of presents and checks:
+clean exit, no dispatch outside the recompiled code, `CDemoPlayMan` reaching
+state 5, `CGameMan` leaving `mask220 = 0`, and the native-thunk table not being
+exhausted.
 
 ```sh
-# local agent tree (.work next to the repository)
-OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log sh tests/smoke.sh
+# the installed app carries the game data; no path is needed
+python3 tests/smoke.py
 
-# against another build/dump
-OTOMEDIUS_BIN=out/otomedius-recomp OTOMEDIUS_DIR=/path/to/dump sh tests/smoke.sh
+# log somewhere else, or test another app id
+OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log python3 tests/smoke.py
+OTOMEDIUS_FLATPAK_APP=io.github.nicobm.OtomediusRecomp python3 tests/smoke.py
 ```
 
-The script always sets `SDL_AUDIODRIVER=dummy`, so tests are quiet (including
-the intro movie's audio). For manual runs use the same variable.
+The script passes `SDL_AUDIODRIVER=dummy` into the sandbox with
+`flatpak run --env`, so tests are quiet (including the intro movie's audio).
+For manual runs use the same variable.
 
 Run it with a declared hypothesis and read only the relevant lines (for example
 `grep "DEMO state"`). Do not attach frame dumps or paste whole logs into the
@@ -395,9 +360,9 @@ AZERTY, QWERTZ and other layouts.
  otomedius.exe ──tools/recomp/recomp.py──▶ recomp/gen/rc_*.c   (one C function
        │                                        │                 per x86 function)
        │                                        │
-       └── native/ (kernel32, user32, d3d9, d3dx9, AVS) ──cc──▶ out/otomedius-recomp
+       └── native/ (kernel32, user32, d3d9, d3dx9, AVS) ──cc in the SDK──▶ out/otomedius-recomp
                 SDL3 presentation: Vulkan on bare metal, OpenGL/virgl in a Boxes VM
-                 └─ optional: flatpak-builder ──▶ Flatpak sandbox
+                 └─ build-flatpak.py ──▶ installed Flatpak (sandbox)
 ```
 
 - The original image is mapped at its original base address inside a reserved
@@ -422,9 +387,10 @@ AZERTY, QWERTZ and other layouts.
 | `tools/recomp/` | PE reader, x86 discovery/decoder, C emitter, driver |
 | `native/` | native Linux system layer (runtime, Win32, Konami AVS, D3D9) |
 | `recomp/exe.sha256` | hash of the executable the port is validated against |
-| `build-game-native.sh` | native build: dump check, recompile, compile, link |
-| `build-game-flatpak.sh`, `flatpak/`, `*.json` | optional sandboxed build and packaging |
-| `tests/` | headless platform backend and the smoke test |
+| `build-flatpak.py` | the build: dump check, runtime/SDK, capstone wheel, `flatpak-builder`, install |
+| `tools/build_game.py`, `tools/install_app.py` | sandbox build (recompile, compile, link) and `/app` staging, all Python |
+| `flatpak/`, `*.json` | manifest, Python launcher, desktop/metainfo/icon |
+| `tests/` | headless platform backend and the smoke test (Python) |
 
 ## Environment variables
 
@@ -501,9 +467,8 @@ The static recompilation, the reverse engineering and the native Linux layer in
 this repository are being developed with several LLMs.
 
 Everything runs against a local dump of the arcade build: the agent reads the
-recompiled C, instruments the emulated Win32/D3D9 layer, and iterates on native
-`cc` builds from the command line (the Flatpak is only for packaging). If you
-want to attempt the
+recompiled C, instruments the emulated Win32/D3D9 layer, and iterates inside
+the Flatpak build (the only build path). If you want to attempt the
 same kind of port (Konami PC arcade titles share the `libacio`/`libbms`/
 `libtouchpanel` stack, Direct3D 9 and a statically linked MSVC 2005 runtime),
 that combination is a practical starting point - the tooling and the notes in

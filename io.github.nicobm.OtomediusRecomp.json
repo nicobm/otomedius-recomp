@@ -3,7 +3,7 @@
     "runtime": "org.freedesktop.Platform",
     "runtime-version": "26.08",
     "sdk": "org.freedesktop.Sdk",
-    "command": "otomedius-recomp-launch",
+    "command": "otomedius-recomp-launch.py",
     "finish-args": [
         "--socket=wayland",
         "--socket=pulseaudio",
@@ -18,7 +18,6 @@
             "name": "python-capstone",
             "buildsystem": "simple",
             "build-commands": [
-                "mkdir -p /app/lib/python/site-packages",
                 "python3 -m pip install --no-index --no-build-isolation --find-links=. --target=/app/lib/python/site-packages capstone"
             ],
             "sources": [
@@ -55,19 +54,8 @@
                 }
             },
             "build-commands": [
-                "mkdir -p /app/bin /app/share/otomedius-recomp/game out/obj",
-                "python3 tools/recomp/recomp.py --exe data/otomedius.exe --out recomp/gen --expect-sha256 \"$(cat recomp/exe.sha256)\"",
-                "find native -name '*.c' -print0 | xargs -0 -P \"$(nproc)\" -I{} sh -c 'f=\"$1\"; cc -O2 -std=c11 -w -Inative $(pkg-config --cflags sdl3) $(pkg-config --cflags freetype2) -c \"$f\" -o \"out/obj/$(basename \"$f\" .c).o\"' _ {}",
-                "find recomp/gen -name 'rc_*.c' -print0 | xargs -0 -P \"$(nproc)\" -I{} sh -c 'f=\"$1\"; cc -O2 -std=c11 -w -Inative -c \"$f\" -o \"out/obj/$(basename \"$f\" .c).o\"' _ {}",
-                "cc -O2 -o out/otomedius-recomp out/obj/*.o -lm -lpthread $(pkg-config --libs sdl3) $(pkg-config --libs freetype2)",
-                "install -Dm755 out/otomedius-recomp /app/bin/otomedius-recomp",
-                "cp -a data/. /app/share/otomedius-recomp/game/",
-                "install -Dm644 VERSION /app/share/otomedius-recomp/VERSION",
-                "install -Dm644 recomp/exe.sha256 /app/share/otomedius-recomp/exe.sha256",
-                "install -Dm755 flatpak/otomedius-recomp-launch /app/bin/otomedius-recomp-launch",
-                "install -Dm644 flatpak/io.github.nicobm.OtomediusRecomp.desktop /app/share/applications/io.github.nicobm.OtomediusRecomp.desktop",
-                "install -Dm644 flatpak/io.github.nicobm.OtomediusRecomp.svg /app/share/icons/hicolor/scalable/apps/io.github.nicobm.OtomediusRecomp.svg",
-                "install -Dm644 flatpak/io.github.nicobm.OtomediusRecomp.metainfo.xml /app/share/metainfo/io.github.nicobm.OtomediusRecomp.metainfo.xml"
+                "python3 tools/build_game.py",
+                "python3 tools/install_app.py"
             ],
             "sources": [
                 {
