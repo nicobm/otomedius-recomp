@@ -38,7 +38,7 @@ the capstone module on the host.
 
 ## What the sandbox build does
 
-The manifest calls `tools/build_game.py`, which:
+The manifest runs two Python programs. `tools/build_game.py`:
 
 1. recompiles `data/otomedius.exe` into `recomp/gen` with
    `tools/recomp/recomp.py` (~5k functions in 42 `rc_*.c`, capstone 5.x),
@@ -51,6 +51,9 @@ cc -O2 -std=c11 -w -Inative $(pkg-config --cflags sdl3 freetype2) -c native/x.c 
 cc -O2 -std=c11 -w -Inative -c recomp/gen/rc_000.c -o out/obj/rc_000.o
 cc -O2 -o out/otomedius-recomp out/obj/*.o -lm -lpthread $(pkg-config --libs sdl3 freetype2)
 ```
+
+Then `tools/install_app.py` stages `/app` (binary, launcher, game data,
+desktop/icon/metainfo, `VERSION`, `exe.sha256`).
 
 `-w` matches the shipping build. A full build takes a few minutes: it rebuilds
 SDL3 and the whole translation each time.

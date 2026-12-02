@@ -2,12 +2,12 @@
 """Build and install the Otomedius Flatpak locally.
 
 This is the only build: the game is compiled inside the Freedesktop SDK, never
-on the host.  Run it from the repository root.  The script requires `flatpak`
-and `flatpak-builder`; it does not install anything on the host and does not
-use Toolbx.  If they are missing it prints the package-manager command for the
-detected distribution and exits.  On Fedora Atomic, where `flatpak-builder`
-cannot be layered with dnf, run the script inside a toolbox/container you
-prepared yourself.
+on the host.  Paths are resolved against the repository, so the script can run
+from anywhere.  It requires `flatpak` and `flatpak-builder`; it does not install
+anything on the host and does not use Toolbx.  If they are missing it prints the
+package-manager command for the detected distribution and exits.  On Fedora
+Atomic, where `flatpak-builder` cannot be layered with dnf, run the script
+inside a toolbox/container you prepared yourself.
 
     python3 build-flatpak.py [--debug] "/path/to/your/game/dump.zip"
     python3 build-flatpak.py [--debug] /path/to/dump.rar
@@ -451,9 +451,21 @@ def build_and_install(with_debug, origins):
 
 def main(argv):
     parser = argparse.ArgumentParser(description="Build and install the Otomedius Flatpak locally.")
-    parser.add_argument("dump", nargs="*", help="path to the dump (.zip/.rar/.7z or an extracted folder)")
-    parser.add_argument("--debug", action="store_true", help="also install the Debug runtime (gdb symbols)")
-    parser.add_argument("--deps", action="store_true", help="report (and on Fedora install) host dependencies, then exit")
+    parser.add_argument(
+        "dump",
+        nargs="*",
+        help="path to the dump (.zip/.rar/.7z or an extracted folder)",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="also install the Debug runtime (gdb symbols)",
+    )
+    parser.add_argument(
+        "--deps",
+        action="store_true",
+        help="report (and on Fedora install) host dependencies, then exit",
+    )
     args = parser.parse_args(argv)
 
     os.chdir(ROOT)

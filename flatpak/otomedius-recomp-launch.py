@@ -12,7 +12,12 @@ import sys
 from pathlib import Path
 
 GAME_SRC = Path("/app/share/otomedius-recomp/game")
-DATA_HOME = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".var/app/io.github.nicobm.OtomediusRecomp/data"))
+DATA_HOME = Path(
+    os.environ.get(
+        "XDG_DATA_HOME",
+        Path.home() / ".var/app/io.github.nicobm.OtomediusRecomp/data",
+    )
+)
 GAME_DIR = DATA_HOME / "otomedius"
 
 

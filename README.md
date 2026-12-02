@@ -47,8 +47,8 @@ what to do without guessing. The rules live in
   [`docs/BOOKLET.md`](docs/BOOKLET.md) (the file starts with a navigation
   index; do not read it end to end), read
   [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md), check `git status` and
-  `git diff`, and work surgically: compile only the files you touch and never
-  run the full build or the smoke test without a declared hypothesis.
+  `git diff`, and work surgically: keep the diff small and never run the full
+  Flatpak build or the smoke test without a declared hypothesis.
 - **`TERMINAR`**: run the tests, update `README.md`, the booklet and the next
   session prompt, then commit and push. **No commit/push without this signal.**
 - The GitHub token is never written to a file; the push uses `GIT_ASKPASS` +

@@ -53,7 +53,7 @@ purpose. **Do not read it end to end.**
 | 27 | Session 2026-12-01: intro without WMV3 | skip movie; optional decoder |
 | 28 | Session 2026-12-01: boot status and the x87 stack | `fstp st(i)` fix; post-attract raster |
 | 29 | Session 2026-12-01: Stage 01 | stage loads; `.x` parser fixed; 11 fps |
-| 30 | Session 2026-12-01: Python tooling, Flatpak only | `build-flatpak.py`, `tools/build_game.py`, `tests/smoke.py` |
+| 30 | Session 2026-12-01: Python tooling, Flatpak only | `build-flatpak.py`, `tools/build_game.py`, `tools/install_app.py`, `tests/smoke.py` |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -77,8 +77,8 @@ cuenta, el repositorio, el email y la rama se deducen del árbol de trabajo
    (que es corto a propósito). Usar el índice del principio para saltar a lo
    que haga falta; no leer el booklet entero.
 2. Comprobar `git log -1` y `git status` para no pisar trabajo sin commitear.
-3. Compilar solo lo tocado y correr `tests/smoke.py` con una hipótesis
-   declarada (ver §0.3).
+3. Reconstruir el Flatpak (`python3 build-flatpak.py`) solo con una hipótesis
+   declarada y correr `tests/smoke.py` (ver §0.3).
 4. Continuar el plan de `docs/HANDOVER_PROMPT.md`.
 
 El token **nunca** se escribe en un fichero ni se pasa en un argumento visible:
@@ -3727,7 +3727,6 @@ flatpak run --env=SDL_AUDIODRIVER=dummy --env=OTOMEDIUS_NORENDER=1 \
 flatpak run --env=SDL_AUDIODRIVER=dummy --env=OTOMEDIUS_NORENDER=1 \
   --env=OTOMEDIUS_QUIT_STATE=5 --env=OTOMEDIUS_QUIT_STATE_HOLD=400 "$APP"
 ```
-
 
 ---
 

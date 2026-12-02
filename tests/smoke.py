@@ -7,8 +7,7 @@ checks that:
   * the process exits cleanly (0),
   * no dispatch landed outside the recompiled code,
   * CDemoPlayMan reached state 5 (the attract gameplay scene),
-  * CGameMan was constructed without poisoning the manager mask,
-  * an optional frame dump was written.
+  * CGameMan was constructed without poisoning the manager mask.
 
 The repository does not contain game data: the installed app carries it, so
 the test only needs the app to be installed (run `python3 build-flatpak.py`
