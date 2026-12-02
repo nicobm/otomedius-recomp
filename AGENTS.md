@@ -19,14 +19,19 @@ user in **Spanish**.
 
 ## Build and test
 
-- Host: Fedora Workstation 45, GNOME VM. The port builds **only as a Flatpak**:
+- Host: Fedora Workstation 45, GNOME VM. The release build is **Flatpak-only**:
   `python3 build-flatpak.py` runs `flatpak-builder`; the C compiler, SDL3,
   FreeType and capstone live in the Freedesktop SDK, so nothing is compiled on
-  the host (never toolbox/containers, no host dev packages).
+  the host for the artifact (never toolbox/containers). The only host compile is
+  the local test helper below.
 - The whole tree (~5k functions / 42 `rc_*.c`) is regenerated and compiled
   inside the sandbox on every build; a full build takes a few minutes.
-- `tests/smoke.py` tests the **installed** Flatpak and always runs with
-  `SDL_AUDIODRIVER=dummy`; one hypothesis per run.
+- Fast loop: `python3 tests/build_local.py` compiles `out/dev/otomedius-recomp`
+  with the host toolchain (`cc`, SDL3/FreeType headers, capstone; a test helper,
+  not the release build) and `OTOMEDIUS_BIN=out/dev/otomedius-recomp
+  OTOMEDIUS_DIR=out/game python3 tests/smoke.py` runs it outside the sandbox.
+- The closing gate is `tests/smoke.py` against the **installed Flatpak**, always
+  with `SDL_AUDIODRIVER=dummy`; one hypothesis per run.
 - Detailed recipes: load the `otomedius-build` skill.
 
 ## Context budget
@@ -34,10 +39,10 @@ user in **Spanish**.
 - Build/test output goes to a **tmpfs** file (`/tmp` or `/dev/shm`), never the
   repository or another disk path, and is deleted after use. Report exit code,
   size and at most ~5 grepped lines; never paste full logs or images.
-- Intermediate runs: `OTOMEDIUS_SMOKE_FRAMES=1200` or a no-render run through
-  `flatpak run --env=OTOMEDIUS_NORENDER=1 --env=OTOMEDIUS_QUIT_STATE=5
-  --env=OTOMEDIUS_QUIT_STATE_HOLD=400 io.github.nicobm.OtomediusRecomp`. The
-  full 4700 rendered smoke only when closing.
+- Intermediate runs: `OTOMEDIUS_SMOKE_FRAMES=1200` or a no-render run (local:
+  `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=400`;
+  Flatpak: `flatpak run --env=...`). The full 4700 rendered smoke only when
+  closing.
 - Read code with `grep -n` + ranges; jump through the BOOKLET index.
 
 ## Rules

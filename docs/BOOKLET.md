@@ -14,8 +14,8 @@
 > images are still unparsed, and the stage hits a NULL function pointer about
 > 1.5 minutes in (both with and without rendering, §29.4). Then the engine
 > material→texture mapping, the replay RNG overlay and the long warning text.
-> Read **§16** for the port status, **§29** for Stage 01 and **§30** for the
-> Python/Flatpak-only build.
+> Read **§16** for the port status, **§29** for Stage 01, **§30** for the
+> Python/Flatpak-only build and **§31** for the local test loop.
 
 ## How to use this document (agents)
 
@@ -23,7 +23,7 @@ This booklet is the canonical, cumulative engineering log, so it is large on
 purpose. **Do not read it end to end.**
 
 1. Read §0 (session protocol), §16 (port status) and the latest session
-   section (§30).
+   section (§31).
 2. Jump to a subsystem with the index below. `grep -n '^## ' docs/BOOKLET.md`
    prints the same list with current line numbers.
 3. Keep `docs/HANDOVER_PROMPT.md` short: it is the plan for the next session,
@@ -55,6 +55,7 @@ purpose. **Do not read it end to end.**
 | 28 | Session 2026-12-01: boot status and the x87 stack | `fstp st(i)` fix; post-attract raster |
 | 29 | Session 2026-12-01: Stage 01 | stage loads; `.x` parser fixed; 11 fps |
 | 30 | Session 2026-12-01: Python tooling, Flatpak only | `build-flatpak.py`, `tools/build_game.py`, `tools/install_app.py`, `tests/smoke.py` |
+| 31 | Session 2026-12-01: local test build | `tests/build_local.py`; smoke runs the Flatpak or a local binary |
 
 > §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
@@ -197,7 +198,8 @@ calls, so the manifest contains no shell. `tools/build_game.py` recompiles
 `rc_*.c` in parallel (one `cc` per file through a thread pool) and links
 `out/otomedius-recomp`; `tools/install_app.py` copies the binary, the launcher,
 the game data, the desktop/metainfo/icon and the VERSION/hash files into
-`/app`:
+`/app`. The same builder takes `--game/--gen/--obj/--bin` for
+`tests/build_local.py`, the fast test build outside the sandbox (§31):
 
 ```
 python3 tools/build_game.py
@@ -246,6 +248,8 @@ otomedius-recomp/
 ├── tools/recomp/         pe.py (own PE parser), xdis.py (discovery), emit.py (x86→C), recomp.py
 ├── recomp/exe.sha256     c55796ad1f2d6ea9bd0fb0d33ed6b6eb6463d0e3ad8f2e1d7c4608ca9dfcf112
 ├── recomp/seeds.txt      NEW: 7 manual entry points the discovery misses
+├── tests/build_local.py  fast test build outside the Flatpak -> out/dev/
+├── tests/smoke.py        headless gate (installed Flatpak or local binary)
 ├── tests/platform_null.c headless backend
 └── docs/BOOKLET.md      this file
 ```
@@ -3797,3 +3801,56 @@ No `.sh` file remains in the tree and no build command is shell. Moving
 `flatpak run --env`. `flatpak-builder` still evaluates each `build-commands`
 entry with `sh -c` internally, but every entry is now a plain
 `python3 tools/....py`.
+
+---
+
+## 31. Session 2026-12-01: local test build outside the Flatpak
+
+### 31.1 Why
+
+The Flatpak is the release artifact, but testing only the **installed** app
+made the loop expensive: every hypothesis needed a `flatpak-builder` run and a
+reinstall before `tests/smoke.py` could say anything. The user asked for a
+Python way to test the game outside the sandbox.
+
+### 31.2 What
+
+* `tools/build_game.py` now takes `--game/--gen/--obj/--bin`; the defaults are
+  the sandbox layout, so the manifest still runs it without arguments. It wipes
+  the generated directory before regenerating, so a stale `rc_*.c` from a
+  different chunk count cannot be linked.
+* `tests/build_local.py` (new, **test helper only**) resolves the dump
+  (`out/game`, a path argument or `tools/find_game.py` + extraction), checks the
+  host test toolchain (`cc`, pkg-config, SDL3/FreeType headers, capstone) and
+  builds `out/dev/otomedius-recomp` through the same builder.
+* `tests/smoke.py` has two targets with the same checks and messages: the
+  installed Flatpak by default, and a local binary when `OTOMEDIUS_BIN` and
+  `OTOMEDIUS_DIR` are set. A local run sets `SDL_AUDIODRIVER`/`SDL_VIDEODRIVER`
+  in the environment; the Flatpak run passes them with `flatpak run --env`.
+* The release build is unchanged: `python3 build-flatpak.py`. `out/dev/` is
+  inside the ignored `out/`.
+
+### 31.3 Verification
+
+```
+python3 tests/build_local.py        # rc 0, 1m43s, 12 cores
+  cc 16.2.1, SDL3 3.4.20, FreeType 26.6.20, capstone 5.0.6
+  [recomp] 5022 functions, 42 C files
+  native/ 21 files + generated rc_*.c compiled, linked out/dev/otomedius-recomp
+
+OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game python3 tests/smoke.py
+  smoke: PASS (state 5 reached, clean exit), local binary, 4700 presents
+
+python3 tests/smoke.py             # installed Flatpak, same run
+  smoke: PASS (state 5 reached, clean exit), DEMO state=5, mask220=00000000
+```
+
+Both targets reach `DEMO state=5` with a clean exit; the local binary and the
+Flatpak build share every source, so a diff between them points at packaging
+only.
+
+### 31.4 What is not allowed
+
+The local build does not replace the Flatpak for anything the user gets: no
+release, no packaging and no "final" verdict come from it. The closing gate is
+still `tests/smoke.py` against the installed app.

@@ -1,7 +1,7 @@
 # Otomedius (Arcade) — next-session prompt
 
 Paste this file as the first message. Canonical log: `docs/BOOKLET.md` (read
-the index, then §0, §16 and the latest session §30). Repo:
+the index, then §0, §16 and the latest session §31). Repo:
 `~/Proyectos/otomedius-recomp`, branch `master`.
 
 ## State (verified 2026-12-01)
@@ -58,14 +58,28 @@ containers.
 Full tree: ~5k functions, 42 `rc_*.c`; every build regenerates and recompiles
 them inside the sandbox, which takes a few minutes.
 
-Smoke test (drives the installed Flatpak; the app carries the game data):
+Fast test loop outside the sandbox (development only; the artifact is still the
+Flatpak):
+
+```sh
+python3 tests/build_local.py                 # -> out/dev/otomedius-recomp
+OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
+  python3 tests/smoke.py
+```
+
+`tests/build_local.py` needs the host `cc`, `pkg-config`, SDL3/FreeType headers
+and capstone; it is the only host compile.
+
+Smoke test, the closing gate (drives the installed Flatpak; the app carries the
+game data):
 
 ```sh
 OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log python3 tests/smoke.py
 ```
 
-Always `SDL_AUDIODRIVER=dummy` (the script passes it with `flatpak run --env`);
-one short hypothesis per run; grep the log.
+Always `SDL_AUDIODRIVER=dummy` (the script sets it locally and passes it with
+`flatpak run --env` for the Flatpak); one short hypothesis per run; grep the
+log.
 
 ## Rules
 

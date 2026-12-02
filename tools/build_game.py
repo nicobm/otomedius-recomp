@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Build the recompiled game inside the Flatpak sandbox.
+"""Build the recompiled game from the dump with a C toolchain.
 
-The manifest calls this from `build-commands`; it is not meant to run on the
-host.  It recompiles data/otomedius.exe into recomp/gen, compiles native/ and
-the generated rc_*.c (one `cc` per file, in parallel) and links
-out/otomedius-recomp.  The Freedesktop SDK provides cc, pkg-config, SDL3 and
-FreeType, and the manifest installs the capstone wheel, so there is nothing to
-look up, prompt for or install here.
+The Flatpak manifest calls this with the sandbox defaults (`data/`, `recomp/`,
+`out/`).  `tests/build_local.py` calls it with `--game/--gen/--obj/--bin` to
+produce the fast test binary outside the sandbox; that is the only other user,
+and it never writes into the Flatpak build tree.
 """
 
+import argparse
 import os
 import shutil
 import subprocess
@@ -56,37 +55,41 @@ def expected_sha256():
     return SHA256_FILE.read_text().split()[0]
 
 
-def verify_dump():
-    exe = GAME / "otomedius.exe"
+def verify_dump(game):
+    exe = game / "otomedius.exe"
     if not exe.is_file():
-        die("no otomedius.exe in %s (the manifest extracts the dump there)" % GAME)
-    if not (GAME / "Data").is_dir():
-        die("no Data/ next to otomedius.exe in %s" % GAME)
+        die("no otomedius.exe in %s (the manifest extracts the dump there)" % game)
+    if not (game / "Data").is_dir():
+        die("no Data/ next to otomedius.exe in %s" % game)
 
 
-def recompile():
-    say("Recompiling otomedius.exe -> recomp/gen ...")
+def recompile(game, gen):
+    say("Recompiling otomedius.exe -> %s ..." % gen)
+    # Regeneration starts from scratch: a stale rc_*.c from a different chunk
+    # count would otherwise be compiled and linked.
+    shutil.rmtree(gen, ignore_errors=True)
+    gen.mkdir(parents=True, exist_ok=True)
     run(
         [
             sys.executable,
             str(RECOMP),
             "--exe",
-            str(GAME / "otomedius.exe"),
+            str(game / "otomedius.exe"),
             "--out",
-            str(GEN),
+            str(gen),
             "--expect-sha256",
             expected_sha256(),
         ]
     )
 
 
-def compile_sources(sources, what, cflags, jobs):
+def compile_sources(sources, what, cflags, jobs, obj):
     say("Compiling %s (%d files) ..." % (what, len(sources)))
     failures = []
 
     def compile_one(source):
         result = subprocess.run(
-            ["cc", *cflags, "-c", str(source), "-o", str(OBJ / (source.stem + ".o"))],
+            ["cc", *cflags, "-c", str(source), "-o", str(obj / (source.stem + ".o"))],
             text=True,
             capture_output=True,
         )
@@ -104,10 +107,10 @@ def compile_sources(sources, what, cflags, jobs):
         die("cc failed for %d file(s)" % len(failures))
 
 
-def build():
+def build(game, gen, obj, binary):
     jobs = os.cpu_count() or 4
-    shutil.rmtree(OBJ, ignore_errors=True)
-    OBJ.mkdir(parents=True)
+    shutil.rmtree(obj, ignore_errors=True)
+    obj.mkdir(parents=True)
     cflags = [
         "-O2",
         "-std=c11",
@@ -117,20 +120,34 @@ def build():
     ]
     libs = pkg_config_flags("--libs", ["sdl3", "freetype2"])
 
-    compile_sources(sorted((ROOT / "native").rglob("*.c")), "native/", cflags, jobs)
-    compile_sources(sorted(GEN.rglob("rc_*.c")), "the recompiled game", cflags, jobs)
+    compile_sources(sorted((ROOT / "native").rglob("*.c")), "native/", cflags, jobs, obj)
+    compile_sources(sorted(gen.rglob("rc_*.c")), "the recompiled game", cflags, jobs, obj)
 
-    say("Linking %s ..." % BIN)
-    objects = sorted(str(path) for path in OBJ.glob("*.o"))
-    run(["cc", "-O2", "-o", str(BIN), *objects, "-lm", "-lpthread", *libs])
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    say("Linking %s ..." % binary)
+    objects = sorted(str(path) for path in obj.glob("*.o"))
+    run(["cc", "-O2", "-o", str(binary), *objects, "-lm", "-lpthread", *libs])
 
 
-def main():
-    verify_dump()
-    recompile()
-    build()
-    say("Built %s" % BIN)
+def main(argv):
+    parser = argparse.ArgumentParser(description="Build the recompiled Otomedius game.")
+    parser.add_argument("--game", type=Path, default=GAME, help="dump directory with otomedius.exe (default: data/)")
+    parser.add_argument("--gen", type=Path, default=GEN, help="generated C directory (default: recomp/gen)")
+    parser.add_argument("--obj", type=Path, default=OBJ, help="object directory (default: out/obj)")
+    parser.add_argument("--bin", type=Path, default=BIN, help="output binary (default: out/otomedius-recomp)")
+    args = parser.parse_args(argv)
+
+    os.chdir(ROOT)
+    game = args.game.resolve()
+    gen = args.gen.resolve()
+    obj = args.obj.resolve()
+    binary = args.bin.resolve()
+
+    verify_dump(game)
+    recompile(game, gen)
+    build(game, gen, obj, binary)
+    say("Built %s" % binary)
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

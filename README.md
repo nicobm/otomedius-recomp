@@ -7,9 +7,11 @@ your machine and linked against a hand-written Linux system layer (SDL3,
 pthreads, Vulkan or OpenGL for presentation). No Wine, no emulator, no JIT, no
 interpreter, no TeknoParrot.
 
-The same sources build **only as a Flatpak**: the whole toolchain (C compiler,
-SDL3, FreeType, capstone, the recompiler) lives in the Freedesktop SDK, and
-nothing is compiled on the host.
+The release build is a **Flatpak**: the whole toolchain (C compiler, SDL3,
+FreeType, capstone, the recompiler) lives in the Freedesktop SDK, so the host
+needs no development packages. For the fast test loop, `tests/build_local.py`
+can also compile a local binary with the host toolchain (see
+[Testing](#testing-headless-silent)).
 
 What "static" means here, precisely:
 
@@ -242,7 +244,7 @@ long warning text and the game's own material/texture mapping instead of the
 by-name heuristic. The boot logos and the intro (played when the runtime's
 `codecs-extra` extension provides WMV3, skipped otherwise) are fixed. Detailed
 state in
-[`docs/BOOKLET.md`](docs/BOOKLET.md) (§28–§30); the ready-to-paste next-session
+[`docs/BOOKLET.md`](docs/BOOKLET.md) (§28–§31); the ready-to-paste next-session
 prompt is [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md).
 
 ## Requirements
@@ -250,7 +252,7 @@ prompt is [`docs/HANDOVER_PROMPT.md`](docs/HANDOVER_PROMPT.md).
 The port builds **only as a Flatpak**. Everything that compiles the game
 (the C compiler, pkg-config, SDL3, FreeType and the capstone module for the
 recompiler) lives in the Freedesktop SDK, so the host needs no development
-packages at all.
+packages to build or play.
 
 - Linux x86-64 with **Wayland** (the headless test runs on SDL's offscreen
   driver through `flatpak run`).
@@ -262,6 +264,11 @@ packages at all.
 - Your own copy of the Otomedius dump: a `.zip`, `.rar` or `.7z` archive, or
   the extracted folder with `otomedius.exe` and `Data/`. Reading RAR/7z needs
   `bsdtar`, `unrar` or `7z`; ZIP needs nothing extra.
+
+The optional local test build (`python3 tests/build_local.py`) is the only host
+compile and needs `cc`, `pkg-config`, the SDL3/FreeType development files and
+the capstone module; the script prints the package command if they are missing.
+The release build never uses them.
 
 The SDL3 3.4.20 tarball and the pinned `capstone` wheel are downloaded by the
 build script on the first run (the sandboxed build itself has no network), and
@@ -306,25 +313,36 @@ permissions and the launcher.
 
 ## Testing (headless, silent)
 
-[`tests/smoke.py`](tests/smoke.py) is the reproducible smoke test of the
-**installed** app. It runs `flatpak run` with the software renderer and SDL's
-**dummy audio driver**, stops after a fixed number of presents and checks:
-clean exit, no dispatch outside the recompiled code, `CDemoPlayMan` reaching
-state 5, `CGameMan` leaving `mask220 = 0`, and the native-thunk table not being
-exhausted.
+[`tests/smoke.py`](tests/smoke.py) is the reproducible smoke test. It boots the
+game with the software renderer and SDL's **dummy audio driver**, stops after a
+fixed number of presents and checks: clean exit, no dispatch outside the
+recompiled code, `CDemoPlayMan` reaching state 5, `CGameMan` leaving
+`mask220 = 0`, and the native-thunk table not being exhausted.
+
+Two targets, same checks:
 
 ```sh
-# the installed app carries the game data; no path is needed
+# final gate: the installed Flatpak (what users run)
+python3 build-flatpak.py
 python3 tests/smoke.py
 
-# log somewhere else, or test another app id
-OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log python3 tests/smoke.py
-OTOMEDIUS_FLATPAK_APP=io.github.nicobm.OtomediusRecomp python3 tests/smoke.py
+# fast loop: a local binary outside the sandbox (development only)
+python3 tests/build_local.py
+OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
+  python3 tests/smoke.py
 ```
 
-The script passes `SDL_AUDIODRIVER=dummy` into the sandbox with
-`flatpak run --env`, so tests are quiet (including the intro movie's audio).
-For manual runs use the same variable.
+`tests/build_local.py` compiles the same sources with the host toolchain into
+`out/dev/`; it needs `cc`, `pkg-config`, the SDL3 + FreeType development files
+and capstone, and prints the package command when something is missing. It is
+a **test helper, not the release build**: the artifact is the Flatpak and the
+closing gate is always the installed app.
+
+`OTOMEDIUS_SMOKE_LOG` moves the log, `OTOMEDIUS_SMOKE_FRAMES` shortens the run,
+and `OTOMEDIUS_FLATPAK_APP` selects another app id for the Flatpak target. The
+script always sets `SDL_AUDIODRIVER=dummy` (in the environment for a local run,
+with `flatpak run --env` for the Flatpak), so tests are quiet (including the
+intro movie's audio).
 
 Run it with a declared hypothesis and read only the relevant lines (for example
 `grep "DEMO state"`). Do not attach frame dumps or paste whole logs into the
@@ -393,7 +411,7 @@ AZERTY, QWERTZ and other layouts.
 | `build-flatpak.py` | the build: dump check, runtime/SDK, capstone wheel, `flatpak-builder`, install |
 | `tools/build_game.py`, `tools/install_app.py` | sandbox build (recompile, compile, link) and `/app` staging, all Python |
 | `flatpak/`, `*.json` | manifest, Python launcher, desktop/metainfo/icon |
-| `tests/` | headless platform backend and the smoke test (Python) |
+| `tests/` | local test build (`build_local.py`), headless backend and the smoke test |
 
 ## Environment variables
 

@@ -26,9 +26,9 @@ Add `--expect-sha256 <hash>` to make the recompiler refuse a different dump.
    `fn_XXXX` and read only that function.
 2. Confirm the ABI: cdecl/stdcall/thiscall change where arguments live.
    Imports are bound by name in `native/imports.c`.
-3. Patch surgically in `native/`, rebuild the Flatpak
-   (`python3 build-flatpak.py`), then one short run with a concrete hypothesis
-   (`flatpak run --env=...`). There is no host compile loop.
+3. Patch surgically in `native/`; for the fast loop run
+   `python3 tests/build_local.py` and the local smoke, and rebuild the Flatpak
+   (`python3 build-flatpak.py`) for the closing gate.
 4. Document the finding in `docs/BOOKLET.md` (new numbered section) and in the
    code comment. Do not guess from logs.
 

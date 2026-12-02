@@ -33,8 +33,8 @@ sandbox has no network), runs `flatpak-builder` and installs through the local
 Fedora installs) the host dependencies and exits; on Fedora Atomic it prints
 the toolbox recipe instead.
 
-Everything below runs inside the sandbox; do not install compilers, headers or
-the capstone module on the host.
+The sandbox build below runs inside the SDK; the only host compile is the
+optional fast test build further down.
 
 ## What the sandbox build does
 
@@ -59,6 +59,22 @@ desktop/icon/metainfo, `VERSION`, `exe.sha256`).
 `-w` matches the shipping build. A full build takes a few minutes: it rebuilds
 SDL3 and the whole translation each time.
 
+## Fast local test build (outside the sandbox)
+
+For iteration without reinstalling the Flatpak, compile a test binary with the
+host toolchain into `out/dev/` (this is the only host compile; it needs `cc`,
+pkg-config, SDL3/FreeType headers and capstone and is not the release build):
+
+```sh
+python3 tests/build_local.py
+OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
+  python3 tests/smoke.py
+```
+
+`tests/smoke.py` runs the installed Flatpak when OTOMEDIUS_BIN/OTOMEDIUS_DIR
+are not set, and the local binary when they are. The closing gate is always the
+installed Flatpak.
+
 ## Run and verify
 
 ```sh
@@ -69,8 +85,9 @@ flatpak run --env=SDL_VIDEODRIVER=offscreen --env=SDL_AUDIODRIVER=dummy \
   --env=OTOMEDIUS_QUIT_AT=600 io.github.nicobm.OtomediusRecomp
 ```
 
-Smoke test of the installed app (checks clean exit, `DEMO state=5`,
-`mask220=00000000`, no `no recompiled code`, thunk table not exhausted):
+Smoke test (installed app, or a local binary via OTOMEDIUS_BIN/OTOMEDIUS_DIR;
+checks clean exit, `DEMO state=5`, `mask220=00000000`, no `no recompiled code`,
+thunk table not exhausted):
 
 ```sh
 OTOMEDIUS_SMOKE_FRAMES=1200 python3 tests/smoke.py

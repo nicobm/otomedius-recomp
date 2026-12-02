@@ -34,8 +34,9 @@ Corollaries from those projects:
 
 ## The oracle for this repo
 
-`tests/smoke.py` (4700 presents, dummy audio) is the gate; it drives the
-installed Flatpak, so what it certifies is exactly what a user runs:
+`tests/smoke.py` (4700 presents, dummy audio) is the gate. It runs a local test
+binary for the fast loop, but the closing gate is the **installed Flatpak**, so
+what it certifies is exactly what a user runs:
 
 - exit 0, no `no recompiled code`, no exhausted native-thunk table;
 - `DEMO state=5`, `CGameMan ctor ... mask220=00000000`;

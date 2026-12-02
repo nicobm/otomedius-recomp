@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Build a local copy of the game for tests, outside the Flatpak.
+
+This is a development helper, not the project build: the release artifact is
+still the Flatpak (`python3 build-flatpak.py`).  It compiles the same sources
+with the host toolchain into `out/dev/`, so `tests/smoke.py` can run the
+binary directly without reinstalling the app.
+
+    python3 tests/build_local.py ["/path/to/dump"]
+    OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
+        python3 tests/smoke.py
+
+The host needs `cc`, `pkg-config`, the SDL3 and FreeType development files and
+the capstone Python module; the script prints the package-manager command when
+something is missing.  The dump is the same one the Flatpak build uses.
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "out"
+DEV = OUT / "dev"
+GEN = DEV / "gen"
+OBJ = DEV / "obj"
+BIN = DEV / "otomedius-recomp"
+SHA256_FILE = ROOT / "recomp" / "exe.sha256"
+FIND_GAME = ROOT / "tools" / "find_game.py"
+BUILD = ROOT / "tools" / "build_game.py"
+
+HINTS = (
+    ("dnf", "sudo dnf install gcc pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone"),
+    ("apt", "sudo apt install build-essential pkg-config libsdl3-dev libfreetype-dev python3-capstone"),
+    ("pacman", "sudo pacman -S gcc pkgconf sdl3 freetype2 python-capstone"),
+    ("zypper", "sudo zypper install gcc pkg-config sdl3-devel freetype2-devel python3-capstone"),
+)
+
+
+def say(*parts):
+    print(*parts, flush=True)
+
+
+def die(message):
+    print("error: %s" % message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def have(command):
+    return shutil.which(command) is not None
+
+
+def first_line(text):
+    lines = [line for line in text.splitlines() if line.strip()]
+    return lines[0] if lines else ""
+
+
+def query(command):
+    result = subprocess.run(command, text=True, capture_output=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def capstone_version():
+    try:
+        import capstone
+    except Exception:
+        return None
+    return str(getattr(capstone, "__version__", "unknown"))
+
+
+def dependency_report():
+    say("Host test toolchain:")
+    say("  %-10s %s" % ("cc", first_line(query(["cc", "--version"]) or "") if have("cc") else "MISSING"))
+    for label, package in (("SDL3", "sdl3"), ("FreeType", "freetype2")):
+        version = query(["pkg-config", "--modversion", package]) if have("pkg-config") else None
+        say("  %-10s %s" % (label, version or "MISSING"))
+    version = capstone_version()
+    say("  %-10s %s" % ("capstone", version or "MISSING"))
+
+
+def missing_packages():
+    missing = []
+    if not have("cc"):
+        missing.append("a C compiler")
+    if not have("pkg-config"):
+        missing.append("pkg-config")
+    if have("pkg-config"):
+        if query(["pkg-config", "--modversion", "sdl3"]) is None:
+            missing.append("SDL3 development files")
+        if query(["pkg-config", "--modversion", "freetype2"]) is None:
+            missing.append("FreeType development files")
+    if capstone_version() is None:
+        missing.append("the capstone Python module")
+    return missing
+
+
+def print_install_hint():
+    for manager, command in HINTS:
+        if have(manager):
+            say("  " + command)
+            return
+    say("  install a C compiler, pkg-config, SDL3 + FreeType development")
+    say("  packages and the capstone Python module with your package manager")
+
+
+def check_toolchain():
+    dependency_report()
+    missing = missing_packages()
+    if missing:
+        print("error: missing %s" % ", ".join(missing), file=sys.stderr)
+        print_install_hint()
+        raise SystemExit(1)
+
+
+def locate_game(input_path):
+    if input_path and Path(input_path).is_dir() and (Path(input_path) / "otomedius.exe").is_file():
+        return Path(input_path).resolve()
+    if input_path and Path(input_path).is_file() and Path(input_path).name == "otomedius.exe":
+        return Path(input_path).resolve().parent
+
+    reusable = OUT / "game"
+    game_zip = OUT / "game.zip"
+    exe = reusable / "otomedius.exe"
+    if not input_path and exe.is_file() and (reusable / "Data").is_dir():
+        if not game_zip.is_file() or exe.stat().st_mtime >= game_zip.stat().st_mtime:
+            return reusable
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, str(FIND_GAME), "--sha256-file", str(SHA256_FILE), "--output", str(game_zip)]
+    if input_path:
+        command += ["--input", input_path]
+    result = subprocess.run(command, text=True)
+    if result.returncode != 0:
+        raise SystemExit(1)
+
+    game_dir = OUT / "game"
+    exe = game_dir / "otomedius.exe"
+    if not exe.is_file() or game_zip.stat().st_mtime > exe.stat().st_mtime:
+        say("Extracting %s -> %s ..." % (game_zip, game_dir))
+        shutil.rmtree(game_dir, ignore_errors=True)
+        game_dir.mkdir(parents=True)
+        with zipfile.ZipFile(game_zip) as archive:
+            archive.extractall(game_dir)
+    return game_dir
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        description="Build a local copy of the game for tests, outside the Flatpak."
+    )
+    parser.add_argument(
+        "dump",
+        nargs="*",
+        help="path to the dump (.zip/.rar/.7z or an extracted folder)",
+    )
+    args = parser.parse_args(argv)
+
+    os.chdir(ROOT)
+    input_path = " ".join(args.dump) if args.dump else os.environ.get("OTOMEDIUS_DIR", "")
+
+    check_toolchain()
+    game = locate_game(input_path)
+    if not (game / "otomedius.exe").is_file() or not (game / "Data").is_dir():
+        die("no otomedius.exe + Data/ in %s" % game)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(BUILD),
+            "--game",
+            str(game),
+            "--gen",
+            str(GEN),
+            "--obj",
+            str(OBJ),
+            "--bin",
+            str(BIN),
+        ],
+        text=True,
+    )
+    if result.returncode != 0:
+        raise SystemExit(result.returncode)
+
+    say("")
+    say("Run it directly:")
+    say('  "%s" "%s"' % (BIN, game))
+    say("Test it outside the Flatpak:")
+    say(
+        '  OTOMEDIUS_BIN="%s" OTOMEDIUS_DIR="%s" python3 tests/smoke.py'
+        % (BIN, game)
+    )
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
