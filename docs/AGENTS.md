@@ -39,7 +39,7 @@ user in **Spanish**.
   `python3 build.py` is only the Flatpak **production/package build for
   players**; do not use `flatpak-builder` or `build.py` for iteration.
 - **Memory guard is mandatory:** `tools/memguard.py` monitors every heavy
-  build step. At 10% free RAM or `/dev/shm` it prints `MEMGUARD: WARNING` and
+  build step. At 20% free RAM or `/dev/shm` it prints `MEMGUARD: WARNING` and
   raises a GNOME notification; at 5% it prints `MEMGUARD: ABORT`, notifies, and
   kills the process. Any *new* swap usage during a build warns with a GNOME notification; more than 128 MB aborts.
   If you see `MEMGUARD: ABORT`, stop the whole task immediately and tell the

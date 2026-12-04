@@ -11,6 +11,10 @@ use crate::abi::ImportDef;
 use crate::avs;
 use crate::card;
 use crate::config;
+#[cfg(feature = "d3d9-objects")]
+use crate::d3d9_objects;
+use crate::dshow;
+use crate::dsound;
 use crate::game_main;
 use crate::imports;
 use crate::memory;
@@ -581,4 +585,98 @@ pub extern "C" fn oto_model_stub() { patches::model_stub() }
 #[unsafe(no_mangle)]
 pub extern "C" fn main(argc: i32, argv: *const *const std::ffi::c_char) -> i32 {
     game_main::run(argc, argv)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dsound_shutdown() { dsound::shutdown() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn DirectSoundCreate8() { dsound::direct_sound_create8() }
+
+#[unsafe(no_mangle)]
+pub static dsound_imports: [ImportDef; 2] = [
+    ImportDef { dll: b"dsound.dll\0".as_ptr() as *const std::ffi::c_char, name: b"ordinal:11\0".as_ptr() as *const std::ffi::c_char, func: Some(DirectSoundCreate8), nargs: 3 },
+    ImportDef { dll: core::ptr::null(), name: core::ptr::null(), func: None, nargs: 0 },
+];
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dshow_create_filter_graph(rclsid: u32, riid: u32, ppv: u32) -> i32 {
+    dshow::create_filter_graph(rclsid, riid, ppv)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dshow_movie_tick() { dshow::movie_tick() }
+
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn texture_create(w: u32, h: u32, levels: u32, usage: u32, format: u32, pool: u32) -> u32 {
+    d3d9_objects::texture_create(w, h, levels, usage, format, pool)
+}
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn texture_upload(obj: u32, data: *const u8, size: u32, fmt: i32) {
+    if data.is_null() { return; }
+    d3d9_objects::texture_upload(obj, abi::host_slice(data, size as usize), fmt)
+}
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn buffer_create(size: u32, usage: u32, fvf: u32, is_index: i32) -> u32 {
+    d3d9_objects::buffer_create(size, usage, fvf, is_index)
+}
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn buffer_data(obj: u32, size: *mut u32, is_index: *mut i32, format: *mut u32) -> *const u8 {
+    match d3d9_objects::buffer_data(obj) {
+        Some((addr, sz, idx, fmt)) => {
+            abi::write_u32(size, sz);
+            abi::write_i32(is_index, idx);
+            abi::write_u32(format, fmt);
+            abi::guest_ptr(addr)
+        }
+        None => core::ptr::null(),
+    }
+}
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn surface_create(w: u32, h: u32, format: u32, renderable: i32) -> u32 {
+    d3d9_objects::surface_create(w, h, format, renderable)
+}
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn surface_pixels(s: u32) -> u32 { d3d9_objects::surface_pixels(s) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn surface_width(s: u32) -> i32 { d3d9_objects::surface_width(s) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn surface_height(s: u32) -> i32 { d3d9_objects::surface_height(s) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn surface_copy(dst: u32, src: u32) -> i32 { d3d9_objects::surface_copy(dst, src) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn surface_alias_backbuffer(s: u32) { d3d9_objects::surface_alias_backbuffer(s) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn shader_create(code: u32, pixel: i32) -> u32 { d3d9_objects::shader_create(code, pixel) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn texture_data_of(obj: u32) -> u32 { d3d9_objects::texture_data_of(obj) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn texture_width(obj: u32) -> u32 { d3d9_objects::texture_width(obj) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn texture_height(obj: u32) -> u32 { d3d9_objects::texture_height(obj) }
+#[cfg(feature = "d3d9-objects")]
+#[unsafe(no_mangle)]
+pub extern "C" fn texture_argb(obj: u32, w: *mut u32, h: *mut u32) -> *const u32 {
+    match crate::d3d9_objects::texture_argb(obj) {
+        Some((addr, width, height)) => {
+            abi::write_u32(w, width);
+            abi::write_u32(h, height);
+            abi::guest_ptr(addr) as *const u32
+        }
+        None => core::ptr::null(),
+    }
 }

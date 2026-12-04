@@ -128,6 +128,20 @@ uint32_t oto_call_stdcall(uint32_t target, const uint32_t *args, int nargs) {
 
 /* Build the empty COM object used when .x animation data is missing. */
 extern void oto_model_stub(void);
+uint32_t oto_render_framebuffer_guest(void) { return (uint32_t)(uintptr_t)render_framebuffer_guest(); }
+const uint8_t *oto_render_framebuffer(int *w, int *h) { return render_framebuffer(w, h); }
+
+uint32_t oto_texture_argb(uint32_t obj, uint32_t *w, uint32_t *h) {
+    return (uint32_t)(uintptr_t)texture_argb(obj, w, h);
+}
+char *oto_win_host_path(const char *path) { return win_host_path(path); }
+void oto_free(void *p) { free(p); }
+
+uint32_t oto_com_create_named(const char *name, const method_t *methods, int count, uint32_t extra)
+{
+    return com_create_named(name, methods, count, extra);
+}
+
 uint32_t oto_fake_model_iface(void)
 {
     static uint32_t obj;

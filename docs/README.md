@@ -15,7 +15,7 @@ toolchain); the **Flatpak** (`python3 build.py`) is the packaged build
 for people who just want to play. See [Testing](#testing-headless-silent).
 
 A build-time memory guard (`tools/memguard.py`) watches RAM and `/dev/shm`:
-it warns (plus a GNOME notification) at 10% free and aborts at 5%, and it also
+it warns (plus a GNOME notification) at 20% free and aborts at 5%, and it also
 warns on any new swap and aborts above 128 MB. An agent seeing
 `MEMGUARD: ABORT` must stop immediately.
 
@@ -108,6 +108,9 @@ layer, memory-safe):
 ```
 rust migration [███████████████████░]  97%*   generated functions, entry point and all small native modules ported
 ```
+The generated game code itself is 100% Rust and the smoke gate passes with it;
+the remaining 3% is the large native modules (`render.c`, `d3d9*.c`,
+`win32_kernel32.c`, `x86rt.c`, ...).
 *Tracked by module, not by instruction count: a module counts when its C file is
 gone and the smoke gate still passes. The 4 884 generated `fn_*` and their
 73 756-entry table already compile as Rust (`tools/recomp.py --lang rust`);

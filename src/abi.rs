@@ -10,6 +10,7 @@
 //! place.  A future Rust runtime will replace this bridge with a `GuestMem`
 //! type that performs the same bounds-checked conversions.
 
+use core::ffi::c_void;
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
 
@@ -60,6 +61,52 @@ pub struct PadState {
 #[derive(Default, Clone, Copy)]
 pub struct TouchState {
     pub x: f32, pub y: f32, pub pressed: i32, pub pressure: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TextureObj {
+    pub vt: u32, pub refcount: u32, pub kind: u32,
+    pub w: u32, pub h: u32, pub levels: u32, pub usage: u32,
+    pub format: u32, pub pool: u32, pub data: u32, pub data_size: u32,
+    pub fmt: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct BufferObj {
+    pub vt: u32, pub refcount: u32, pub size: u32, pub usage: u32,
+    pub fvf: u32, pub format: u32, pub data: u32, pub is_index: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SurfaceObj {
+    pub vt: u32, pub refcount: u32, pub w: u32, pub h: u32,
+    pub format: u32, pub renderable: u32, pub data: u32, pub is_backbuffer: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ShaderObj {
+    pub vt: u32, pub refcount: u32, pub code: u32, pub pixel: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Method {
+    pub func: Option<unsafe extern "C" fn()>,
+    pub nargs: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DsBuffer {
+    pub vt: u32, pub refcount: u32, pub cap: u32, pub data: u32, pub playing: u32,
+    pub volume: i32, pub pan: i32,
+    pub freq: u32, pub position: u32, pub channels: u32, pub rate: u32,
+    pub bits: u32, pub format_tag: u32, pub is_primary: u32, pub play_flags: u32,
+    pub phase: f64,
 }
 
 pub struct FoundImport {
@@ -144,7 +191,6 @@ unsafe extern "C" {
                               buf: u32, size: *mut u32) -> i32;
     fn oto_font_glyph_bitmap(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
                              buf: u32, size: *mut u32) -> i32;
-    fn oto_dshow_create(clsid: u32, iid: u32, ppv: u32) -> i32;
     fn oto_cpu_ebp() -> u32;
     fn oto_cpu_ecx() -> u32;
     fn oto_cpu_ebx() -> u32;
@@ -158,6 +204,13 @@ unsafe extern "C" {
     fn oto_render_presents() -> u32;
     fn oto_call_stdcall(target: u32, args: *const u32, nargs: i32) -> u32;
     fn oto_fake_model_iface() -> u32;
+    fn oto_render_framebuffer_guest() -> u32;
+    fn oto_render_framebuffer(w: *mut i32, h: *mut i32) -> *const u8;
+    fn oto_texture_argb(obj: u32, w: *mut u32, h: *mut u32) -> u32;
+    fn oto_win_host_path(path: *const c_char) -> *mut c_char;
+    fn oto_free(p: *mut c_void);
+    fn oto_com_create_named(name: *const c_char, methods: *const Method,
+                            count: i32, extra: u32) -> u32;
     fn oto_install_fault_handler();
     fn oto_find_game_dir(out: *mut c_char, cap: usize) -> i32;
     fn oto_start_watchdog();
@@ -249,6 +302,11 @@ pub fn mem_set_u16(addr: u32, value: u16) {
 pub fn mem_set_u32(addr: u32, value: u32) {
     // SAFETY: four bytes inside the resident guest mapping.
     unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut u32, value) }
+}
+
+pub fn mem_set_f64(addr: u32, value: f64) {
+    // SAFETY: eight bytes inside the resident guest mapping.
+    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut f64, value) }
 }
 
 pub fn mem_set_f32(addr: u32, value: f32) {
@@ -374,6 +432,31 @@ pub fn emu_alloc(size: u32) -> u32 {
 }
 
 /// Write a NUL-terminated string into a C buffer; returns 0 when too small.
+pub fn host_slice<'a>(p: *const u8, len: usize) -> &'a [u8] {
+    // SAFETY: C caller provides a readable buffer of `len` bytes.
+    unsafe { std::slice::from_raw_parts(p, len) }
+}
+
+pub fn guest_ptr(addr: u32) -> *const u8 {
+    // SAFETY: the 4 GiB guest mapping is resident.
+    unsafe { oto_mem().add(addr as usize) }
+}
+
+pub fn guest_addr(p: *const u8) -> u32 {
+    // SAFETY: `p` points inside the guest mapping.
+    unsafe { p.offset_from(oto_mem()) as u32 }
+}
+
+pub fn write_u32(out: *mut u32, value: u32) {
+    // SAFETY: C caller owns a 4-byte writable slot at `out`.
+    unsafe { if !out.is_null() { *out = value } }
+}
+
+pub fn write_i32(out: *mut i32, value: i32) {
+    // SAFETY: C caller owns a 4-byte writable slot at `out`.
+    unsafe { if !out.is_null() { *out = value } }
+}
+
 pub fn read_c_argv(argv: *const *const c_char) -> Vec<String> {
     let mut out = Vec::new();
     if argv.is_null() {
@@ -504,9 +587,74 @@ pub fn call_stdcall(target: u32, args: &[u32]) -> u32 {
 
 pub fn fake_model_iface() -> u32 { unsafe { oto_fake_model_iface() } }
 
-pub fn dshow_create(clsid: u32, iid: u32, ppv: u32) -> i32 {
-    unsafe { oto_dshow_create(clsid, iid, ppv) }
+pub fn framebuffer_guest() -> u32 { unsafe { oto_render_framebuffer_guest() } }
+pub fn framebuffer() -> Option<(u32, u32)> {
+    let mut w = 0i32;
+    let mut h = 0i32;
+    // SAFETY: the renderer writes dimensions and returns a guest framebuffer.
+    let _p = unsafe { oto_render_framebuffer(&mut w, &mut h) };
+    Some((w.max(0) as u32, h.max(0) as u32))
 }
+
+pub fn texture_argb(obj: u32) -> Option<(u32, u32, u32)> {
+    #[cfg(feature = "d3d9-objects")]
+    { crate::d3d9_objects::texture_argb(obj) }
+    #[cfg(not(feature = "d3d9-objects"))]
+    {
+        let mut w = 0u32;
+        let mut h = 0u32;
+        let ptr = unsafe { oto_texture_argb(obj, &mut w, &mut h) };
+        if ptr == 0 { None } else { Some((ptr, w, h)) }
+    }
+}
+
+pub fn win_host_path(path: &str) -> Option<String> {
+    let Ok(text) = CString::new(path) else { return None };
+    // SAFETY: the C layer returns a malloc'd string that we free below.
+    unsafe {
+        let p = oto_win_host_path(text.as_ptr());
+        if p.is_null() { return None; }
+        let result = CStr::from_ptr(p).to_string_lossy().into_owned();
+        oto_free(p as *mut c_void);
+        Some(result)
+    }
+}
+
+
+pub fn com_create_named(name: &str, methods: &[Method], extra: u32) -> u32 {
+    let Ok(text) = CString::new(name) else { return 0 };
+    // SAFETY: `methods` lives for the call; the C side copies the vtable.
+    unsafe { oto_com_create_named(text.as_ptr(), methods.as_ptr(), methods.len() as i32, extra) }
+}
+
+/// Read a DirectSound buffer object from guest memory.
+pub fn dsbuffer(addr: u32) -> DsBuffer {
+    // SAFETY: the object lives inside the resident guest mapping.
+    unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const DsBuffer) }
+}
+
+pub fn set_dsbuffer(addr: u32, value: &DsBuffer) {
+    // SAFETY: see `dsbuffer`.
+    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut DsBuffer, *value) }
+}
+
+macro_rules! guest_struct {
+    ($read:ident, $write:ident, $ty:ty) => {
+        pub fn $read(addr: u32) -> $ty {
+            // SAFETY: the object lives inside the resident guest mapping.
+            unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const $ty) }
+        }
+        pub fn $write(addr: u32, value: &$ty) {
+            // SAFETY: see the matching read function.
+            unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut $ty, *value) }
+        }
+    };
+}
+guest_struct!(read_texture, write_texture, TextureObj);
+guest_struct!(read_buffer, write_buffer, BufferObj);
+guest_struct!(read_surface, write_surface, SurfaceObj);
+guest_struct!(read_shader, write_shader, ShaderObj);
+
 
 pub fn audio_open(rate: i32, channels: i32) -> i32 {
     // SAFETY: the SDL audio backend is initialised by the platform layer.

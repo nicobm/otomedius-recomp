@@ -200,7 +200,7 @@ pub(crate) fn o_co_create_instance() {
     let clsid = abi::arg32(0);
     let iid = abi::arg32(3);
     let ppv = abi::arg32(4);
-    match abi::dshow_create(clsid, iid, ppv) {
+    match crate::dshow::create_filter_graph(clsid, iid, ppv) {
         1 => abi::ret32(0),
         2 => abi::ret32(0x8000_4002),
         _ => {

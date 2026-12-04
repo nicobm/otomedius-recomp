@@ -62,14 +62,20 @@ the index, then §16 and the latest session §32). Repo:
   debug traces), and `tools/legacy_c/main.c` -> `src/game_main.rs` (entry point;
   `main` is exported from the Rust staticlib). C helpers that need setjmp /
   ucontext / signals remain in `tools/legacy_c/entry_helpers.c`.
+  Also ported: `tools/legacy_c/dsound.c` -> `src/dsound.rs` (DirectSound COM
+  objects and the 48 kHz mixer thread), and `tools/legacy_c/dshow.c` ->
+  `src/dshow.rs` (DirectShow COM filter graph and movie texture tick).
   The variadic logger, mmap and CPU-register
   helpers remain in `tools/legacy_c/rust_abi.c`. Ported C files are deleted in
   the same change; old commits are the reference.
-- Pending verification: `OTOMEDIUS_RUST_GAME=1 python3 tools/build_local.py ...`
-  plus `tools/smoke.py` on a VM with more RAM. On the 6.9 GB VM it aborted via
-  `tools/memguard.py` (new swap +182 MB > 128 MB), even though the manually
-  linked Rust-generated binary already passed the smoke gate. Do not weaken
-  the guard; add RAM instead.
+- WIP: `src/d3d9_objects.rs` is a Rust draft behind the Cargo feature
+  `d3d9-objects`. Do not enable it or delete `tools/legacy_c/d3d9_objects.c`
+  until the smoke gate passes; currently a late `CreateTexture` gets garbage
+  dimensions and crashes the bump allocator.
+- Verified: `OTOMEDIUS_RUST_GAME=1 python3 tools/build_local.py ...` plus
+  `tools/smoke.py` passes with all 4 884 functions running from Rust. The
+  generated crate uses `opt-level = 1` and the C build is capped at four jobs
+  to stay under the memguard threshold; do not weaken the guard.
 - Rust migration: `tools/recomp.py --lang rust` emits a full Rust crate for the
   4 884 generated functions + 73 756-entry table and `cargo check` passes with
   0 errors. Next: link it against the runtime and port `tools/legacy_c/*.c`

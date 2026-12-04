@@ -1,7 +1,7 @@
 """Fail-fast memory guard for the VM builds.
 
 Heavy steps (PE discovery, C compilation, cargo builds) are monitored in the
-background.  When either RAM or /dev/shm drops to 10% free it prints a WARNING;
+background.  When either RAM or /dev/shm drops to 20% free it prints a WARNING;
 at 5% it prints an ABORT line and terminates the process immediately with
 status 3, so an agent reading the log notices and stops the whole task.  Any
 *new* swap usage during a build is also warned, and more than
@@ -79,7 +79,7 @@ def _percentages():
 
 
 def _evaluate(label):
-    warn = _pct_config("OTOMEDIUS_MEM_WARN_PCT", 10.0)
+    warn = _pct_config("OTOMEDIUS_MEM_WARN_PCT", 20.0)
     abort = _pct_config("OTOMEDIUS_MEM_ABORT_PCT", 5.0)
     ram, shm = _percentages()
     global _swap_baseline

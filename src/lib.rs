@@ -13,6 +13,14 @@ mod abi;
 mod avs;
 mod card;
 mod config;
+#[cfg(feature = "d3d9-objects")]
+mod d3d9_objects;
+#[cfg(feature = "d3d9-objects")]
+mod d3d9_objects_wrappers;
+mod dshow;
+mod dshow_wrappers;
+mod dsound;
+mod dsound_wrappers;
 mod exports;
 mod game_main;
 mod imports;

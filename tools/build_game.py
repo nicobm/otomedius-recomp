@@ -27,7 +27,7 @@ RECOMP = ROOT / "tools" / "recomp.py"
 RUST_MANIFEST = ROOT / "Cargo.toml"
 # C files excluded from the C compile because a Rust module replaces them.
 # Entries are removed together with the C file once the smoke gate passes.
-RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c"}
+RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c", "dsound.c", "dshow.c"}
 
 
 def say(*parts):
@@ -209,7 +209,10 @@ def main(argv):
     binary = args.bin.resolve()
 
     verify_dump(game)
-    recompile(game, gen)
+    # In Rust-game mode the emitter generates its own crate directly from the
+    # PE; the C pass would only waste a minute and a lot of RAM.
+    if os.environ.get("OTOMEDIUS_RUST_GAME") != "1":
+        recompile(game, gen)
     build(game, gen, obj, binary)
     say("Built %s" % binary)
 

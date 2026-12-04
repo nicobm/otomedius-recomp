@@ -55,11 +55,15 @@ Order: smallest/least entangled first, always delete the C file after smoke.
 
 1. `card.c` ✅, `memory.c` ✅, `win32_user32.c` ✅, `config.c` ✅,
    `imports.c` ✅, `avs.c` ✅, `movie.c` ✅, `win32_misc.c` ✅, `patches.c` ✅,
-   `main.c` ✅ (C files deleted; smoke still passes, 300 imports bound).
+   `main.c` ✅, `dsound.c` ✅, `dshow.c` ✅ (C files deleted; smoke still passes,
+   300 imports bound).
    `main()` now lives in `src/game_main.rs`; signal handlers, setjmp-based
    thread exit and TLS stay temporarily in `tools/legacy_c/entry_helpers.c`.
-2. `d3d9*.c`, `d3dx9.c`, `render.c`, `xmodel.c`, `font.c`, `dsound.c`,
-   `dshow.c`, `win32_kernel32.c`
+- **WIP:** `d3d9_objects.c` has a Rust draft in `src/d3d9_objects.rs` behind the
+  Cargo feature `d3d9-objects`. It is disabled because it regresses the smoke
+  gate (a late `CreateTexture` arrives with garbage dimensions and exhausts the
+  bump allocator). Keep the C file until the feature passes; delete it then.
+2. `d3d9*.c`, `d3dx9.c`, `render.c`, `xmodel.c`, `font.c`, `win32_kernel32.c`
 
 Each module gets a Rust file with the same exported symbol names while C
 callers remain. `RUST_PORTED_C` in `tools/build_game.py` lists files excluded
@@ -69,7 +73,10 @@ from the C compile; remove an entry when the C file is deleted.
 
 `python3 tools/recomp.py --lang rust --out <dir>` emits a complete Rust crate
 for the 4 884 functions and the 73 756-entry dispatch table. `cargo check` on
-that crate passes with **0 errors**. The IR cache (`out/ir-cache.pkl`) makes
+that crate passes with **0 errors**, and `OTOMEDIUS_RUST_GAME=1
+python3 tools/build_local.py` plus `tools/smoke.py` passes with the whole game
+running from those Rust functions. The generated crate builds at `opt-level=1`
+to keep peak RAM below the memguard limit. The IR cache (`out/ir-cache.pkl`) makes
 emitter iterations take ~28 s instead of ~95 s.
 
 Do **not** hand-transcribe 4 884 functions. The recompiler already has a
