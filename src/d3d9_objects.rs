@@ -58,7 +58,7 @@ fn cache_slot(obj: u32, w: u32, h: u32, decode: impl FnOnce() -> Vec<u32>) -> u3
 }
 
 pub(crate) fn texture_create(w: u32, h: u32, levels: u32, usage: u32, format: u32, pool: u32) -> u32 {
-    let obj = abi::com_create_named("IDirect3DTexture9", &texture_methods(),
+    let obj = abi::com_create_named("IDirect3DTexture9", texture_methods(),
                                     std::mem::size_of::<TextureObj>() as u32);
     let mut t = abi::read_texture(obj);
     t.kind = 1;
@@ -68,14 +68,17 @@ pub(crate) fn texture_create(w: u32, h: u32, levels: u32, usage: u32, format: u3
     // Some late boot calls arrive with garbage dimensions; the original bump
     // allocator would run past the 4 GiB mapping. Clamp to a safe 1x1 object.
     let (w, h) = if w == 0 || h == 0 || w > 8192 || h > 8192 {
-        abi::log(&format!("d3d9: suspicious texture {w}x{h}, using 1x1"));
-        (1, 1)
+        abi::log(&format!("d3d9: suspicious texture {w}x{h}, using 1280x1024"));
+        (1280, 1024)
     } else { (w, h) };
     t.w = w; t.h = h;
     let bytes = w.wrapping_mul(h).wrapping_mul(4).wrapping_add(64);
     t.data = abi::emu_alloc(bytes);
     t.data_size = w.wrapping_mul(h).wrapping_mul(4);
     abi::write_texture(obj, &t);
+    let vt = abi::mem_u32(obj);
+    abi::log(&format!("d3d9: texture {obj:08x} vt {vt:08x} m18 {:08x}",
+                      abi::mem_u32(vt.wrapping_add(0x48))));
     obj
 }
 
@@ -88,7 +91,7 @@ pub(crate) fn texture_upload(obj: u32, data: &[u8], fmt: i32) {
 }
 
 pub(crate) fn buffer_create(size: u32, usage: u32, fvf: u32, is_index: i32) -> u32 {
-    let obj = abi::com_create_named("IDirect3DVertexBuffer9", &buffer_methods(),
+    let obj = abi::com_create_named("IDirect3DVertexBuffer9", buffer_methods(),
                                     std::mem::size_of::<BufferObj>() as u32);
     let mut b = abi::read_buffer(obj);
     b.size = size; b.usage = usage; b.fvf = fvf; b.is_index = is_index;
@@ -105,7 +108,7 @@ pub(crate) fn buffer_data(obj: u32) -> Option<(u32, u32, i32, u32)> {
 }
 
 pub(crate) fn surface_create(w: u32, h: u32, format: u32, renderable: i32) -> u32 {
-    let obj = abi::com_create_named("IDirect3DSurface9", &surface_methods(),
+    let obj = abi::com_create_named("IDirect3DSurface9", surface_methods(),
                                     std::mem::size_of::<SurfaceObj>() as u32);
     let mut s = abi::read_surface(obj);
     s.w = w; s.h = h; s.format = format; s.renderable = renderable as u32;
@@ -144,7 +147,7 @@ pub(crate) fn surface_copy(dst: u32, src: u32) -> i32 {
 
 pub(crate) fn shader_create(code: u32, pixel: i32) -> u32 {
     let name = if pixel != 0 { "IDirect3DPixelShader9" } else { "IDirect3DVertexShader9" };
-    let obj = abi::com_create_named(name, &shader_methods(),
+    let obj = abi::com_create_named(name, shader_methods(),
                                     std::mem::size_of::<ShaderObj>() as u32);
     let mut s = abi::read_shader(obj);
     s.code = code; s.pixel = pixel;
@@ -417,23 +420,27 @@ fn m(f: unsafe extern "C" fn(), n: i32) -> Method { Method { func: Some(f), narg
 fn ok(n: i32) -> Method { m(w::obj_ok, n) }
 fn addref(n: i32) -> Method { m(w::obj_add_ref, n) }
 
-fn texture_methods() -> [Method; 22] {
-    [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2),
-     ok(2), ok(1), ok(1), ok(1), ok(2), ok(1), m(w::tex_level_count,1),
+fn texture_methods() -> &'static [Method; 22] {
+    static V: OnceLock<[Method; 22]> = OnceLock::new();
+    V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2),
+     ok(2), ok(1), ok(1), m(w::obj_one,1), ok(2), ok(1), m(w::tex_level_count,1),
      ok(2), ok(1), ok(1), m(w::tex_level_desc,3), m(w::tex_surface_level,3),
-     m(w::tex_lock_rect,5), ok(2), ok(2)]
+     m(w::tex_lock_rect,5), ok(2), ok(2)])
 }
-fn buffer_methods() -> [Method; 14] {
-    [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2), ok(2),
-     ok(1), ok(1), ok(1), m(w::buf_lock,5), ok(1), m(w::buf_desc,2)]
+fn buffer_methods() -> &'static [Method; 14] {
+    static V: OnceLock<[Method; 14]> = OnceLock::new();
+    V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2), ok(2),
+     ok(1), ok(1), ok(1), m(w::buf_lock,5), ok(1), m(w::buf_desc,2)])
 }
-fn surface_methods() -> [Method; 17] {
-    [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2), ok(2),
-     ok(1), ok(1), ok(3), m(w::surf_desc,2), m(w::surf_lock,4), ok(1),
-     ok(2), ok(2), ok(3)]
+fn surface_methods() -> &'static [Method; 17] {
+    static V: OnceLock<[Method; 17]> = OnceLock::new();
+    V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2), ok(2),
+     m(w::obj_one,1), ok(1), ok(3), m(w::surf_desc,2), m(w::surf_lock,4), ok(1),
+     ok(2), ok(2), ok(3)])
 }
-fn shader_methods() -> [Method; 5] {
-    [m(w::obj_ok,3), addref(1), ok(1), ok(2), m(w::shader_function,3)]
+fn shader_methods() -> &'static [Method; 5] {
+    static V: OnceLock<[Method; 5]> = OnceLock::new();
+    V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), m(w::shader_function,3)])
 }
 
 pub(crate) fn obj_ok() { abi::ret32(0); }
@@ -454,3 +461,5 @@ pub(crate) fn surface_height(obj: u32) -> i32 { abi::read_surface(obj).h as i32 
 pub(crate) fn texture_data_of(obj: u32) -> u32 { abi::read_texture(obj).data }
 pub(crate) fn texture_width(obj: u32) -> u32 { abi::read_texture(obj).w }
 pub(crate) fn texture_height(obj: u32) -> u32 { abi::read_texture(obj).h }
+
+pub(crate) fn obj_one() { abi::ret32(1); }

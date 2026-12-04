@@ -107,7 +107,10 @@ def build_rust(obj):
     target = obj / "rust-target"
     env["CARGO_TARGET_DIR"] = str(target)
     say("Building Rust modules (%s) ..." % RUST_MANIFEST)
-    run([cargo, "build", "--release", "--manifest-path", str(RUST_MANIFEST)], env=env)
+    cmd = [cargo, "build", "--release", "--manifest-path", str(RUST_MANIFEST)]
+    if os.environ.get("OTOMEDIUS_D3D9_OBJECTS") == "1":
+        cmd += ["--features", "d3d9-objects"]
+    run(cmd, env=env)
     lib = target / "release" / "libotomedius_rust.a"
     if not lib.is_file():
         die("cargo did not produce %s" % lib)
@@ -141,6 +144,7 @@ def compile_sources(sources, what, cflags, jobs, obj):
 def build(game, gen, obj, binary):
     memguard.start_monitor("build_game")
     rust_game = os.environ.get("OTOMEDIUS_RUST_GAME") == "1"
+    rust_objects = os.environ.get("OTOMEDIUS_D3D9_OBJECTS") == "1"
     # Cap parallel C compilers: more jobs push this VM into swap and memguard
     # (correctly) aborts. Four jobs is still fast and keeps RSS predictable.
     jobs = min(os.cpu_count() or 4, 4)
@@ -155,9 +159,12 @@ def build(game, gen, obj, binary):
     ]
     libs = pkg_config_flags("--libs", ["sdl3", "freetype2"])
 
+    excluded = set(RUST_PORTED_C)
+    if rust_objects:
+        excluded.add("d3d9_objects.c")
     legacy_sources = [
         path for path in sorted((ROOT / "tools" / "legacy_c").rglob("*.c"))
-        if path.name not in RUST_PORTED_C
+        if path.name not in excluded
     ]
     compile_sources(legacy_sources, "tools/legacy_c/", cflags, jobs, obj)
 
