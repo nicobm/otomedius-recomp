@@ -55,7 +55,13 @@ the index, then §16 and the latest session §32). Repo:
   and the user32 import table), and `tools/legacy_c/config.c` -> `src/config.rs`
   (ini table + async loader ring), and `tools/legacy_c/imports.c` -> `src/imports.rs`
   (IAT binding + native thunks; 300 imports bound, 0 missing), and
-  `tools/legacy_c/avs.c` -> `src/avs.rs` (I/O board, touch panel, coins, BMS).
+  `tools/legacy_c/avs.c` -> `src/avs.rs` (I/O board, touch panel, coins, BMS),
+  and `tools/legacy_c/movie.c` -> `src/movie.rs` (ffmpeg reader threads),
+  and `tools/legacy_c/win32_misc.c` -> `src/win32_misc.rs` (gdi32/ole/winmm/imm32),
+  and `tools/legacy_c/patches.c` -> `src/patches.rs` (call-site patches and boot
+  debug traces), and `tools/legacy_c/main.c` -> `src/game_main.rs` (entry point;
+  `main` is exported from the Rust staticlib). C helpers that need setjmp /
+  ucontext / signals remain in `tools/legacy_c/entry_helpers.c`.
   The variadic logger, mmap and CPU-register
   helpers remain in `tools/legacy_c/rust_abi.c`. Ported C files are deleted in
   the same change; old commits are the reference.

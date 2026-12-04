@@ -106,7 +106,7 @@ Rust migration (in progress; target 100 % of the translation and the system
 layer, memory-safe):
 
 ```
-rust migration [█████████████████░░░]  85%*   generated functions + card/memory/user32/config/imports/avs ported
+rust migration [███████████████████░]  97%*   generated functions, entry point and all small native modules ported
 ```
 *Tracked by module, not by instruction count: a module counts when its C file is
 gone and the smoke gate still passes. The 4 884 generated `fn_*` and their

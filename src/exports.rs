@@ -11,10 +11,14 @@ use crate::abi::ImportDef;
 use crate::avs;
 use crate::card;
 use crate::config;
+use crate::game_main;
 use crate::imports;
 use crate::memory;
+use crate::movie;
+use crate::patches;
 use crate::sandbox;
 use crate::user32;
+use crate::win32_misc;
 use std::ffi::c_char;
 
 #[unsafe(no_mangle)]
@@ -439,4 +443,142 @@ pub extern "C" fn oto_default_game_dir(out: *const std::ffi::c_char, cap: usize)
         Some(dir) => abi::write_cstr(out as *mut std::ffi::c_char, cap, &dir.to_string_lossy()),
         None => 0,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn movie_open(path: *const std::ffi::c_char, w: i32, h: i32, fps: i32) -> i32 {
+    movie::movie_open(&abi::host_cstr(path), w, h, fps)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn movie_close() { movie::movie_close() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn movie_active() -> i32 { movie::movie_active() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn movie_finished() -> i32 { movie::movie_finished() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn movie_wmv3_available() -> i32 { movie::movie_wmv3_available() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn movie_position() -> f64 { movie::movie_position() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn movie_frame(dst: u32, dst_w: i32, dst_h: i32) -> i32 {
+    movie::movie_frame(dst, dst_w, dst_h)
+}
+
+// --- win32_misc ---------------------------------------------------------#[unsafe(no_mangle)]
+pub extern "C" fn g_CreateFontA() { win32_misc::g_create_font_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn g_DeleteObject() { win32_misc::g_delete_object() }
+#[unsafe(no_mangle)]
+pub extern "C" fn g_SelectObject() { win32_misc::g_select_object() }
+#[unsafe(no_mangle)]
+pub extern "C" fn g_GetGlyphOutlineA() { win32_misc::g_get_glyph_outline_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn g_GetTextMetricsA() { win32_misc::g_get_text_metrics_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn g_GetCharABCWidthsA() { win32_misc::g_get_char_abc_widths_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn g_AddFontMemResourceEx() { win32_misc::g_add_font_mem_resource_ex() }
+#[unsafe(no_mangle)]
+pub extern "C" fn o_CoCreateInstance() { win32_misc::o_co_create_instance() }
+#[unsafe(no_mangle)]
+pub extern "C" fn o_CoTaskMemAlloc() { win32_misc::o_co_task_mem_alloc() }
+#[unsafe(no_mangle)]
+pub extern "C" fn w_timeGetTime() { win32_misc::w_time_get_time() }
+#[unsafe(no_mangle)]
+pub extern "C" fn win_capture(argv: *const *const std::ffi::c_char, buf: *mut std::ffi::c_char, cap: usize) -> i32 {
+    let args = abi::read_c_argv(argv);
+    let bytes = win32_misc::capture(&args);
+    abi::write_cstr(buf, cap, &String::from_utf8_lossy(&bytes));
+    bytes.len() as i32
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn win_sjis_to_utf8(src: *const std::ffi::c_char, dst: *mut std::ffi::c_char, cap: usize) -> *const std::ffi::c_char {
+    let text = win32_misc::sjis_to_utf8(abi::host_cstr(src));
+    abi::write_cstr(dst, cap, &text);
+    dst
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn o_CoTaskMemFree() {}
+#[unsafe(no_mangle)]
+pub extern "C" fn o_CoFreeUnusedLibraries() {}
+#[unsafe(no_mangle)]
+pub extern "C" fn o_CoUninitialize() {}
+#[unsafe(no_mangle)]
+pub extern "C" fn o_SysFreeString() {}
+#[unsafe(no_mangle)]
+pub extern "C" fn misc_stub() { abi::ret32(0) }
+#[unsafe(no_mangle)]
+pub extern "C" fn o_CoInitialize() { abi::ret32(0) }
+#[unsafe(no_mangle)]
+pub extern "C" fn o_SysAllocString() { abi::ret32(0) }
+#[unsafe(no_mangle)]
+pub extern "C" fn w_timeKillEvent() { abi::ret32(0) }
+#[unsafe(no_mangle)]
+pub extern "C" fn w_timeBeginPeriod() { abi::ret32(0) }
+#[unsafe(no_mangle)]
+pub extern "C" fn w_timeEndPeriod() { abi::ret32(0) }
+#[unsafe(no_mangle)]
+pub extern "C" fn stub_one() { abi::ret32(1) }
+#[unsafe(no_mangle)]
+pub extern "C" fn w_timeSetEvent() { abi::ret32(1) }
+#[unsafe(no_mangle)]
+pub extern "C" fn stub_c100() { abi::ret32(0xc100) }
+
+#[unsafe(no_mangle)]
+pub static gdi32_imports: [ImportDef; 8] = [
+    ImportDef { dll: b"gdi32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"CreateFontA\0".as_ptr() as *const std::ffi::c_char, func: Some(g_CreateFontA), nargs: 14 },
+    ImportDef { dll: b"gdi32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"DeleteObject\0".as_ptr() as *const std::ffi::c_char, func: Some(g_DeleteObject), nargs: 1 },
+    ImportDef { dll: b"gdi32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"GetGlyphOutlineA\0".as_ptr() as *const std::ffi::c_char, func: Some(g_GetGlyphOutlineA), nargs: 7 },
+    ImportDef { dll: b"gdi32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"GetTextMetricsA\0".as_ptr() as *const std::ffi::c_char, func: Some(g_GetTextMetricsA), nargs: 2 },
+    ImportDef { dll: b"gdi32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"GetCharABCWidthsA\0".as_ptr() as *const std::ffi::c_char, func: Some(g_GetCharABCWidthsA), nargs: 4 },
+    ImportDef { dll: b"gdi32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"AddFontMemResourceEx\0".as_ptr() as *const std::ffi::c_char, func: Some(g_AddFontMemResourceEx), nargs: 4 },
+    ImportDef { dll: b"gdi32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"SelectObject\0".as_ptr() as *const std::ffi::c_char, func: Some(g_SelectObject), nargs: 2 },
+    ImportDef { dll: core::ptr::null(), name: core::ptr::null(), func: None, nargs: 0 },
+];
+
+#[unsafe(no_mangle)]
+pub static ole_imports: [ImportDef; 10] = [
+    ImportDef { dll: b"ole32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"CoTaskMemFree\0".as_ptr() as *const std::ffi::c_char, func: Some(o_CoTaskMemFree), nargs: 1 },
+    ImportDef { dll: b"ole32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"CoCreateInstance\0".as_ptr() as *const std::ffi::c_char, func: Some(o_CoCreateInstance), nargs: 5 },
+    ImportDef { dll: b"ole32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"CoInitialize\0".as_ptr() as *const std::ffi::c_char, func: Some(o_CoInitialize), nargs: 1 },
+    ImportDef { dll: b"ole32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"CoFreeUnusedLibraries\0".as_ptr() as *const std::ffi::c_char, func: Some(o_CoFreeUnusedLibraries), nargs: 0 },
+    ImportDef { dll: b"ole32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"CoTaskMemAlloc\0".as_ptr() as *const std::ffi::c_char, func: Some(o_CoTaskMemAlloc), nargs: 1 },
+    ImportDef { dll: b"ole32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"CoUninitialize\0".as_ptr() as *const std::ffi::c_char, func: Some(o_CoUninitialize), nargs: 0 },
+    ImportDef { dll: b"oleaut32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"ordinal:2\0".as_ptr() as *const std::ffi::c_char, func: Some(o_SysAllocString), nargs: 1 },
+    ImportDef { dll: b"oleaut32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"ordinal:6\0".as_ptr() as *const std::ffi::c_char, func: Some(o_SysFreeString), nargs: 1 },
+    ImportDef { dll: b"shlwapi.dll\0".as_ptr() as *const std::ffi::c_char, name: b"PathRelativePathToA\0".as_ptr() as *const std::ffi::c_char, func: Some(misc_stub), nargs: 6 },
+    ImportDef { dll: core::ptr::null(), name: core::ptr::null(), func: None, nargs: 0 },
+];
+
+#[unsafe(no_mangle)]
+pub static winmm_imports: [ImportDef; 6] = [
+    ImportDef { dll: b"winmm.dll\0".as_ptr() as *const std::ffi::c_char, name: b"timeKillEvent\0".as_ptr() as *const std::ffi::c_char, func: Some(w_timeKillEvent), nargs: 1 },
+    ImportDef { dll: b"winmm.dll\0".as_ptr() as *const std::ffi::c_char, name: b"timeSetEvent\0".as_ptr() as *const std::ffi::c_char, func: Some(w_timeSetEvent), nargs: 5 },
+    ImportDef { dll: b"winmm.dll\0".as_ptr() as *const std::ffi::c_char, name: b"timeBeginPeriod\0".as_ptr() as *const std::ffi::c_char, func: Some(w_timeBeginPeriod), nargs: 1 },
+    ImportDef { dll: b"winmm.dll\0".as_ptr() as *const std::ffi::c_char, name: b"timeGetTime\0".as_ptr() as *const std::ffi::c_char, func: Some(w_timeGetTime), nargs: 0 },
+    ImportDef { dll: b"winmm.dll\0".as_ptr() as *const std::ffi::c_char, name: b"timeEndPeriod\0".as_ptr() as *const std::ffi::c_char, func: Some(w_timeEndPeriod), nargs: 1 },
+    ImportDef { dll: core::ptr::null(), name: core::ptr::null(), func: None, nargs: 0 },
+];
+
+#[unsafe(no_mangle)]
+pub static imm32_imports: [ImportDef; 2] = [
+    ImportDef { dll: b"imm32.dll\0".as_ptr() as *const std::ffi::c_char, name: b"ImmDisableIME\0".as_ptr() as *const std::ffi::c_char, func: Some(misc_stub), nargs: 1 },
+    ImportDef { dll: core::ptr::null(), name: core::ptr::null(), func: None, nargs: 0 },
+];
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_patch_call(addr: u32) -> i32 { patches::x86_patch_call(addr) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_model_stub() { patches::model_stub() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn main(argc: i32, argv: *const *const std::ffi::c_char) -> i32 {
+    game_main::run(argc, argv)
 }

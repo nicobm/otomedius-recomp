@@ -15,7 +15,6 @@
 #include <execinfo.h>
 #include <ucontext.h>
 
-extern int oto_default_game_dir(char *out, size_t cap);
 
 int  x86_mem_init(void);
 int  x86_load_image(const char *exe_path);
@@ -91,7 +90,7 @@ static void dump_handler(int sig)
         _exit(0);
 }
 
-static void install_fault_handler(void)
+void oto_install_fault_handler(void)
 {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -109,7 +108,7 @@ static void install_fault_handler(void)
 
 /* The game directory: $OTOMEDIUS_DIR, the current directory, or the
  * directory of the executable. */
-static int find_game_dir(char *out, size_t out_size)
+int oto_find_game_dir(char *out, size_t out_size)
 {
     const char *env = getenv("OTOMEDIUS_DIR");
     char probe[4096];
@@ -142,67 +141,10 @@ static void *watchdog(void *arg)
     return NULL;
 }
 
-static void start_watchdog(void)
+void oto_start_watchdog(void)
 {
     pthread_t t;
     pthread_create(&t, NULL, watchdog, NULL);
-}
-
-int main(int argc, char **argv)
-{
-    char dir[4096];
-    char exe[4200];
-    const char *verbose = getenv("OTOMEDIUS_LOG");
-    g_verbose = verbose ? atoi(verbose) : 1;   /* logs on by default while WIP */
-
-    if (argc > 1) {
-        snprintf(dir, sizeof(dir), "%s", argv[1]);
-    } else if (oto_default_game_dir(dir, sizeof(dir)) != 0) {
-        /* Flatpak: the Rust layer prepared the writable game copy. */
-    } else if (find_game_dir(dir, sizeof(dir)) != 0) {
-        fprintf(stderr,
-                "otomedius-recomp: otomedius.exe not found.\n"
-                "Put your own copy of the game data in the current directory\n"
-                "or point OTOMEDIUS_DIR at it.\n");
-        return 1;
-    }
-    snprintf(exe, sizeof(exe), "%s/otomedius.exe", dir);
-    install_fault_handler();
-    win_set_game_dir(dir);
-
-    if (x86_mem_init() != 0)
-        return 1;
-    if (x86_load_image(exe) != 0)
-        return 1;
-    game_config_load();
-    game_state_init();
-    if (platform_init() != 0)
-        return 1;
-
-    cpu_t *c = x86_cpu();
-    c->esp = x86_stack_top() - 0x1000;
-    c->ebp = c->esp;
-    x86_push32(c, X86_RET_SENTINEL);   /* the game should never return here */
-    log_printf("main: entering %08x", x86_entry_address());
-    if (getenv("OTOMEDIUS_WATCHDOG"))
-        start_watchdog();
-    x86_dispatch(x86_entry_address());
-    if (g_verbose)
-        fprintf(stderr, "main: after dispatch eip=%08x esp=%08x\n", c->eip, c->esp);
-    x86_run();
-    if (!c->eip || c->eip == X86_RET_SENTINEL) {
-        fprintf(stderr, "otomedius-recomp: the game exited %s\n",
-                c->eip == X86_RET_SENTINEL ? "(it returned from WinMain)"
-                                           : "prematurely (stack unwound to 0)");
-        if (g_verbose > 1)
-            x86_trace_dump();
-    } else {
-        fprintf(stderr, "otomedius-recomp: the game stopped at %08x\n", c->eip);
-    }
-
-    dsound_shutdown();
-    platform_shutdown();
-    return 0;
 }
 
 /* ExitThread has to unwind through the dispatcher.  Calling pthread_exit()

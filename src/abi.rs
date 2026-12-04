@@ -127,6 +127,62 @@ unsafe extern "C" {
     fn oto_emu_alloc(size: u32) -> u32;
     fn oto_read_pad(out: *mut PadState);
     fn oto_read_touch(out: *mut TouchState);
+    fn oto_audio_open(rate: i32, channels: i32) -> i32;
+    fn oto_audio_write(data: *const u8, len: i32);
+    fn oto_audio_close();
+    fn oto_win_tick() -> u32;
+    fn oto_font_init();
+    fn oto_font_shutdown();
+    fn oto_font_available() -> i32;
+    fn oto_font_add_memory(data: *const u8, size: u64) -> i32;
+    fn oto_font_create(height: i32, face: *const c_char) -> u32;
+    fn oto_font_select(handle: u32);
+    fn oto_font_destroy(handle: u32);
+    fn oto_font_text_metrics(handle: u32, tm: u32) -> i32;
+    fn oto_font_abc_widths(handle: u32, first: u32, last: u32, abc: u32) -> i32;
+    fn oto_font_glyph_outline(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
+                              buf: u32, size: *mut u32) -> i32;
+    fn oto_font_glyph_bitmap(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
+                             buf: u32, size: *mut u32) -> i32;
+    fn oto_dshow_create(clsid: u32, iid: u32, ppv: u32) -> i32;
+    fn oto_cpu_ebp() -> u32;
+    fn oto_cpu_ecx() -> u32;
+    fn oto_cpu_ebx() -> u32;
+    fn oto_cpu_esi() -> u32;
+    fn oto_cpu_edi() -> u32;
+    fn oto_cpu_set_eax(v: u32);
+    fn oto_cpu_set_ebp(v: u32);
+    fn oto_cpu_set_ebx(v: u32);
+    fn oto_cpu_set_esi(v: u32);
+    fn oto_cpu_set_edi(v: u32);
+    fn oto_render_presents() -> u32;
+    fn oto_call_stdcall(target: u32, args: *const u32, nargs: i32) -> u32;
+    fn oto_fake_model_iface() -> u32;
+    fn oto_install_fault_handler();
+    fn oto_find_game_dir(out: *mut c_char, cap: usize) -> i32;
+    fn oto_start_watchdog();
+    #[link_name = "win_set_game_dir"]
+    fn oto_set_game_dir(path: *const c_char);
+    #[link_name = "x86_mem_init"]
+    fn oto_mem_init() -> i32;
+    #[link_name = "x86_load_image"]
+    fn oto_load_image(path: *const c_char) -> i32;
+    #[link_name = "game_config_load"]
+    fn oto_config_load();
+    #[link_name = "game_state_init"]
+    fn oto_state_init();
+    #[link_name = "platform_init"]
+    fn oto_platform_init() -> i32;
+    #[link_name = "platform_shutdown"]
+    fn oto_platform_shutdown();
+    #[link_name = "dsound_shutdown"]
+    fn oto_dsound_shutdown();
+    #[link_name = "x86_stack_top"]
+    fn oto_stack_top() -> u32;
+    #[link_name = "x86_entry_address"]
+    fn oto_entry_address() -> u32;
+    #[link_name = "x86_run"]
+    fn oto_run();
     #[link_name = "bind_imports"]
     fn oto_bind_imports(base: u32) -> i32;
     static mut MEM: *mut u8;
@@ -318,6 +374,22 @@ pub fn emu_alloc(size: u32) -> u32 {
 }
 
 /// Write a NUL-terminated string into a C buffer; returns 0 when too small.
+pub fn read_c_argv(argv: *const *const c_char) -> Vec<String> {
+    let mut out = Vec::new();
+    if argv.is_null() {
+        return out;
+    }
+    // SAFETY: C callers pass a NULL-terminated array of C strings.
+    unsafe {
+        let mut p = argv;
+        while !(*p).is_null() {
+            out.push(CStr::from_ptr(*p).to_string_lossy().into_owned());
+            p = p.add(1);
+        }
+    }
+    out
+}
+
 pub fn write_cstr(out: *mut c_char, cap: usize, text: &str) -> i32 {
     if out.is_null() || cap == 0 {
         return 0;
@@ -348,6 +420,109 @@ pub fn read_touch() -> TouchState {
     touch
 }
 
+pub fn win_tick() -> u32 {
+    // SAFETY: the platform tick counter has no preconditions.
+    unsafe { oto_win_tick() }
+}
+
+pub fn font_init() { unsafe { oto_font_init() } }
+pub fn font_shutdown() { unsafe { oto_font_shutdown() } }
+pub fn font_available() -> bool { unsafe { oto_font_available() != 0 } }
+
+pub fn font_add_memory(data: &[u8]) -> bool {
+    // SAFETY: the font backend reads `size` bytes from `data` synchronously.
+    unsafe { oto_font_add_memory(data.as_ptr(), data.len() as u64) != 0 }
+}
+
+pub fn font_create(height: i32, face: &str) -> u32 {
+    let Ok(name) = CString::new(face) else { return 0 };
+    // SAFETY: `name` outlives the call; the backend copies what it needs.
+    unsafe { oto_font_create(height, name.as_ptr()) }
+}
+
+pub fn font_select(handle: u32) { unsafe { oto_font_select(handle) } }
+pub fn font_destroy(handle: u32) { unsafe { oto_font_destroy(handle) } }
+
+pub fn font_text_metrics(handle: u32, tm: u32) -> bool {
+    unsafe { oto_font_text_metrics(handle, tm) != 0 }
+}
+
+pub fn font_abc_widths(handle: u32, first: u32, last: u32, abc: u32) -> bool {
+    unsafe { oto_font_abc_widths(handle, first, last, abc) != 0 }
+}
+
+pub fn font_glyph_outline(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
+                          buf: u32, size: &mut u32) -> i32 {
+    unsafe { oto_font_glyph_outline(h, ch, fmt, gm, cb, buf, size) }
+}
+
+pub fn font_glyph_bitmap(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
+                         buf: u32, size: &mut u32) -> i32 {
+    unsafe { oto_font_glyph_bitmap(h, ch, fmt, gm, cb, buf, size) }
+}
+
+pub fn install_fault_handler() { unsafe { oto_install_fault_handler() } }
+pub fn find_game_dir(out: *mut c_char, cap: usize) -> i32 {
+    unsafe { oto_find_game_dir(out, cap) }
+}
+pub fn start_watchdog() { unsafe { oto_start_watchdog() } }
+pub fn set_game_dir(path: &str) {
+    let Ok(text) = CString::new(path) else { return };
+    unsafe { oto_set_game_dir(text.as_ptr()) }
+}
+pub fn mem_init() -> i32 { unsafe { oto_mem_init() } }
+pub fn load_image(path: &str) -> i32 {
+    let Ok(text) = CString::new(path) else { return -1 };
+    unsafe { oto_load_image(text.as_ptr()) }
+}
+pub fn config_load() { unsafe { oto_config_load() } }
+pub fn state_init() { unsafe { oto_state_init() } }
+pub fn platform_init() -> i32 { unsafe { oto_platform_init() } }
+pub fn platform_shutdown() { unsafe { oto_platform_shutdown() } }
+pub fn dsound_shutdown() { unsafe { oto_dsound_shutdown() } }
+pub fn stack_top() -> u32 { unsafe { oto_stack_top() } }
+pub fn entry_address() -> u32 { unsafe { oto_entry_address() } }
+pub fn run() { unsafe { oto_run() } }
+
+pub fn cpu_ebp() -> u32 { unsafe { oto_cpu_ebp() } }
+pub fn cpu_ecx() -> u32 { unsafe { oto_cpu_ecx() } }
+pub fn cpu_ebx() -> u32 { unsafe { oto_cpu_ebx() } }
+pub fn cpu_esi() -> u32 { unsafe { oto_cpu_esi() } }
+pub fn cpu_edi() -> u32 { unsafe { oto_cpu_edi() } }
+pub fn cpu_set_eax(v: u32) { unsafe { oto_cpu_set_eax(v) } }
+pub fn cpu_set_ebp(v: u32) { unsafe { oto_cpu_set_ebp(v) } }
+pub fn cpu_set_ebx(v: u32) { unsafe { oto_cpu_set_ebx(v) } }
+pub fn cpu_set_esi(v: u32) { unsafe { oto_cpu_set_esi(v) } }
+pub fn cpu_set_edi(v: u32) { unsafe { oto_cpu_set_edi(v) } }
+
+pub fn render_presents() -> u32 { unsafe { oto_render_presents() } }
+
+pub fn call_stdcall(target: u32, args: &[u32]) -> u32 {
+    // SAFETY: `args` lives for the call; the C runtime reads `nargs` words.
+    unsafe { oto_call_stdcall(target, args.as_ptr(), args.len() as i32) }
+}
+
+pub fn fake_model_iface() -> u32 { unsafe { oto_fake_model_iface() } }
+
+pub fn dshow_create(clsid: u32, iid: u32, ppv: u32) -> i32 {
+    unsafe { oto_dshow_create(clsid, iid, ppv) }
+}
+
+pub fn audio_open(rate: i32, channels: i32) -> i32 {
+    // SAFETY: the SDL audio backend is initialised by the platform layer.
+    unsafe { oto_audio_open(rate, channels) }
+}
+
+pub fn audio_write(data: &[u8]) {
+    // SAFETY: the C backend copies `len` bytes from `data` synchronously.
+    unsafe { oto_audio_write(data.as_ptr(), data.len() as i32) }
+}
+
+pub fn audio_close() {
+    // SAFETY: closes the SDL audio device if it was opened.
+    unsafe { oto_audio_close() }
+}
+
 pub fn com_method_name(thunk: u32) -> Option<&'static str> {
     // SAFETY: the D3D9 table returns a static string or NULL.
     let ptr = unsafe { oto_com_method_name(thunk) };
@@ -369,6 +544,11 @@ pub fn bind_imports(base: u32) -> i32 {
 }
 
 /// Borrow a NUL-terminated string from a host pointer (used by the loader).
+pub fn read_cstr(p: *const c_char) -> String {
+    // SAFETY: caller passes a pointer to a NUL-terminated C string.
+    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+}
+
 pub fn host_cstr<'a>(p: *const c_char) -> &'a str {
     // SAFETY: callers pass a valid C string that outlives the call.
     unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("")

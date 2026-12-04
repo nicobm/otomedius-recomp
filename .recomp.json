@@ -11,8 +11,8 @@
   "targets": [
     "Linux"
   ],
-  "toolchain": "Custom C",
-  "approach": "Static recompilation in C",
+  "toolchain": "Rust (cargo + rustc)",
+  "approach": "Static recompilation in Rust",
   "maintainers": [
     {
       "name": "nicobm",
@@ -23,5 +23,5 @@
       "link": "https://github.com/kazuyette"
     }
   ],
-  "notes": "Static recompilation of the arcade release targeting Linux."
+  "notes": "A native Linux version of the 2008 Konami arcade shooter, written in Rust."
 }

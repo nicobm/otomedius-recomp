@@ -54,11 +54,12 @@ keep the proof surface small.
 Order: smallest/least entangled first, always delete the C file after smoke.
 
 1. `card.c` ✅, `memory.c` ✅, `win32_user32.c` ✅, `config.c` ✅,
-   `imports.c` ✅, `avs.c` ✅ (C files deleted; smoke still passes,
-   300 imports bound; touch/keyboard/coins/card input now in Rust)
-2. `patches.c`
-3. `d3d9*.c`, `d3dx9.c`, `render.c`, `xmodel.c`, `font.c`, `dsound.c`,
-   `movie.c`, `dshow.c`, `win32_kernel32.c`, `win32_misc.c`, `main.c`
+   `imports.c` ✅, `avs.c` ✅, `movie.c` ✅, `win32_misc.c` ✅, `patches.c` ✅,
+   `main.c` ✅ (C files deleted; smoke still passes, 300 imports bound).
+   `main()` now lives in `src/game_main.rs`; signal handlers, setjmp-based
+   thread exit and TLS stay temporarily in `tools/legacy_c/entry_helpers.c`.
+2. `d3d9*.c`, `d3dx9.c`, `render.c`, `xmodel.c`, `font.c`, `dsound.c`,
+   `dshow.c`, `win32_kernel32.c`
 
 Each module gets a Rust file with the same exported symbol names while C
 callers remain. `RUST_PORTED_C` in `tools/build_game.py` lists files excluded

@@ -27,7 +27,7 @@ RECOMP = ROOT / "tools" / "recomp.py"
 RUST_MANIFEST = ROOT / "Cargo.toml"
 # C files excluded from the C compile because a Rust module replaces them.
 # Entries are removed together with the C file once the smoke gate passes.
-RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c"}
+RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c"}
 
 
 def say(*parts):
@@ -141,7 +141,9 @@ def compile_sources(sources, what, cflags, jobs, obj):
 def build(game, gen, obj, binary):
     memguard.start_monitor("build_game")
     rust_game = os.environ.get("OTOMEDIUS_RUST_GAME") == "1"
-    jobs = os.cpu_count() or 4
+    # Cap parallel C compilers: more jobs push this VM into swap and memguard
+    # (correctly) aborts. Four jobs is still fast and keeps RSS predictable.
+    jobs = min(os.cpu_count() or 4, 4)
     shutil.rmtree(obj, ignore_errors=True)
     obj.mkdir(parents=True)
     cflags = [
