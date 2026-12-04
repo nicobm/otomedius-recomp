@@ -34,8 +34,8 @@ Corollaries from those projects:
 
 ## The oracle for this repo
 
-`tests/smoke.py` (4700 presents, dummy audio) is the gate. It runs the **local
-test build** by default (`tests/build_local.py`, host toolchain); the packaged
+`tools/smoke.py` (4700 presents, dummy audio) is the gate. It runs the **local
+test build** by default (`tools/build_local.py`, host toolchain); the packaged
 app is checked only when validating the Flatpak
 (`OTOMEDIUS_SMOKE_TARGET=flatpak`):
 
@@ -47,7 +47,7 @@ app is checked only when validating the Flatpak
 Never edit the smoke test or its thresholds to make a change pass; that is a
 user decision. Intermediate checks may use `OTOMEDIUS_SMOKE_FRAMES=1200` or the
 no-render gate `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
-OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tests/smoke.py`, but the closing gate is
+OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tools/smoke.py`, but the closing gate is
 the full rendered run.
 
 Baseline recorded 2026-12-01 (GCC in the Freedesktop SDK, SDL3 3.4.20):

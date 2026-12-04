@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """smoke.py - headless, silent end-to-end smoke test of the recompiled game.
 
-Runs the **local test build** by default (`tests/build_local.py` ->
+Runs the **local test build** by default (`tools/build_local.py` ->
 `out/dev/otomedius-recomp` with the dump in `out/game`).  Set
 `OTOMEDIUS_SMOKE_TARGET=flatpak` to test the installed app instead; that is
 only for validating the packaged artifact, not the development loop.
@@ -69,9 +69,9 @@ def local_target():
     binary = Path(BIN).expanduser().resolve() if BIN else ROOT / "out" / "dev" / "otomedius-recomp"
     directory = Path(DIR).expanduser().resolve() if DIR else ROOT / "out" / "game"
     if not (binary.is_file() and os.access(binary, os.X_OK)):
-        fail("no executable at %s (run: python3 tests/build_local.py, or set OTOMEDIUS_BIN)" % binary)
+        fail("no executable at %s (run: python3 tools/build_local.py, or set OTOMEDIUS_BIN)" % binary)
     if not (directory / "otomedius.exe").is_file():
-        fail("no otomedius.exe in %s (set OTOMEDIUS_DIR, or pass a dump to tests/build_local.py)" % directory)
+        fail("no otomedius.exe in %s (set OTOMEDIUS_DIR, or pass a dump to tools/build_local.py)" % directory)
 
     env = dict(os.environ)
     env["SDL_VIDEODRIVER"] = "offscreen"
@@ -96,7 +96,7 @@ def flatpak_target():
     if FLATPAK is None:
         fail("flatpak is not installed")
     if not app_installed():
-        fail("no installed Flatpak %s (run: python3 build-flatpak.py)" % APP)
+        fail("no installed Flatpak %s (run: python3 build.py)" % APP)
     command = [
         FLATPAK,
         "run",

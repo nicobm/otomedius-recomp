@@ -1,8 +1,8 @@
 # Building the Flatpak
 
-`build-flatpak.py` is the **packaged build**: it compiles the game inside the
+`build.py` is the **packaged build**: it compiles the game inside the
 Freedesktop SDK and installs it as a Flatpak, for people who just want to play.
-Development and tests use the local build (`python3 tests/build_local.py`), not
+Development and tests use the local build (`python3 tools/build_local.py`), not
 this script. See the main [`README.md`](README.md) for the project tour. It
 needs `flatpak`, `flatpak-builder` and `python3` (which also downloads the
 build wheel), plus your own copy of the Otomedius dump. The packaging never
@@ -24,21 +24,24 @@ uses Toolbx.
   sudo dnf install flatpak flatpak-builder
   ```
 
-- The Freedesktop runtime and SDK 26.08. `build-flatpak.py` installs them
+- The Freedesktop runtime and SDK 26.08. `build.py` installs them
   automatically with `flatpak install -y` if they are missing. To install them
   manually instead:
 
   ```sh
-  flatpak install -y flathub \
-      org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
+  flatpak install -y --system flathub \
+      org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 \
+      org.freedesktop.Sdk.Extension.rust-stable//26.08
   ```
 
-  If you prefer a per-user install, add Flathub to your user installation
-  first and use `flatpak install -y --user flathub ...`.
+  `build.py` always prefers Flathub in the **system** installation and installs
+  the Rust SDK extension there. If the system remote is missing or disabled it
+  asks for the administrator password with `pkexec` (GNOME dialog) to add or
+  enable it; the per-user installation is never used for runtimes or SDKs.
 
 - Your own game dump: a `.zip`, `.rar` or `.7z` archive, or the extracted
   folder with `otomedius.exe` and `Data/`. With no argument,
-  `build-flatpak.py` searches the XDG Downloads and Documents folders.
+  `build.py` searches the XDG Downloads and Documents folders.
   Reading RAR/7z needs `bsdtar`, `unrar` or `7z`; ZIP needs nothing extra.
 - `python3` for the first build: the script downloads the capstone wheel into
   `flatpak/wheels/` with the standard library. No source snapshot is needed.
@@ -59,14 +62,14 @@ uses Toolbx.
 From the repository root:
 
 ```sh
-python3 build-flatpak.py
+python3 build.py
 ```
 
 To check (and, on Fedora, install) the host dependencies without building,
 run:
 
 ```sh
-python3 build-flatpak.py --deps
+python3 build.py --deps
 ```
 
 It prints the versions it found and exits. Root installs use `pkexec` (GNOME
@@ -74,16 +77,16 @@ password dialog) when a graphical session is available, otherwise sudo.
 
 With no argument the script searches the XDG Downloads and Documents folders
 for a `.zip`, `.rar` or `.7z`, looks inside for `otomedius.exe`, checks its
-SHA-256 against [`recomp/exe.sha256`](recomp/exe.sha256) and writes the
+SHA-256 against [`recomp/exe.sha256`](../recomp/exe.sha256) and writes the
 normalized `game.zip` the manifest expects. You can also pass the dump
 explicitly. Spaces are fine without quotes (the script joins the words again),
 but quote or escape shell metacharacters such as the parentheses and brackets
 in dump names:
 
 ```sh
-python3 build-flatpak.py "/path/to/your/otomedius.zip"
-python3 build-flatpak.py /path/to/Otomedius.rar
-python3 build-flatpak.py "Otomedius (2008-04-18)(JPN)[Konami PC][TP].zip"
+python3 build.py "/path/to/your/otomedius.zip"
+python3 build.py /path/to/Otomedius.rar
+python3 build.py "Otomedius (2008-04-18)(JPN)[Konami PC][TP].zip"
 ```
 
 An existing `game.zip` is reused while its executable hash matches, so the
@@ -98,24 +101,24 @@ installed for the current user through a single local remote called
 `otomedius-local`. The remote is left **disabled**: the app is built locally,
 so `flatpak update` has nothing to fetch and stays quiet, even if you later
 move or delete the checkout. **To update the app, run
-`python3 build-flatpak.py` again**; it rebuilds and reinstalls from the local
+`python3 build.py` again**; it rebuilds and reinstalls from the local
 repository.
 
 `flatpak-builder` splits the debug symbols of the binary into a separate
 `io.github.nicobm.OtomediusRecomp.Debug` runtime. It is **not** needed to play:
 the script does not install it and removes one left by an older build, so it
 does not appear as a pinned runtime in `flatpak uninstall --unused`. If you
-want the symbols for `gdb`, run `python3 build-flatpak.py --debug`.
+want the symbols for `gdb`, run `python3 build.py --debug`.
 
 If you prefer to run `flatpak-builder` by hand, make sure `flatpak/wheels/`
-contains the capstone wheel first (run `python3 build-flatpak.py` once, or
+contains the capstone wheel first (run `python3 build.py` once, or
 download it from the URL in the script), then:
 
 ```sh
 python3 tools/find_game.py --sha256-file recomp/exe.sha256 \
     --output game.zip "/path/to/your/otomedius.zip"
 flatpak-builder --user --force-clean --disable-rofiles-fuse --repo=repo \
-    build-dir io.github.nicobm.OtomediusRecomp.json
+    build-dir io.github.nicobm.OtomediusRecomp.yml
 flatpak remote-add --user --if-not-exists --no-gpg-verify --no-use-for-deps \
     otomedius-local "file://$PWD/repo"
 flatpak install --user --reinstall otomedius-local \
@@ -126,13 +129,13 @@ flatpak remote-modify --user --disable otomedius-local
 ## Testing
 
 Development and tests are local; the smoke test runs the local binary by
-default (`tests/build_local.py` -> `out/dev/otomedius-recomp`, dump in
+default (`tools/build_local.py` -> `out/dev/otomedius-recomp`, dump in
 `out/game`):
 
 ```sh
-python3 tests/build_local.py
-python3 tests/smoke.py                     # 4700 presents
-OTOMEDIUS_SMOKE_FRAMES=1200 python3 tests/smoke.py
+python3 tools/build_local.py
+python3 tools/smoke.py                     # 4700 presents
+OTOMEDIUS_SMOKE_FRAMES=1200 python3 tools/smoke.py
 ```
 
 It boots the game with the software renderer and SDL's dummy audio driver,
@@ -144,7 +147,7 @@ Only when validating the packaged artifact, run the same test against the
 installed app:
 
 ```sh
-OTOMEDIUS_SMOKE_TARGET=flatpak python3 tests/smoke.py
+OTOMEDIUS_SMOKE_TARGET=flatpak python3 tools/smoke.py
 ```
 
 The local build needs `cc`, `pkg-config`, the SDL3/FreeType development files
@@ -156,10 +159,10 @@ and capstone; the Flatpak target needs no host toolchain.
   «app/io.github.nicobm.OtomediusRecomp/x86_64/master» en el remoto
   otomediusrecomp-origin` (or `debug-origin`), or `Unable to update ...:
   Remote "..." not found`: this comes from an install made by an older
-  `build-flatpak.py`, which used `flatpak-builder --install`. That command
+  `build.py`, which used `flatpak-builder --install`. That command
   creates throw-away `*-origin` remotes pointing at the repository of one
   particular build, so they break as soon as the checkout moves or the
-  repository is rebuilt elsewhere. Run `python3 build-flatpak.py` again: it
+  repository is rebuilt elsewhere. Run `python3 build.py` again: it
   reinstalls the app from `otomedius-local` and only then deletes the old
   `*-origin` remotes (in that order, so nothing is left pointing at a deleted
   remote). Deleting the old remotes by hand without reinstalling first makes
@@ -219,7 +222,7 @@ thing the application can write.
 downloaded items are:
 
 * SDL3 3.4.20, pinned by SHA-256 in the manifest;
-* the `capstone` wheel, downloaded by `build-flatpak.py` into
+* the `capstone` wheel, downloaded by `build.py` into
   `flatpak/wheels/` (ignored by git).
 
 ## Uninstall
@@ -232,5 +235,5 @@ rm -rf repo/
 ```
 
 The `otomedius-local` remote and the `repo/` directory are only used by
-`python3 build-flatpak.py`; the remote is disabled, so `flatpak update` does not
+`python3 build.py`; the remote is disabled, so `flatpak update` does not
 need them.

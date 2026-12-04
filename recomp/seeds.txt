@@ -19,3 +19,9 @@
 40f5f0
 419730
 419740
+
+# Card-entry / PIN screen callback (only reached through a computed pointer;
+# 0x41E790 -> 0x41E9F0, the card login state machine).  Without this seed the
+# start -> card entry path aborts with "no recompiled code at 0041e790" before
+# CEntranceMan (the mode-select menu, CSystemMan state 4) can be created.
+41e790

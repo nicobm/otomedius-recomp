@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Otomedius static recompiler driver.
 
-    python3 tools/recomp/recomp.py --exe /path/to/otomedius.exe --out build/gen
+    python3 tools/recomp.py --exe /path/to/otomedius.exe --out build/gen
 
-Reads the original PE, discovers every function, translates the x86 code to C
-and writes the files the native runtime links against.  The generated code is
-never stored inside this repository: it is produced on the machine of whoever
-builds the game, from their own copy of the game.
+Reads the original PE, discovers every function, translates the x86 code and
+writes the files the runtime links against.  `--lang c` (default) emits C for
+the currently shipped build; `--lang rust` emits the Rust translation that is
+replacing it.  Both backends share the same discovery pass and instruction
+IR, so the semantics are identical.  Generated code is never stored in this
+repository: it is produced on the machine of whoever builds the game, from
+their own copy of the game.
 """
 
 import argparse
@@ -14,8 +17,10 @@ import glob
 import hashlib
 import json
 import os
+import pickle
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -24,6 +29,8 @@ import pe              # noqa: E402
 import xdis            # noqa: E402
 
 GENERATOR_VERSION = "1.0.0"
+ROOT = Path(__file__).resolve().parent.parent
+IR_CACHE = ROOT / "out" / "ir-cache.pkl"
 
 
 def main(argv=None):
@@ -40,6 +47,9 @@ def main(argv=None):
     ap.add_argument("--seeds-file", default="recomp/seeds.txt",
                     help="file with one extra entry point per line "
                          "(default: recomp/seeds.txt, '#' comments allowed)")
+    ap.add_argument("--lang", choices=("c", "rust"), default="c",
+                    help="target language for the generated functions "
+                         "(default: c; rust is the phase-2 backend)")
     args = ap.parse_args(argv)
 
     t0 = time.time()
@@ -65,17 +75,44 @@ def main(argv=None):
     except OSError:
         pass
     t = time.time()
-    excluded = set()
-    for _attempt in range(6):
-        prog = xdis.Program(image, exclude=excluded)
-        prog.seed_all()
-        for s in seeds:
-            prog.seeds[int(s, 16)] = "manual seed"
-        prog.discover()
-        bad = prog.overlapping_weak()
-        if not bad:
-            break
-        excluded |= bad
+    # Discovery costs ~50 s and does not depend on the emitter.  Cache the
+    # resulting Program so iterating on the Rust/C renderer takes seconds.
+    # The key includes the exe hash, every seed and the generator version.
+    cache_key = (sha, tuple(seeds), GENERATOR_VERSION)
+    cached = None
+    try:
+        with open(IR_CACHE, "rb") as fh:
+            cached = pickle.load(fh)
+    except (OSError, ValueError, pickle.UnpicklingError):
+        pass
+    if cached is not None and cached.get("key") == cache_key:
+        prog = cached["prog"]
+        excluded = cached["excluded"]
+        print("[recomp] IR cache hit: %s" % IR_CACHE)
+    else:
+        # Explicit seeds override the mid-instruction heuristic: a real
+        # function can start exactly at a call's return address (e.g.
+        # 0x41E790, the card login callback), which otherwise looks like a
+        # data pointer into the `call rel32` bytes and gets dropped by
+        # overlapping_weak().
+        manual = {int(s, 16) for s in seeds}
+        excluded = set()
+        for _attempt in range(6):
+            prog = xdis.Program(image, exclude=excluded)
+            prog.seed_all()
+            for s in seeds:
+                prog.seeds[int(s, 16)] = "manual seed"
+            prog.discover()
+            bad = prog.overlapping_weak() - manual
+            if not bad:
+                break
+            excluded |= bad
+        try:
+            IR_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            with open(IR_CACHE, "wb") as fh:
+                pickle.dump({"key": cache_key, "prog": prog, "excluded": excluded}, fh)
+        except (OSError, pickle.PicklingError) as exc:
+            print("[recomp] IR cache not saved: %s" % exc)
     if seeds:
         print("[recomp] manual seeds: %d" % len(seeds))
     if excluded:
@@ -106,6 +143,15 @@ def main(argv=None):
     # The address table is produced by the emitter itself so that the
     # (address -> function, continuation) pairs can never disagree with the
     # generated switch statements.
+    if args.lang == "rust":
+        import rust_emit
+        nfiles, ntable = rust_emit.write_all(prog, funcs, args.out, args.chunk)
+        covered, total = prog.coverage()
+        print("[recomp] %d functions, %d Rust files, %d table entries, covered %.1f%%"
+              % (len(funcs), nfiles, ntable, 100.0 * covered / total))
+        print("[recomp] done in %.1fs" % (time.time() - t0))
+        return
+
     table = {}
     for f in funcs:
         table[f.entry] = (f.entry, 0)

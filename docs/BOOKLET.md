@@ -54,8 +54,8 @@ purpose. **Do not read it end to end.**
 | 27 | Session 2026-12-01: intro without WMV3 | skip movie; optional decoder |
 | 28 | Session 2026-12-01: boot status and the x87 stack | `fstp st(i)` fix; post-attract raster |
 | 29 | Session 2026-12-01: Stage 01 | stage loads; `.x` parser fixed; 11 fps |
-| 30 | Session 2026-12-01: Python tooling, Flatpak only | `build-flatpak.py`, `tools/build_game.py`, `tools/install_app.py`, `tests/smoke.py` |
-| 31 | Session 2026-12-01: local test build | `tests/build_local.py`; smoke runs the Flatpak or a local binary |
+| 30 | Session 2026-12-01: Python tooling, Flatpak only | `build.py`, `tools/build_game.py`, `tools/install_app.py`, `tools/smoke.py` |
+| 31 | Session 2026-12-01: local test build | `tools/build_local.py`; smoke runs the Flatpak or a local binary |
 | 32 | Session 2026-12-01: Flatpak = players only | local build+smoke is the loop; Flatpak is packaging |
 | 33 | Session 2026-12-01: movie-skip crash | mid-instruction `.rdata` pointer; `NOMOVIE=1` now works |
 
@@ -81,8 +81,8 @@ cuenta, el repositorio, el email y la rama se deducen del árbol de trabajo
    (que es corto a propósito). Usar el índice del principio para saltar a lo
    que haga falta; no leer el booklet entero.
 2. Comprobar `git log -1` y `git status` para no pisar trabajo sin commitear.
-3. Reconstruir el Flatpak (`python3 build-flatpak.py`) solo con una hipótesis
-   declarada y correr `tests/smoke.py` (ver §0.3).
+3. Reconstruir el Flatpak (`python3 build.py`) solo con una hipótesis
+   declarada y correr `tools/smoke.py` (ver §0.3).
 4. Continuar el plan de `docs/HANDOVER_PROMPT.md`.
 
 El token **nunca** se escribe en un fichero ni se pasa en un argumento visible:
@@ -92,7 +92,7 @@ se usa desde una variable de entorno con `GIT_ASKPASS` cuando toque hacer push.
 
 El usuario envía `TERMINAR`. Solo entonces la IA puede:
 
-1. Correr los tests (`tests/smoke.py`, audio dummy).
+1. Correr los tests (`tools/smoke.py`, audio dummy).
 2. Actualizar `README.md`, este booklet (nueva sección de sesión al final, con
    el estado verificado y los bloqueos) y `docs/HANDOVER_PROMPT.md`.
 3. Hacer `git add`, commit descriptivo y `git push origin master`.
@@ -112,7 +112,7 @@ Las secciones de sesión son acumulativas: la última manda sobre las anteriores
 - Antes de tocar algo dudoso, `git diff` para no pisar trabajo del usuario.
 - Documentación, comentarios, commits y nombres de ficheros en **inglés**; la
   conversación con el usuario, en **español**.
-- El build es siempre el Flatpak (§1): `python3 build-flatpak.py`. Nada se
+- El build es siempre el Flatpak (§1): `python3 build.py`. Nada se
   compila en el host; el SDK trae `cc`, SDL3, FreeType y capstone.
 
 ---
@@ -139,8 +139,8 @@ used zig or the host `cc` (§1.2, historical); that path was removed in §31.
 ### 1.2 Local (agent) build, no Flatpak — historical
 
 > **Removed in §31.** The Flatpak is now packaging for players
-> (`python3 build-flatpak.py`); the development loop is the local build
-> (`python3 tests/build_local.py` + `python3 tests/smoke.py`, §31–§32). The
+> (`python3 build.py`); the development loop is the local build
+> (`python3 tools/build_local.py` + `python3 tools/smoke.py`, §31–§32). The
 > zig/`.work` recipe below is kept for reference; the paths and helper scripts
 > are gone.
 
@@ -166,7 +166,7 @@ used zig or the host `cc` (§1.2, historical); that path was removed in §31.
 sh /tmp/opencode/build.sh avs.c config.c patches.c …   # natives + link
 sh /tmp/opencode/gen_build.sh                          # 85 generated files
 # regenerate the C from the exe (seeds are read from recomp/seeds.txt)
-PYTHONPATH=../.work/pylib python3 tools/recomp/recomp.py \
+PYTHONPATH=../.work/pylib python3 tools/recomp.py \
     --exe ../.work/oto/otomedius.exe --out ../.work/gen --chunk 60
 # run headless
 cd ../.work/oto && ../obj/otomedius-recomp .
@@ -180,7 +180,7 @@ cd ../.work/oto && ../obj/otomedius-recomp .
 
 ### 1.3 Build pipeline
 
-`build-flatpak.py` (distro-agnostic: it needs `flatpak` and
+`build.py` (distro-agnostic: it needs `flatpak` and
 `flatpak-builder`, installs nothing on the host, and on Fedora Atomic prints
 the toolbox recipe; elsewhere it prints `dnf`/`apt`/`pacman`/`zypper`/`apk`/
 `xbps` hints when they are missing):
@@ -193,7 +193,7 @@ the toolbox recipe; elsewhere it prints `dnf`/`apt`/`pacman`/`zypper`/`apk`/
 2. Installs runtime + SDK 26.08 (user remotes first, then system, then Flathub).
 3. Downloads the capstone wheel (sha256-checked).
 4. `flatpak-builder --user --force-clean --disable-rofiles-fuse --repo=repo
-   build-dir io.github.nicobm.OtomediusRecomp.json`, then installs from the
+   build-dir io.github.nicobm.OtomediusRecomp.yml`, then installs from the
    `otomedius-local` remote (left disabled).
 
 Manifest module `otomedius-recomp`: the `build-commands` are plain Python
@@ -203,7 +203,7 @@ calls, so the manifest contains no shell. `tools/build_game.py` recompiles
 `out/otomedius-recomp`; `tools/install_app.py` copies the binary, the launcher,
 the game data, the desktop/metainfo/icon and the VERSION/hash files into
 `/app`. The same builder takes `--game/--gen/--obj/--bin` for
-`tests/build_local.py`, the fast test build outside the sandbox (§31):
+`tools/build_local.py`, the fast test build outside the sandbox (§31):
 
 ```
 python3 tools/build_game.py
@@ -220,11 +220,11 @@ Game data → `/app/share/otomedius-recomp/game/`; the launcher
 ```
 otomedius-recomp/
 ├── README.md  FLATPAK.md  LICENSE (MIT © 2026 nicobm)  VERSION (0.1.0)
-├── build-flatpak.py                      # packaging for players: flatpak-builder + install
+├── build.py                      # packaging for players: flatpak-builder + install
 ├── tools/build_game.py                   # sandbox build: recompile, compile, link
 ├── tools/install_app.py                  # sandbox install: /app tree, no shell
 ├── tools/find_game.py                    # dump search + SHA-256 check + normalized game.zip
-├── io.github.nicobm.OtomediusRecomp.json # Flatpak manifest (python-capstone, sdl3, otomedius-recomp)
+├── io.github.nicobm.OtomediusRecomp.yml # Flatpak manifest (python-capstone, sdl3, otomedius-recomp)
 ├── flatpak/                              # launcher, .desktop, .svg, .metainfo.xml, wheels/
 ├── native/                               # the Linux system layer (27 files, ~17k lines)
 │   ├── main.c            boot, fault handler, watchdog, x86_thread_begin, ExitThread longjmp
@@ -249,12 +249,12 @@ otomedius-recomp/
 │   ├── render.c          software rasteriser, frame stats, PPM dump, renderer self-test
 │   ├── font.c / font.h   FreeType GDI backend (metrics, ABC, GGO_NATIVE outlines)
 │   └── platform.h/_sdl.c SDL3 window, events, input, framebuffer upload, audio stream
-├── tools/recomp/         pe.py (own PE parser), xdis.py (discovery), emit.py (x86→C), recomp.py
+├── tools/         pe.py (own PE parser), xdis.py (discovery), emit.py (x86→C), recomp.py
 ├── recomp/exe.sha256     c55796ad1f2d6ea9bd0fb0d33ed6b6eb6463d0e3ad8f2e1d7c4608ca9dfcf112
 ├── recomp/seeds.txt      NEW: 7 manual entry points the discovery misses
-├── tests/build_local.py  fast test build outside the Flatpak -> out/dev/
-├── tests/smoke.py        headless gate (local build by default; Flatpak opt-in)
-├── tests/platform_null.c headless backend
+├── tools/build_local.py  fast test build outside the Flatpak -> out/dev/
+├── tools/smoke.py        headless gate (local build by default; Flatpak opt-in)
+├── tests/platform_null.c (headless C stub, to be ported) headless backend
 └── docs/BOOKLET.md      this file
 ```
 
@@ -3136,7 +3136,7 @@ Atomic users prepare a toolbox themselves and run the script inside it.
 
 | File | Change |
 |---|---|
-| `io.github.nicobm.OtomediusRecomp.json` | removed `--socket=fallback-x11` |
+| `io.github.nicobm.OtomediusRecomp.yml` | removed `--socket=fallback-x11` |
 | `flatpak/otomedius-recomp-launch` | `SDL_VIDEODRIVER=wayland` |
 | `native/platform_sdl.c` | VM detection + Vulkan/OpenGL selection + fallback |
 | `build-game-flatpak.sh` | removed Toolbx automation and host installs |
@@ -3720,7 +3720,7 @@ returns a real object), so the next step is to find which loader fills
 
 ```sh
 # build and install the Flatpak (the only build)
-python3 build-flatpak.py
+python3 build.py
 
 APP=io.github.nicobm.OtomediusRecomp
 
@@ -3750,12 +3750,12 @@ Freedesktop SDK.
 | Before | Now |
 |---|---|
 | `build-game-native.sh` (host `cc`, dependency report, sudo installs) | **removed** |
-| `build-game-flatpak.sh` (POSIX sh) | `build-flatpak.py` |
+| `build-game-flatpak.sh` (POSIX sh) | `build.py` |
 | `flatpak/otomedius-recomp-launch` (POSIX sh) | `flatpak/otomedius-recomp-launch.py` |
 | `tests/smoke.sh` | `tests/smoke.py` |
 | manifest `build-commands` (`mkdir`/`install -D`/`cp -a`, `find ... \| xargs ... sh -c`, `$(cat ...)`) | `python3 tools/build_game.py` + `python3 tools/install_app.py` |
 
-* `build-flatpak.py` is the host entry point: dump search and SHA-256 check
+* `build.py` is the host entry point: dump search and SHA-256 check
   through `tools/find_game.py`, runtime + SDK 26.08, capstone wheel
   downloaded with `urllib` (no `curl`/`wget`), `flatpak-builder`, then install
   through the local `otomedius-local` remote. `--deps` reports only `flatpak`,
@@ -3782,7 +3782,7 @@ Freedesktop SDK.
 ### 30.2 Verification
 
 ```
-python3 build-flatpak.py            # rc 0
+python3 build.py            # rc 0
   SDL3 3.4.20 rebuilt in the SDK
   [recomp] 5022 functions, 42 C files, 95.7%
   native/ 21 files + generated rc_*.c compiled, linked
@@ -3795,7 +3795,7 @@ python3 tests/smoke.py              # 4700 presents, dummy audio, offscreen
 
 The last two edits (the `popen` removal and `tools/install_app.py` with the
 new `build-commands`) were compile-checked only: the full rebuild after them
-was stopped on request, so re-run `build-flatpak.py` and the full smoke before
+was stopped on request, so re-run `build.py` and the full smoke before
 treating them as gated.
 
 ### 30.3 Leftovers
@@ -3835,7 +3835,7 @@ Python way to test the game outside the sandbox.
   gate is one command (`OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
   OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tests/smoke.py`); the frame cap is not
   set when the run stops by game state.
-* The release build is unchanged: `python3 build-flatpak.py`. `out/dev/` is
+* The release build is unchanged: `python3 build.py`. `out/dev/` is
   inside the ignored `out/`.
 
 ### 31.3 Verification
@@ -3870,7 +3870,7 @@ leaves the Flatpak as an optional packaging check.
 
 ### 32.1 Decision
 
-The Flatpak exists for a user who wants to play: `python3 build-flatpak.py`
+The Flatpak exists for a user who wants to play: `python3 build.py`
 packages the app and installs it. It is **not** the development or test loop.
 Iteration and the smoke gate run a local binary built with the host toolchain.
 
@@ -3890,7 +3890,7 @@ Iteration and the smoke gate run a local binary built with the host toolchain.
   ```
 
 * README, FLATPAK.md, AGENTS.md, the handover, AGENTIC and both skills were
-  reoriented: local build + smoke for development, `build-flatpak.py` for
+  reoriented: local build + smoke for development, `build.py` for
   players (and only when validating a package). §31.4's "the closing gate is
   the installed Flatpak" is superseded: the gate is the local smoke; the
   packaged app is an optional packaging check.

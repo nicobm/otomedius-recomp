@@ -1,6 +1,7 @@
 # Otomedius (Arcade) — next-session prompt
 
-Paste this file as the first message. Canonical log: `docs/BOOKLET.md` (read
+Paste this file as the first message. Project rules: `docs/AGENTS.md` (it is no
+longer at the repository root). Canonical log: `docs/BOOKLET.md` (read
 the index, then §0, §16 and the latest session §32). Repo:
 `~/Proyectos/otomedius-recomp`, branch `master`.
 
@@ -18,7 +19,7 @@ the index, then §0, §16 and the latest session §32). Repo:
   invents a function at `0x41756E` from an ASCII dword in `.rdata`. Use it to
   skip the ~60 s intro in short runs. Translation is 4 879 functions /
   379 363 instructions / 95.16 %.
-- `tests/smoke.py` (dummy audio) on the local build and on the installed
+- `tools/smoke.py` (dummy audio) on the local build and on the installed
   Flatpak: **PASS** 4700 presents (`DEMO state=5`, `mask220=00000000`); the
   no-render gate also passes after the §33 recompiler change.
 - **Reaches Stage 01** (§29): with `OTOMEDIUS_EMPTY_ROOT=1` and the cabinet
@@ -33,7 +34,21 @@ the index, then §0, §16 and the latest session §32). Repo:
   `rand() & 0xF000`, §4.17); long warning text.
 - Fixed and gated this session: `fstp st(i)` (§28.4) — the fast state gate
   passes and the build with it is the installed Flatpak.
-  `native/x86rt.c` only, no `rc_*.c` regeneration.
+  `tools/legacy_c/x86rt.c` only, no `rc_*.c` regeneration.
+- **New strategic target (user decision): recompile 100 % to Rust, memory-safe.**
+  Migrate one self-contained module at a time behind `extern "C"`, keep
+  `tools/smoke.py` green, **delete the ported C file** once its Rust replacement
+  passes. Final tree: no C source; Python only for build/tooling/tests
+  (`tools/build_game.py` stays Python). `README.md` and `AGENTS.md` state this;
+  Rust lives in root-level `src/` with a root `Cargo.toml`, linked as a
+  `staticlib` by `tools/build_game.py`.
+- Current session added `0x41E790` to `recomp/seeds.txt`: the start → card-entry
+  path used to abort with "no recompiled code at 0041e790" before `CEntranceMan`
+  (the mode-select menu) could be created. Verify whether the menu now opens.
+- Rust migration: `tools/recomp.py --lang rust` emits a full Rust crate for the
+  4 884 generated functions + 73 756-entry table and `cargo check` passes with
+  0 errors. Next: link it against the runtime and port `tools/legacy_c/*.c`
+  into `src/`; the C ported so far is only `card.c` (already deleted).
 - Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled
@@ -46,27 +61,27 @@ the index, then §0, §16 and the latest session §32). Repo:
 Development loop, outside the sandbox:
 
 ```sh
-python3 tests/build_local.py ["/path/to/dump"]   # -> out/dev/otomedius-recomp
-python3 tests/smoke.py                           # runs that binary
+python3 tools/build_local.py ["/path/to/dump"]   # -> out/dev/otomedius-recomp
+python3 tools/smoke.py                           # runs that binary
 ```
 
-`tests/build_local.py` finds the dump (or extracts it to `out/game`), checks the
+`tools/build_local.py` finds the dump (or extracts it to `out/game`), checks the
 host `cc`/pkg-config/SDL3/FreeType/capstone and rebuilds the whole tree (~5k
 functions, about a minute). Do not use `flatpak-builder` for iteration.
 
 Packaging for players (only when validating a package or when the user asks):
 
 ```sh
-python3 build-flatpak.py ["/path/to/dump"]
+python3 build.py ["/path/to/dump"]
 flatpak run io.github.nicobm.OtomediusRecomp
 ```
 
 It checks the dump hash, installs the runtime/SDK when missing, downloads the
 pinned capstone wheel into `flatpak/wheels/`, compiles inside the SDK (the
 manifest calls `tools/build_game.py` + `tools/install_app.py`) and installs
-through the local `otomedius-local` remote. `python3 build-flatpak.py --deps`
+through the local `otomedius-local` remote. `python3 build.py --deps`
 reports the host packages. The optional package check is
-`OTOMEDIUS_SMOKE_TARGET=flatpak python3 tests/smoke.py`.
+`OTOMEDIUS_SMOKE_TARGET=flatpak python3 tools/smoke.py`.
 
 Always `SDL_AUDIODRIVER=dummy` (the smoke sets it), one short hypothesis per
 run; grep the log.
@@ -82,7 +97,7 @@ run; grep the log.
   the repository. Report exit code, size and at most ~5 grepped lines.
   Intermediate runs use `OTOMEDIUS_SMOKE_FRAMES=1200` or the no-render state
   gate `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
-  OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tests/smoke.py`; the full 4700 only
+  OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tools/smoke.py`; the full 4700 only
   when closing. Every huge log printed once is re-sent on every later turn.
 - No commit/push without `TERMINAR` or explicit user permission.
 

@@ -2,13 +2,13 @@
 """Build a local copy of the game for tests, outside the Flatpak.
 
 This is a development helper, not the project build: the release artifact is
-still the Flatpak (`python3 build-flatpak.py`).  It compiles the same sources
-with the host toolchain into `out/dev/`, so `tests/smoke.py` can run the
+still the Flatpak (`python3 build.py`).  It compiles the same sources
+with the host toolchain into `out/dev/`, so `tools/smoke.py` can run the
 binary directly without reinstalling the app.
 
-    python3 tests/build_local.py ["/path/to/dump"]
+    python3 tools/build_local.py ["/path/to/dump"]
     OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
-        python3 tests/smoke.py
+        python3 tools/smoke.py
 
 The host needs `cc`, `pkg-config`, the SDL3 and FreeType development files and
 the capstone Python module; the script prints the package-manager command when
@@ -190,7 +190,7 @@ def main(argv):
     say('  "%s" "%s"' % (BIN, game))
     say("Test it outside the Flatpak:")
     say(
-        '  OTOMEDIUS_BIN="%s" OTOMEDIUS_DIR="%s" python3 tests/smoke.py'
+        '  OTOMEDIUS_BIN="%s" OTOMEDIUS_DIR="%s" python3 tools/smoke.py'
         % (BIN, game)
     )
 

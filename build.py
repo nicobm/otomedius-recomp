@@ -9,9 +9,9 @@ package-manager command for the detected distribution and exits.  On Fedora
 Atomic, where `flatpak-builder` cannot be layered with dnf, run the script
 inside a toolbox/container you prepared yourself.
 
-    python3 build-flatpak.py [--debug] "/path/to/your/game/dump.zip"
-    python3 build-flatpak.py [--debug] /path/to/dump.rar
-    python3 build-flatpak.py [--debug]
+    python3 build.py [--debug] "/path/to/your/game/dump.zip"
+    python3 build.py [--debug] /path/to/dump.rar
+    python3 build.py [--debug]
 
 With no path it searches the XDG Downloads and Documents folders.  The dump
 may be a .zip, .rar, .7z or an extracted folder: the script looks inside it
@@ -52,9 +52,10 @@ ROOT = Path(__file__).resolve().parent
 APP_ID = "io.github.nicobm.OtomediusRecomp"
 DEBUG_ID = APP_ID + ".Debug"
 LOCAL_REMOTE = "otomedius-local"
-MANIFEST = APP_ID + ".json"
+MANIFEST = APP_ID + ".yml"
 RUNTIME_REF = "org.freedesktop.Platform//26.08"
 SDK_REF = "org.freedesktop.Sdk//26.08"
+RUST_SDK_REF = "org.freedesktop.Sdk.Extension.rust-stable//26.08"
 WHEELS = ROOT / "flatpak" / "wheels"
 CAPSTONE = "capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
 CAPSTONE_SHA256 = "273fd8d747d2e35c88f91450be51a603ecfaafb00d96d9f315dcb8689c86193e"
@@ -197,52 +198,73 @@ def flatpak_has_remote(scope, name):
     return name in (line.strip() for line in output.splitlines())
 
 
+def flathub_system_enabled():
+    """True when flathub exists in the system installation and is enabled."""
+    output = capture(["flatpak", "remotes", "--system", "--columns=name,options"])
+    if output is None:
+        return False
+    for line in output.splitlines():
+        fields = line.split()
+        if fields and fields[0] == "flathub":
+            return "disabled" not in fields[1:]
+    return False
+
+
+def ensure_flathub_system():
+    """Make the system Flathub remote usable, asking for admin via pkexec.
+
+    `pkexec` raises the GNOME polkit password dialog; no password is ever read
+    or stored by this script.  The user installation is deliberately never
+    touched: the SDK extensions must be visible to flatpak-builder's system
+    SDK.
+    """
+    if flathub_system_enabled():
+        return True
+
+    if not flatpak_has_remote("--system", "flathub"):
+        say("Adding flathub to the system installation (admin dialog)...")
+        added = run(
+            ["pkexec", "flatpak", "remote-add", "--if-not-exists", "flathub",
+             "https://flathub.org/repo/flathub.flatpakrepo"],
+            check=False,
+        ).returncode == 0
+        if not added:
+            print("error: pkexec could not add the system flathub remote", file=sys.stderr)
+            return False
+    else:
+        say("Enabling the disabled system flathub remote (admin dialog)...")
+        enabled = run(
+            ["pkexec", "flatpak", "remote-modify", "--enable", "flathub"],
+            check=False,
+        ).returncode == 0
+        if not enabled:
+            print("error: pkexec could not enable the system flathub remote", file=sys.stderr)
+            return False
+
+    if not flathub_system_enabled():
+        print("error: the system flathub remote is still unavailable", file=sys.stderr)
+        return False
+    return True
+
+
 def install_flatpak_ref(ref):
     if flatpak_ref_installed(ref):
         return True
 
-    # Prefer the user installation: it needs no root and is the same
-    # installation flatpak-builder --user uses.
-    for remote in FLATPAK_REMOTES:
-        if flatpak_has_remote("--user", remote):
-            say("Installing %s from %s (user)..." % (ref, remote))
-            if run(["flatpak", "install", "-y", "--user", remote, ref], check=False).returncode == 0:
-                if flatpak_ref_installed(ref):
-                    return True
-
-    # Fedora normally configures its remotes system-wide, and --user cannot
-    # use a system remote.  Try the system installation next.
-    for remote in FLATPAK_REMOTES:
-        if flatpak_has_remote("--system", remote):
-            say("Installing %s from %s (system)..." % (ref, remote))
-            if run(["flatpak", "install", "-y", remote, ref], check=False).returncode == 0:
-                if flatpak_ref_installed(ref):
-                    return True
-
-    # Last resort: add Flathub as a user remote and install there.
-    if not flatpak_has_remote("--user", "flathub"):
-        say("Adding the Flathub remote (user)...")
-        added = run(
-            [
-                "flatpak",
-                "remote-add",
-                "--if-not-exists",
-                "--user",
-                "flathub",
-                "https://flathub.org/repo/flathub.flatpakrepo",
-            ],
-            check=False,
-        ).returncode == 0
-        if added:
-            say("Installing %s from flathub (user)..." % ref)
-            if run(["flatpak", "install", "-y", "--user", "flathub", ref], check=False).returncode == 0:
-                if flatpak_ref_installed(ref):
-                    return True
+    # Flathub in the system installation is the only source for runtimes and
+    # SDK extensions.  If it is missing or disabled, pkexec asks for the admin
+    # password through the GNOME dialog; the user installation is never used.
+    if not ensure_flathub_system():
+        return False
+    say("Installing %s from flathub (system)..." % ref)
+    if run(["flatpak", "install", "-y", "--system", "flathub", ref], check=False).returncode == 0:
+        if flatpak_ref_installed(ref):
+            return True
 
     print("error: could not install %s" % ref, file=sys.stderr)
     print("  install it manually with:", file=sys.stderr)
-    print("    flatpak install -y flathub %s %s" % (RUNTIME_REF, SDK_REF), file=sys.stderr)
-    print("  (or add Flathub to your user installation and use --user)", file=sys.stderr)
+    print("    flatpak install -y flathub %s %s %s"
+          % (RUNTIME_REF, SDK_REF, RUST_SDK_REF), file=sys.stderr)
     return False
 
 
@@ -487,14 +509,11 @@ def main(argv):
     #    the executable hash inside zip/rar/7z dumps and writes game.zip.
     game_zip(" ".join(args.dump) if args.dump else "")
 
-    # 3. The Freedesktop runtime and SDK required by the manifest.  Install
-    #    them if they are missing: use existing user remotes first, then system
-    #    remotes (Fedora usually configures its remotes system-wide), and add
-    #    Flathub as a user remote only as a last resort.
-    if not install_flatpak_ref(RUNTIME_REF):
-        raise SystemExit(1)
-    if not install_flatpak_ref(SDK_REF):
-        raise SystemExit(1)
+    # 3. The Freedesktop runtime, SDK and Rust extension required by the
+    #    manifest.  Always from flathub in the system installation.
+    for ref in (RUNTIME_REF, SDK_REF, RUST_SDK_REF):
+        if not install_flatpak_ref(ref):
+            raise SystemExit(1)
 
     # 4. Python build dependencies.  flatpak-builder needs them before it
     #    starts the build, and the build sandbox has no network: fetch the

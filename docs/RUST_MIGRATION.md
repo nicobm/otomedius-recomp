@@ -1,0 +1,97 @@
+# Rust migration plan
+
+Target: **100 % Rust, memory-safe**. Final tree has no C source; Python remains
+only for the recompiler, build scripts and tests. A ported C file is deleted
+once its Rust replacement passes `tools/smoke.py`.
+
+## Safety and architecture rules
+
+Conservative, safe Rust by default: in Rust code is safe *unless* it says
+`unsafe`, so the rule is "no `unsafe` without a concrete, verifiable need",
+not "write the word safe everywhere". Concretely:
+
+- **Layers.** Keep game/domain logic separate from I/O (files, SDL, sockets) and
+  from the emulated-machine runtime. Dependencies point inward: domain modules
+  must not reach for globals in the system layer.
+- **Types express invariants.** Prefer `Option<T>`/`Result<T, E>` over sentinel
+  values and over `unwrap()` on normal paths. Use newtypes (`GuestAddr`, card
+  ids, record indexes) for data with its own rules instead of passing raw
+  integers everywhere.
+- **Ownership before complexity.** Borrowing and references first; `Arc`,
+  `Mutex` and channels only where the emulated threads actually need shared
+  state.
+- **`unsafe` concentrated.** `src/abi.rs` is the only module that
+  may contain it. Every block documents the invariant it relies on (the 4 GiB
+  guest mapping is resident, the native import frame is live, etc.) and exposes
+  a safe wrapper. Modules that need no `unsafe` declare
+  `#![forbid(unsafe_code)]` at the top; do not put that attribute on the whole
+  crate while the bridge exists.
+- **Validate at the boundary.** Environment variables, card files and guest
+  addresses are parsed/checked on entry so the rest of the logic handles already
+  valid types.
+
+`unsafe` is not automatically wrong, but it moves the burden of proof onto us;
+keep the proof surface small.
+
+## Phase 0 — toolchain and C ABI (done)
+
+- Host (native testing): `sudo dnf install -y gcc pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone rust cargo`.
+- Flatpak packaging (`build.py`) installs `org.freedesktop.Sdk.Extension.rust-stable//26.08`
+  from flathub in the **system** installation, via a GNOME polkit dialog
+  (`pkexec`) if the remote is disabled; never from the user installation.
+- Root `Cargo.toml` declares `src/` as a `staticlib` crate linked by
+  `tools/build_game.py`. **`src/` contains only Rust**: no `.c` files, ever.
+  The old `native/` directory is gone; C sources not yet ported live only in
+  the temporary `tools/legacy_c/` staging area and are deleted as their Rust
+  replacements land in `src/`.
+- `tools/legacy_c/rust_abi.c` exports five helpers (`arg32`, `ret32`, `MEM`, game dir,
+  logger). All Rust `unsafe` lives in `src/abi.rs`.
+- First ported module: `tools/legacy_c/card.c` → `src/card.rs` (deleted afterwards), same
+  status codes and 0x6B8-byte record layout).
+
+## Phase 1 — port the system layer, one file at a time
+
+Order: smallest/least entangled first, always delete the C file after smoke.
+
+1. `card.c` ✅
+2. `config.c`, `memory.c`, `win32_user32.c`
+3. `avs.c` (input/touch/coins), `imports.c`, `patches.c`
+4. `d3d9*.c`, `d3dx9.c`, `render.c`, `xmodel.c`, `font.c`, `dsound.c`,
+   `movie.c`, `dshow.c`, `win32_kernel32.c`, `win32_misc.c`, `main.c`
+
+Each module gets a Rust file with the same exported symbol names while C
+callers remain. `RUST_PORTED_C` in `tools/build_game.py` lists files excluded
+from the C compile; remove an entry when the C file is deleted.
+
+## Phase 2 — Rust backend for the generated functions (done)
+
+`python3 tools/recomp.py --lang rust --out <dir>` emits a complete Rust crate
+for the 4 884 functions and the 73 756-entry dispatch table. `cargo check` on
+that crate passes with **0 errors**. The IR cache (`out/ir-cache.pkl`) makes
+emitter iterations take ~28 s instead of ~95 s.
+
+Do **not** hand-transcribe 4 884 functions. The recompiler already has a
+language-independent IR (`xdis.Program`, `emit.Func`/`Block`). Add
+`tools/rust_emit.py`:
+
+- Same blocks and continuation ids as the C emitter.
+- A function becomes a `loop { match block { n => { ...; block = m; continue; } } }`;
+  `goto L_x` becomes a block assignment, `cpu->eip = ...; return;` stays a native
+  return through the dispatcher.
+- Expressions need a Rust dialect: `cpu.eax`, `mem_u32(addr)`, `x as u32`,
+  `x86_add(cpu, ...)`. Implement it as a second implementation of
+  `Emitter.translate` (or a shared IR plus two renderers), not as regex over C.
+- The address table becomes a Rust `static` array of `(addr, fn, cont)`.
+
+Goal: a `recomp/gen-rs/` crate that compiles with the same smoke gate as the C
+one before switching the build over.
+
+## Phase 3 — runtime and final switch
+
+- Port `tools/legacy_c/x86rt.c` (dispatcher, x87 stack, SSE2, string ops) to
+  `src/x86rt.rs`; `GuestMem` replaces the raw `MEM` bridge and
+  bounds-checks guest addresses where the original game is known to be safe.
+- Remove `tools/legacy_c/rust_abi.c` and every remaining `.c` file, clear
+  `RUST_PORTED_C`, and make `tools/build_game.py` link only the Rust crate.
+- Keep `tools/smoke.py` and the frame counters as the only oracle. No smoke
+  weakening, ever.
