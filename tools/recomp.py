@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import memguard  # noqa: E402
 
 import emit            # noqa: E402
 import pe              # noqa: E402
@@ -44,13 +45,14 @@ def main(argv=None):
     ap.add_argument("--seed", action="append", default=[], metavar="ADDR",
                     help="extra entry point (hex), repeatable; needed for "
                          "functions only reached through a computed pointer")
-    ap.add_argument("--seeds-file", default="recomp/seeds.txt",
+    ap.add_argument("--seeds-file", default="tools/seeds.txt",
                     help="file with one extra entry point per line "
-                         "(default: recomp/seeds.txt, '#' comments allowed)")
+                         "(default: tools/seeds.txt, '#' comments allowed)")
     ap.add_argument("--lang", choices=("c", "rust"), default="c",
                     help="target language for the generated functions "
                          "(default: c; rust is the phase-2 backend)")
     args = ap.parse_args(argv)
+    memguard.start_monitor("recomp")
 
     t0 = time.time()
     with open(args.exe, "rb") as f:
@@ -74,6 +76,7 @@ def main(argv=None):
                     seeds.append(line)
     except OSError:
         pass
+    memguard.check("recomp: discovery")
     t = time.time()
     # Discovery costs ~50 s and does not depend on the emitter.  Cache the
     # resulting Program so iterating on the Rust/C renderer takes seconds.
@@ -127,6 +130,7 @@ def main(argv=None):
         os.remove(old)
     em = emit.Emitter(prog)
 
+    memguard.check("recomp: emit")
     funcs = [emit.Func(entry, prog) for entry in sorted(prog.funcs)]
     funcs = [f for f in funcs if f.addrs]
     # A body that ends without a terminator continues in the next function's
@@ -150,6 +154,7 @@ def main(argv=None):
         print("[recomp] %d functions, %d Rust files, %d table entries, covered %.1f%%"
               % (len(funcs), nfiles, ntable, 100.0 * covered / total))
         print("[recomp] done in %.1fs" % (time.time() - t0))
+        memguard.stop_monitor()
         return
 
     table = {}
@@ -215,6 +220,7 @@ def main(argv=None):
         print("[recomp] unhandled mnemonics: %s"
               % ", ".join("%s(%d)" % kv for kv in unknown[:12]))
     print("[recomp] done in %.1fs" % (time.time() - t0))
+    memguard.stop_monitor()
 
 
 if __name__ == "__main__":

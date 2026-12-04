@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the recompiled game from the dump with a C toolchain.
 
-The Flatpak manifest calls this with the sandbox defaults (`data/`, `recomp/`,
+The Flatpak manifest calls this with the sandbox defaults (`data/`, `out/gen`,
 `out/`).  `tools/build_local.py` calls it with `--game/--gen/--obj/--bin` to
 produce the fast test binary outside the sandbox; that is the only other user,
 and it never writes into the Flatpak build tree.
@@ -15,17 +15,19 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import memguard
+
 ROOT = Path(__file__).resolve().parent.parent
 GAME = ROOT / "data"
-GEN = ROOT / "recomp" / "gen"
+GEN = ROOT / "out" / "gen"
 OBJ = ROOT / "out" / "obj"
 BIN = ROOT / "out" / "otomedius-recomp"
-SHA256_FILE = ROOT / "recomp" / "exe.sha256"
+SHA256_FILE = ROOT / "tools" / "exe.sha256"
 RECOMP = ROOT / "tools" / "recomp.py"
 RUST_MANIFEST = ROOT / "Cargo.toml"
 # C files excluded from the C compile because a Rust module replaces them.
 # Entries are removed together with the C file once the smoke gate passes.
-RUST_PORTED_C = set()
+RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c"}
 
 
 def say(*parts):
@@ -137,6 +139,8 @@ def compile_sources(sources, what, cflags, jobs, obj):
 
 
 def build(game, gen, obj, binary):
+    memguard.start_monitor("build_game")
+    rust_game = os.environ.get("OTOMEDIUS_RUST_GAME") == "1"
     jobs = os.cpu_count() or 4
     shutil.rmtree(obj, ignore_errors=True)
     obj.mkdir(parents=True)
@@ -154,20 +158,44 @@ def build(game, gen, obj, binary):
         if path.name not in RUST_PORTED_C
     ]
     compile_sources(legacy_sources, "tools/legacy_c/", cflags, jobs, obj)
-    compile_sources(sorted(gen.rglob("rc_*.c")), "the recompiled game", cflags, jobs, obj)
+
+    extra_libs = []
+    if rust_game:
+        # Transitional mode: the generated functions come from Rust instead of
+        # rc_*.c.  Both static libraries and the C objects are in one link
+        # group so their cross-references resolve in any order.
+        gen_rs = gen.parent / "gen-rs"
+        say("Generating Rust game code -> %s ..." % gen_rs)
+        run([sys.executable, str(RECOMP), "--exe", str(game / "otomedius.exe"),
+             "--out", str(gen_rs), "--lang", "rust",
+             "--expect-sha256", expected_sha256()])
+        target = obj / "rust-gen-target"
+        # One cargo job keeps the peak RSS low; memguard warns on any swap.
+        cargo_env = {
+            **os.environ,
+            "CARGO_TARGET_DIR": str(target),
+            "CARGO_BUILD_JOBS": "1",
+        }
+        run(["cargo", "build", "--release", "--manifest-path", str(gen_rs / "Cargo.toml")],
+            env=cargo_env)
+        extra_libs.append(str(target / "release" / "libotomedius_gen.a"))
+    else:
+        compile_sources(sorted(gen.rglob("rc_*.c")), "the recompiled game", cflags, jobs, obj)
     rust_lib = build_rust(obj)
 
     binary.parent.mkdir(parents=True, exist_ok=True)
     say("Linking %s ..." % binary)
     objects = sorted(str(path) for path in obj.glob("*.o"))
-    run(["cc", "-O2", "-o", str(binary), *objects, str(rust_lib),
-         "-lm", "-lpthread", "-ldl", *libs])
+    archives = [*objects, str(rust_lib), *extra_libs]
+    run(["cc", "-O2", "-o", str(binary), "-Wl,--start-group", *archives,
+         "-Wl,--end-group", "-lm", "-lpthread", "-ldl", *libs])
+    memguard.stop_monitor()
 
 
 def main(argv):
     parser = argparse.ArgumentParser(description="Build the recompiled Otomedius game.")
     parser.add_argument("--game", type=Path, default=GAME, help="dump directory with otomedius.exe (default: data/)")
-    parser.add_argument("--gen", type=Path, default=GEN, help="generated C directory (default: recomp/gen)")
+    parser.add_argument("--gen", type=Path, default=GEN, help="generated code directory (default: out/gen)")
     parser.add_argument("--obj", type=Path, default=OBJ, help="object directory (default: out/obj)")
     parser.add_argument("--bin", type=Path, default=BIN, help="output binary (default: out/otomedius-recomp)")
     args = parser.parse_args(argv)

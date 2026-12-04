@@ -15,7 +15,7 @@ inside a toolbox/container you prepared yourself.
 
 With no path it searches the XDG Downloads and Documents folders.  The dump
 may be a .zip, .rar, .7z or an extracted folder: the script looks inside it
-for otomedius.exe, checks its SHA-256 against recomp/exe.sha256 and writes a
+for otomedius.exe, checks its SHA-256 against tools/exe.sha256 and writes a
 normalized game.zip for the manifest.  A path with spaces may be passed
 unquoted: the words are joined again.
 
@@ -337,7 +337,7 @@ def game_zip(dump):
         sys.executable,
         str(ROOT / "tools" / "find_game.py"),
         "--sha256-file",
-        str(ROOT / "recomp" / "exe.sha256"),
+        str(ROOT / "tools" / "exe.sha256"),
         "--output",
         str(ROOT / "game.zip"),
     ]

@@ -23,13 +23,15 @@ import sys
 import zipfile
 from pathlib import Path
 
+import memguard
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
 DEV = OUT / "dev"
 GEN = DEV / "gen"
 OBJ = DEV / "obj"
 BIN = DEV / "otomedius-recomp"
-SHA256_FILE = ROOT / "recomp" / "exe.sha256"
+SHA256_FILE = ROOT / "tools" / "exe.sha256"
 FIND_GAME = ROOT / "tools" / "find_game.py"
 BUILD = ROOT / "tools" / "build_game.py"
 
@@ -116,17 +118,48 @@ def check_toolchain():
         raise SystemExit(1)
 
 
+def link_game_dir(target):
+    """Expose the tmpfs-staged game as out/game for smoke.py and the app."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    link = OUT / "game"
+    if link.is_symlink() and link.resolve() == target:
+        return
+    if link.is_symlink():
+        link.unlink()
+    elif link.exists():
+        shutil.rmtree(link)
+    link.symlink_to(target, target_is_directory=True)
+
+
 def locate_game(input_path):
     if input_path and Path(input_path).is_dir() and (Path(input_path) / "otomedius.exe").is_file():
         return Path(input_path).resolve()
     if input_path and Path(input_path).is_file() and Path(input_path).name == "otomedius.exe":
         return Path(input_path).resolve().parent
 
-    reusable = OUT / "game"
-    game_zip = OUT / "game.zip"
+    # Stage the dump and its extracted files in tmpfs so builds do not write
+    # ~1 GB to disk.  Fall back to out/ when /dev/shm is too small; the user can
+    # override the location with OTOMEDIUS_STAGE=0 (disk) or a custom path.
+    stage_env = os.environ.get("OTOMEDIUS_STAGE")
+    staged = stage_env != "0"
+    if staged:
+        stage_root = Path(stage_env) if stage_env else Path("/dev/shm/otomedius-recomp")
+        try:
+            stage_root.mkdir(parents=True, exist_ok=True)
+            staged = shutil.disk_usage(stage_root).free > 1_500_000_000
+        except OSError:
+            staged = False
+    else:
+        stage_root = OUT
+    root = stage_root if staged else OUT
+
+    reusable = root / "game"
+    game_zip = root / "game.zip"
     exe = reusable / "otomedius.exe"
     if not input_path and exe.is_file() and (reusable / "Data").is_dir():
         if not game_zip.is_file() or exe.stat().st_mtime >= game_zip.stat().st_mtime:
+            if staged:
+                link_game_dir(reusable)
             return reusable
 
     OUT.mkdir(parents=True, exist_ok=True)
@@ -137,7 +170,7 @@ def locate_game(input_path):
     if result.returncode != 0:
         raise SystemExit(1)
 
-    game_dir = OUT / "game"
+    game_dir = root / "game"
     exe = game_dir / "otomedius.exe"
     if not exe.is_file() or game_zip.stat().st_mtime > exe.stat().st_mtime:
         say("Extracting %s -> %s ..." % (game_zip, game_dir))
@@ -145,6 +178,8 @@ def locate_game(input_path):
         game_dir.mkdir(parents=True)
         with zipfile.ZipFile(game_zip) as archive:
             archive.extractall(game_dir)
+    if staged:
+        link_game_dir(game_dir)
     return game_dir
 
 
@@ -160,6 +195,7 @@ def main(argv):
     args = parser.parse_args(argv)
 
     os.chdir(ROOT)
+    memguard.start_monitor("build_local")
     input_path = " ".join(args.dump) if args.dump else os.environ.get("OTOMEDIUS_DIR", "")
 
     check_toolchain()
@@ -187,6 +223,7 @@ def main(argv):
 
     say("")
     say("Run it directly:")
+    memguard.stop_monitor()
     say('  "%s" "%s"' % (BIN, game))
     say("Test it outside the Flatpak:")
     say(

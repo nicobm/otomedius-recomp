@@ -14,6 +14,7 @@ import os
 import re
 
 import emit
+import xdis
 
 RUST_TYPE = {
     "void": "()",
@@ -366,6 +367,17 @@ class RustEmitter:
                     rust = convert_line(line, blocks)
                     if rust is not None:
                         self.out.append("        " + rust)
+            # C falls through into the next labelled block by source order;
+            # the structured Rust loop needs that transition made explicit.
+            if blk.insns:
+                last = blk.insns[-1][1]
+                if last.mnemonic not in ("call", "jmp", "ret", "retf", "iret",
+                                         "iretd", "hlt", "ud2") and last.mnemonic not in xdis.COND_JUMPS:
+                    nxt = last.addr + last.size
+                    if nxt in blocks:
+                        self.out.append("        { block = %d; continue 'blocks; }" % blocks[nxt])
+                    else:
+                        self.out.append("        cpu.eip = 0x%xu32; return;" % nxt)
             self.out.append("      }")
         self.out.append("      _ => unreachable!(),")
         self.out.append("    }")
@@ -383,6 +395,11 @@ use std::ptr;
 
 pub const X86_RET_SENTINEL: u32 = 0xFFFFFFF1;
 
+// C `long double` is 16-byte aligned; Rust [u8;16] is not. Mirror it so every
+// field after `st` (tag, fpu, teb, ...) lands at the same offset as cpu_t.
+#[repr(C, align(16))]
+pub struct F80(pub [u8; 16]);
+
 #[repr(C, align(16))]
 pub struct Cpu {
     pub eax: u32, pub ecx: u32, pub edx: u32, pub ebx: u32,
@@ -391,7 +408,7 @@ pub struct Cpu {
     pub cf: u8, pub pf: u8, pub af: u8, pub zf: u8, pub sf: u8, pub of: u8, pub df: u8,
     pub cont: u16, pub seg: [u16; 6],
     pub xmm: [[u64; 2]; 8], pub mxcsr: u32,
-    pub st: [[u8; 16]; 8], pub tag: [u8; 8], pub top: i8,
+    pub st: [F80; 8], pub tag: [u8; 8], pub top: i8,
     pub fpu_cw: u16, pub fpu_sw: u16, pub fpu_cc: u16,
     pub entry_esp: u32, pub esp_check: u8, pub teb: u32, pub gs_base: u32,
     pub host: *mut c_void,
@@ -445,7 +462,16 @@ def write_all(prog, funcs, out, chunk=120, header="tools/legacy_c/x86rt.h"):
     for ret, name, params in protos:
         if name not in unique or len(params) > len(unique[name][2]):
             unique[name] = (ret, name, params)
+    inline = {
+        "x86_adc", "x86_add", "x86_and", "x86_bt", "x86_bts", "x86_cmp",
+        "x86_dec", "x86_imul2", "x86_inc", "x86_jump", "x86_neg", "x86_or",
+        "x86_peek32", "x86_push32", "x86_r8", "x86_r8_set", "x86_rcr",
+        "x86_ret_from", "x86_rol", "x86_ror", "x86_sar", "x86_sbb",
+        "x86_shl", "x86_shld", "x86_shr", "x86_shrd", "x86_signext",
+        "x86_sub", "x86_test", "x86_xor",
+    }
     decls = []
+    wrappers = []
     for ret, name, params in sorted(unique.values(), key=lambda p: p[1]):
         # C promotes u16 returns to int in expressions; declare them as u32 so
         # generated bitwise/arithmetic code type-checks without extra casts.
@@ -456,11 +482,20 @@ def write_all(prog, funcs, out, chunk=120, header="tools/legacy_c/x86rt.h"):
         args = ", ".join("%s: %s" % (n, "u32" if t in ("u8", "u16") else t)
                          for n, t in params)
         extern_name = "x86_pinsrw_raw" if name == "x86_pinsrw" else name
+        if name in inline:
+            extern_name = "oto_" + name
         decls.append("    pub fn %s(%s)%s;" % (extern_name, args, "" if ret == "()" else " -> " + ret))
+        if name in inline:
+            call = ", ".join(n for n, _t in params)
+            suffix = "" if ret == "()" else " -> " + ret
+            wrappers.append("pub unsafe fn %s(%s)%s { %s(%s) }"
+                            % (name, args, suffix, extern_name, call))
     with open(os.path.join(out, "runtime.rs"), "w") as fh:
         fh.write(RUNTIME_HEADER % "\n".join(decls))
+        for wrapper in wrappers:
+            fh.write(wrapper + "\n")
 
-    table = {}
+    table = {f.entry: (f.entry, 0) for f in funcs}
     modules = []
     for i in range(0, len(funcs), chunk):
         part = funcs[i:i + chunk]
@@ -486,12 +521,16 @@ def write_all(prog, funcs, out, chunk=120, header="tools/legacy_c/x86rt.h"):
             fh.write("mod %s;\n" % name)
         for name in modules:
             fh.write("pub use %s::*;\n" % name)
-        fh.write("\npub static X86_ENTRIES: &[(u32, u16, unsafe extern \"C\" fn())] = &[\n")
+        fh.write("\n#[repr(C)]\nstruct X86Entry {\n    addr: u32,\n    cont: u16,\n    func: Option<unsafe extern \"C\" fn()>,\n}\n")
+        fh.write("unsafe impl Sync for X86Entry {}\n")
+        fh.write("\n#[unsafe(no_mangle)]\npub static x86_entries: [X86Entry; %d] = [\n" % len(table))
         names = {f.entry: f.name for f in funcs}
         for addr in sorted(table):
             owner, cont = table[addr]
-            fh.write("  (0x%08xu32, %du16, %s),\n" % (addr, cont, names[owner]))
+            fh.write("  X86Entry { addr: 0x%08xu32, cont: %du16, func: Some(%s) },\n"
+                     % (addr, cont, names[owner]))
         fh.write("];\n")
+        fh.write("#[unsafe(no_mangle)]\npub static x86_entry_count: u32 = %d;\n" % len(table))
     with open(os.path.join(out, "Cargo.toml"), "w") as fh:
         fh.write('[package]\nname = "otomedius-gen"\nversion = "0.1.0"\nedition = "2021"\n\n')
         fh.write('[lib]\nname = "otomedius_gen"\npath = "lib.rs"\ncrate-type = ["staticlib"]\n')

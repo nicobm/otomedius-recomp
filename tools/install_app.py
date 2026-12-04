@@ -20,12 +20,11 @@ APP_ID = "io.github.nicobm.OtomediusRecomp"
 
 EXECUTABLES = (
     (ROOT / "out" / "otomedius-recomp", BIN / "otomedius-recomp", 0o755),
-    (ROOT / "flatpak" / "otomedius-recomp-launch.py", BIN / "otomedius-recomp-launch.py", 0o755),
 )
 
 DATA_FILES = (
     (ROOT / "VERSION", GAME_SHARE / "VERSION", 0o644),
-    (ROOT / "recomp" / "exe.sha256", GAME_SHARE / "exe.sha256", 0o644),
+    (ROOT / "tools" / "exe.sha256", GAME_SHARE / "exe.sha256", 0o644),
     (
         ROOT / "flatpak" / (APP_ID + ".desktop"),
         SHARE / "applications" / (APP_ID + ".desktop"),

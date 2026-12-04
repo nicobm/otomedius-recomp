@@ -10,5 +10,11 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod abi;
+mod avs;
 mod card;
+mod config;
 mod exports;
+mod imports;
+mod memory;
+mod sandbox;
+mod user32;

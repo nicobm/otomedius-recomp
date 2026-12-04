@@ -2,7 +2,7 @@
 
 Paste this file as the first message. Project rules: `docs/AGENTS.md` (it is no
 longer at the repository root). Canonical log: `docs/BOOKLET.md` (read
-the index, then §0, §16 and the latest session §32). Repo:
+the index, then §16 and the latest session §32). Repo:
 `~/Proyectos/otomedius-recomp`, branch `master`.
 
 ## State (verified 2026-12-01)
@@ -42,9 +42,28 @@ the index, then §0, §16 and the latest session §32). Repo:
   (`tools/build_game.py` stays Python). `README.md` and `AGENTS.md` state this;
   Rust lives in root-level `src/` with a root `Cargo.toml`, linked as a
   `staticlib` by `tools/build_game.py`.
-- Current session added `0x41E790` to `recomp/seeds.txt`: the start → card-entry
+- Current session added `0x41E790` to `tools/seeds.txt`: the start → card-entry
   path used to abort with "no recompiled code at 0041e790" before `CEntranceMan`
   (the mode-select menu) could be created. Verify whether the menu now opens.
+- Root `recomp/` is gone: `exe.sha256` and `seeds.txt` now live in `tools/`;
+  generated code goes to `out/gen`. The Flatpak manifest now runs the game
+  binary directly; sandbox setup moved to `src/sandbox.rs` and no launcher
+  exists (`flatpak/otomedius-recomp-launch.py` and `src/bin/launcher.rs` deleted).
+- Ported and deleted: `native/card.c` -> `src/card.rs`, and
+  `tools/legacy_c/memory.c` -> `src/memory.rs` (guest address space + PE loader),
+  and `tools/legacy_c/win32_user32.c` -> `src/user32.rs` (window/message queue
+  and the user32 import table), and `tools/legacy_c/config.c` -> `src/config.rs`
+  (ini table + async loader ring), and `tools/legacy_c/imports.c` -> `src/imports.rs`
+  (IAT binding + native thunks; 300 imports bound, 0 missing), and
+  `tools/legacy_c/avs.c` -> `src/avs.rs` (I/O board, touch panel, coins, BMS).
+  The variadic logger, mmap and CPU-register
+  helpers remain in `tools/legacy_c/rust_abi.c`. Ported C files are deleted in
+  the same change; old commits are the reference.
+- Pending verification: `OTOMEDIUS_RUST_GAME=1 python3 tools/build_local.py ...`
+  plus `tools/smoke.py` on a VM with more RAM. On the 6.9 GB VM it aborted via
+  `tools/memguard.py` (new swap +182 MB > 128 MB), even though the manually
+  linked Rust-generated binary already passed the smoke gate. Do not weaken
+  the guard; add RAM instead.
 - Rust migration: `tools/recomp.py --lang rust` emits a full Rust crate for the
   4 884 generated functions + 73 756-entry table and `cargo check` passes with
   0 errors. Next: link it against the runtime and port `tools/legacy_c/*.c`
@@ -65,7 +84,9 @@ python3 tools/build_local.py ["/path/to/dump"]   # -> out/dev/otomedius-recomp
 python3 tools/smoke.py                           # runs that binary
 ```
 
-`tools/build_local.py` finds the dump (or extracts it to `out/game`), checks the
+`tools/build_local.py` stages the dump and extracted files in RAM
+(`/dev/shm/otomedius-recomp`, symlinked as `out/game`) and only falls back to
+disk if tmpfs is full; do not change this. It finds the dump, checks the
 host `cc`/pkg-config/SDL3/FreeType/capstone and rebuilds the whole tree (~5k
 functions, about a minute). Do not use `flatpak-builder` for iteration.
 
@@ -99,7 +120,7 @@ run; grep the log.
   gate `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
   OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tools/smoke.py`; the full 4700 only
   when closing. Every huge log printed once is re-sent on every later turn.
-- No commit/push without `TERMINAR` or explicit user permission.
+- The user commits and pushes manually; agents do not.
 
 ## Next steps
 

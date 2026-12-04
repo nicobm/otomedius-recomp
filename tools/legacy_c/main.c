@@ -15,6 +15,8 @@
 #include <execinfo.h>
 #include <ucontext.h>
 
+extern int oto_default_game_dir(char *out, size_t cap);
+
 int  x86_mem_init(void);
 int  x86_load_image(const char *exe_path);
 uint32_t x86_entry_address(void);
@@ -155,6 +157,8 @@ int main(int argc, char **argv)
 
     if (argc > 1) {
         snprintf(dir, sizeof(dir), "%s", argv[1]);
+    } else if (oto_default_game_dir(dir, sizeof(dir)) != 0) {
+        /* Flatpak: the Rust layer prepared the writable game copy. */
     } else if (find_game_dir(dir, sizeof(dir)) != 0) {
         fprintf(stderr,
                 "otomedius-recomp: otomedius.exe not found.\n"

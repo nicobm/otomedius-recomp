@@ -3,7 +3,7 @@
 
 The Flatpak manifest reads a file called game.zip.  This helper accepts a
 zip/rar/7z archive (or an extracted folder), finds otomedius.exe, checks its
-SHA-256 against recomp/exe.sha256 and writes a normalized zip with the
+SHA-256 against tools/exe.sha256 and writes a normalized zip with the
 executable and Data/ at the archive root.
 
 Without --input it first reuses a valid game.zip, then searches the XDG
@@ -551,7 +551,7 @@ def main():
         description="Find an Otomedius dump and write game.zip.")
     parser.add_argument("--input", help="dump to use (.zip/.rar/.7z or folder)")
     parser.add_argument("--output", default="game.zip", help="output zip")
-    parser.add_argument("--sha256-file", default="recomp/exe.sha256",
+    parser.add_argument("--sha256-file", default="tools/exe.sha256",
                         help="file with the expected executable SHA-256")
     parser.add_argument("--search-dir", action="append", default=[],
                         help="folder to search (repeatable)")

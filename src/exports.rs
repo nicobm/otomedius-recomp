@@ -4,9 +4,18 @@
 //! from the safe modules so those modules can declare `#![forbid(unsafe_code)]`.
 //! `#[unsafe(no_mangle)]` is the Rust 2024 spelling, accepted by current rustc
 //! in edition 2021 as well; it exports the exact symbol names the remaining C
-//! callers (`native/avs.c`, `native/patches.c`) expect.
+//! callers (`tools/legacy_c/avs.c`, `tools/legacy_c/patches.c`) expect.
 
+use crate::abi;
+use crate::abi::ImportDef;
+use crate::avs;
 use crate::card;
+use crate::config;
+use crate::imports;
+use crate::memory;
+use crate::sandbox;
+use crate::user32;
+use std::ffi::c_char;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn card_icca_req_uid_fin() { card::card_icca_req_uid_fin() }
@@ -37,3 +46,397 @@ pub extern "C" fn card_enabled() -> i32 { card::card_enabled() }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn card_skip_pin() -> i32 { card::card_skip_pin() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_mem_init() -> i32 { memory::mem_init() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_load_image(path: *const c_char) -> i32 { memory::load_image(path) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pe_image_base() -> u32 { memory::pe_image_base() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pe_image_size() -> u32 { memory::pe_image_size() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_entry_address() -> u32 { memory::x86_entry_address() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_stack_top() -> u32 { memory::x86_stack_top() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_teb_address() -> u32 { memory::x86_teb_address() }
+
+// --- user32 import table -------------------------------------------------
+#[unsafe(no_mangle)]
+pub extern "C" fn u_SetCursor() { user32::u_set_cursor() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_LoadImageA() { user32::u_load_image_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_DefWindowProcA() { user32::u_def_window_proc_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_ClientToScreen() { user32::u_client_to_screen() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_PostMessageA() { user32::u_post_message_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_PostQuitMessage() { user32::u_post_quit_message() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_LoadIconA() { user32::u_load_icon_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_MsgWaitForMultipleObjects() { user32::u_msg_wait_for_multiple_objects() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_RegisterWindowMessageA() { user32::u_register_window_message_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_GetQueueStatus() { user32::u_get_queue_status() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_PostThreadMessageA() { user32::u_post_thread_message_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_LoadCursorA() { user32::u_load_cursor_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_ReleaseDC() { user32::u_release_dc() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_GetDC() { user32::u_get_dc() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_GetActiveWindow() { user32::u_get_active_window() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_UnregisterClassA() { user32::u_unregister_class_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_DestroyMenu() { user32::u_destroy_menu() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_UpdateWindow() { user32::u_update_window() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_ShowWindow() { user32::u_show_window() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_CreateWindowExA() { user32::u_create_window_ex_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_LoadMenuA() { user32::u_load_menu_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_AdjustWindowRect() { user32::u_adjust_window_rect() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_DispatchMessageA() { user32::u_dispatch_message_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_TranslateMessage() { user32::u_translate_message() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_RegisterClassExA() { user32::u_register_class_ex_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_PeekMessageA() { user32::u_peek_message_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_DestroyWindow() { user32::u_destroy_window() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_GetMessageA() { user32::u_get_message_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_SendMessageA() { user32::u_send_message_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn u_RegisterClassA() { user32::u_register_class_a() }
+#[unsafe(no_mangle)]
+pub extern "C" fn win_request_quit() { user32::request_quit() }
+#[unsafe(no_mangle)]
+pub extern "C" fn win_post_key(vk: u32, down: i32) { user32::post_key(vk, down) }
+#[unsafe(no_mangle)]
+pub extern "C" fn win_main_window() -> u32 { user32::main_window() }
+
+#[unsafe(no_mangle)]
+pub static user32_imports: [ImportDef; 31] = [
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"SetCursor\0".as_ptr() as *const c_char, func: Some(u_SetCursor), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"LoadImageA\0".as_ptr() as *const c_char, func: Some(u_LoadImageA), nargs: 6 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"DefWindowProcA\0".as_ptr() as *const c_char, func: Some(u_DefWindowProcA), nargs: 4 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"ClientToScreen\0".as_ptr() as *const c_char, func: Some(u_ClientToScreen), nargs: 2 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"PostMessageA\0".as_ptr() as *const c_char, func: Some(u_PostMessageA), nargs: 4 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"PostQuitMessage\0".as_ptr() as *const c_char, func: Some(u_PostQuitMessage), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"LoadIconA\0".as_ptr() as *const c_char, func: Some(u_LoadIconA), nargs: 2 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"MsgWaitForMultipleObjects\0".as_ptr() as *const c_char, func: Some(u_MsgWaitForMultipleObjects), nargs: 5 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"RegisterWindowMessageA\0".as_ptr() as *const c_char, func: Some(u_RegisterWindowMessageA), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"GetQueueStatus\0".as_ptr() as *const c_char, func: Some(u_GetQueueStatus), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"PostThreadMessageA\0".as_ptr() as *const c_char, func: Some(u_PostThreadMessageA), nargs: 4 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"LoadCursorA\0".as_ptr() as *const c_char, func: Some(u_LoadCursorA), nargs: 2 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"ReleaseDC\0".as_ptr() as *const c_char, func: Some(u_ReleaseDC), nargs: 2 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"GetDC\0".as_ptr() as *const c_char, func: Some(u_GetDC), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"GetActiveWindow\0".as_ptr() as *const c_char, func: Some(u_GetActiveWindow), nargs: 0 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"UnregisterClassA\0".as_ptr() as *const c_char, func: Some(u_UnregisterClassA), nargs: 2 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"DestroyMenu\0".as_ptr() as *const c_char, func: Some(u_DestroyMenu), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"UpdateWindow\0".as_ptr() as *const c_char, func: Some(u_UpdateWindow), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"ShowWindow\0".as_ptr() as *const c_char, func: Some(u_ShowWindow), nargs: 2 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"CreateWindowExA\0".as_ptr() as *const c_char, func: Some(u_CreateWindowExA), nargs: 12 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"LoadMenuA\0".as_ptr() as *const c_char, func: Some(u_LoadMenuA), nargs: 2 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"AdjustWindowRect\0".as_ptr() as *const c_char, func: Some(u_AdjustWindowRect), nargs: 3 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"DispatchMessageA\0".as_ptr() as *const c_char, func: Some(u_DispatchMessageA), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"TranslateMessage\0".as_ptr() as *const c_char, func: Some(u_TranslateMessage), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"RegisterClassExA\0".as_ptr() as *const c_char, func: Some(u_RegisterClassExA), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"PeekMessageA\0".as_ptr() as *const c_char, func: Some(u_PeekMessageA), nargs: 5 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"DestroyWindow\0".as_ptr() as *const c_char, func: Some(u_DestroyWindow), nargs: 1 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"GetMessageA\0".as_ptr() as *const c_char, func: Some(u_GetMessageA), nargs: 4 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"SendMessageA\0".as_ptr() as *const c_char, func: Some(u_SendMessageA), nargs: 4 },
+    ImportDef { dll: b"user32.dll\0".as_ptr() as *const c_char, name: b"RegisterClassA\0".as_ptr() as *const c_char, func: Some(u_RegisterClassA), nargs: 1 },
+    ImportDef { dll: core::ptr::null(), name: core::ptr::null(), func: None, nargs: 0 },
+];
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_config_load() { config::game_config_load() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_state_init() { config::game_state_init() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_config_after_reset(addr: u32) { config::game_config_after_reset(addr) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_native_register(func: Option<unsafe extern "C" fn()>, nargs: i32) -> u32 {
+    imports::native_register(func, nargs, "")
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_is_native_thunk(addr: u32) -> i32 { imports::is_native_thunk(addr) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_native_entry(thunk: u32) -> u32 { imports::native_entry(thunk) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_native_tail(slot: u32) { imports::native_tail(slot) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_native_invoke(thunk: u32) { imports::native_invoke(thunk) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_native_call(slot: u32) { imports::native_call(slot) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn win_last_error() -> u32 { imports::win_last_error() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn win_set_last_error(err: u32) { imports::win_set_last_error(err) }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_missing_import() { imports::missing_import() }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bind_imports(base: u32) -> i32 { imports::bind_imports(base) }
+
+// --- AVS import table ----------------------------------------------------#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_ea3_status_wait() { avs::bms_ea3_status_wait() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_eventlog_init() { avs::bms_eventlog_init() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_get_last_error() { avs::bms_get_last_error() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_init() { avs::bms_init() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_init_error() { avs::bms_init_error() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_init_wait() { avs::bms_init_wait() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_is_active() { avs::bms_is_active() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_ok() { avs::bms_ok() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_bms_time_clock() { avs::bms_time_clock() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_avs_boot() { avs::io_avs_boot() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_begin() { avs::io_begin() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_begin_get_status() { avs::io_begin_get_status() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_cardunit_init() { avs::io_cardunit_init() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_cardunit_init_fin() { avs::io_cardunit_init_fin() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_coin_blocker_off() { avs::io_coin_blocker_off() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_coin_blocker_on() { avs::io_coin_blocker_on() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_coinstock() { avs::io_coinstock() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_consume() { avs::io_consume() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_end() { avs::io_end() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_end_get_status() { avs::io_end_get_status() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_fw_dev_index() { avs::io_fw_dev_index() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_get_control_status_buffer() { avs::io_get_control_status_buffer() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_go_fw_update() { avs::io_go_fw_update() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_is_active2() { avs::io_is_active2() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_lamp_bright() { avs::io_lamp_bright() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_lamp_mode() { avs::io_lamp_mode() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_lock_counter() { avs::io_lock_counter() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_req_uid() { avs::io_req_uid() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_secplug_check() { avs::io_secplug_check() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_secplug_check_fin() { avs::io_secplug_check_fin() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_secplug_missing() { avs::io_secplug_missing() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_secplug_missing_fin() { avs::io_secplug_missing_fin() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_shutdown() { avs::io_shutdown() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_softwareid() { avs::io_softwareid() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_systemid() { avs::io_systemid() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_unlock_counter() { avs::io_unlock_counter() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_update() { avs::io_update() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_update_control_buffer() { avs::io_update_control_buffer() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_io_watchdog() { avs::io_watchdog() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_calibrate() { avs::tp_calibrate() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_check_diag() { avs::tp_check_diag() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_check_recv() { avs::tp_check_recv() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_delete() { avs::tp_delete() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_keepalive_err() { avs::tp_keepalive_err() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_keepalive_off() { avs::tp_keepalive_off() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_keepalive_on() { avs::tp_keepalive_on() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_new() { avs::tp_new() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_polling() { avs::tp_polling() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_read_on() { avs::tp_read_on() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_read_on_direct() { avs::tp_read_on_direct() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_recv_diag() { avs::tp_recv_diag() }
+#[unsafe(no_mangle)]
+pub extern "C" fn avs_tp_renewal() { avs::tp_renewal() }
+
+#[unsafe(no_mangle)]
+pub static avs_imports: [ImportDef; 112] = [
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_avs_boot\0".as_ptr() as *const c_char, func: Some(avs_io_avs_boot), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_avs_shutdown\0".as_ptr() as *const c_char, func: Some(avs_io_shutdown), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_begin\0".as_ptr() as *const c_char, func: Some(avs_io_begin), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_end\0".as_ptr() as *const c_char, func: Some(avs_io_end), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_update\0".as_ptr() as *const c_char, func: Some(avs_io_update), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_begin_get_status\0".as_ptr() as *const c_char, func: Some(avs_io_begin_get_status), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_end_get_status\0".as_ptr() as *const c_char, func: Some(avs_io_end_get_status), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_get_control_status_buffer\0".as_ptr() as *const c_char, func: Some(avs_io_get_control_status_buffer), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_update_control_status_buffer\0".as_ptr() as *const c_char, func: Some(avs_io_update_control_buffer), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_is_active2\0".as_ptr() as *const c_char, func: Some(avs_io_is_active2), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_current_coinstock\0".as_ptr() as *const c_char, func: Some(avs_io_coinstock), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_consume_coinstock\0".as_ptr() as *const c_char, func: Some(avs_io_consume), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_req_secplug_check\0".as_ptr() as *const c_char, func: Some(avs_io_secplug_check), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_req_secplug_check_isfinished\0".as_ptr() as *const c_char, func: Some(avs_io_secplug_check_fin), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_req_secplug_missing_check\0".as_ptr() as *const c_char, func: Some(avs_io_secplug_missing), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_req_secplug_missing_check_isfinished\0".as_ptr() as *const c_char, func: Some(avs_io_secplug_missing_fin), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_icca_cardunit_init\0".as_ptr() as *const c_char, func: Some(avs_io_cardunit_init), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_icca_cardunit_init_isfinished\0".as_ptr() as *const c_char, func: Some(avs_io_cardunit_init_fin), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_icca_req_uid\0".as_ptr() as *const c_char, func: Some(avs_io_req_uid), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_icca_req_uid_isfinished\0".as_ptr() as *const c_char, func: Some(card_icca_req_uid_fin), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_icca_get_uid\0".as_ptr() as *const c_char, func: Some(card_icca_get_uid), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_get_firmware_update_device_index\0".as_ptr() as *const c_char, func: Some(avs_io_fw_dev_index), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_get_watchdog_status\0".as_ptr() as *const c_char, func: Some(avs_io_watchdog), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_go_firmware_update\0".as_ptr() as *const c_char, func: Some(avs_io_go_fw_update), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_control_lamp_bright\0".as_ptr() as *const c_char, func: Some(avs_io_lamp_bright), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_control_lamp_mode\0".as_ptr() as *const c_char, func: Some(avs_io_lamp_mode), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_control_coin_blocker_on\0".as_ptr() as *const c_char, func: Some(avs_io_coin_blocker_on), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_control_coin_blocker_off\0".as_ptr() as *const c_char, func: Some(avs_io_coin_blocker_off), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_lock_coincounter\0".as_ptr() as *const c_char, func: Some(avs_io_lock_counter), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_unlock_coincounter\0".as_ptr() as *const c_char, func: Some(avs_io_unlock_counter), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_get_systemid\0".as_ptr() as *const c_char, func: Some(avs_io_systemid), nargs: 0 },
+    ImportDef { dll: b"libacio.dll\0".as_ptr() as *const c_char, name: b"ac_io_pjei_get_softwareid\0".as_ptr() as *const c_char, func: Some(avs_io_softwareid), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_new\0".as_ptr() as *const c_char, func: Some(avs_tp_new), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_delete\0".as_ptr() as *const c_char, func: Some(avs_tp_delete), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_polling\0".as_ptr() as *const c_char, func: Some(avs_tp_polling), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_read_on\0".as_ptr() as *const c_char, func: Some(avs_tp_read_on), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_read_on_direct\0".as_ptr() as *const c_char, func: Some(avs_tp_read_on_direct), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_check_wait_receive\0".as_ptr() as *const c_char, func: Some(avs_tp_check_recv), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_send_check_diag\0".as_ptr() as *const c_char, func: Some(avs_tp_check_diag), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_receive_check_diag\0".as_ptr() as *const c_char, func: Some(avs_tp_recv_diag), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_set_keepalive_mode_on\0".as_ptr() as *const c_char, func: Some(avs_tp_keepalive_on), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_set_keepalive_mode_off\0".as_ptr() as *const c_char, func: Some(avs_tp_keepalive_off), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_get_keepalive_error\0".as_ptr() as *const c_char, func: Some(avs_tp_keepalive_err), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_caribrate_set\0".as_ptr() as *const c_char, func: Some(avs_tp_calibrate), nargs: 0 },
+    ImportDef { dll: b"libtouchpanel.dll\0".as_ptr() as *const c_char, name: b"ac_touchpanel_renewal\0".as_ptr() as *const c_char, func: Some(avs_tp_renewal), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_is_active\0".as_ptr() as *const c_char, func: Some(avs_bms_is_active), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_init_error\0".as_ptr() as *const c_char, func: Some(avs_bms_init_error), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_get_last_error\0".as_ptr() as *const c_char, func: Some(avs_bms_get_last_error), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_init\0".as_ptr() as *const c_char, func: Some(avs_bms_init), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_init_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_init_wait), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_time_get_clock_blocking\0".as_ptr() as *const c_char, func: Some(avs_bms_time_clock), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_eventlog_request_init\0".as_ptr() as *const c_char, func: Some(avs_bms_eventlog_init), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_eventlog_request_testmode\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_eventlog_request_otdemo\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_eventlog_request_transition\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_eventlog_request_game_start\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_eventlog_request_game_end\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_eventlog_request_eventdata\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_credit_update_option_blocking\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_credit_reset_blocking\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_credit_coin_throw_blocking\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_credit_get_status_blocking\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_credit_confirm_blocking\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_credit_consume_blocking\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_credit_consume_expired\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_credit_service_blocking\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_inquire\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_inquire_wait\0".as_ptr() as *const c_char, func: Some(card_bms_inquire_wait), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_cardactivate\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_cardactivate_wait\0".as_ptr() as *const c_char, func: Some(card_bms_wait_register), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_bindcard\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_bindcard_wait\0".as_ptr() as *const c_char, func: Some(card_bms_wait_register), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_bindmodel\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_bindmodel_wait\0".as_ptr() as *const c_char, func: Some(card_bms_wait_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_playerlogin\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_playerlogin_wait\0".as_ptr() as *const c_char, func: Some(card_bms_wait_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_playerlogout\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_cardmng_playerlogout_wait\0".as_ptr() as *const c_char, func: Some(card_bms_wait_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_playerdata_load\0".as_ptr() as *const c_char, func: Some(card_bms_load), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_playerdata_load_wait\0".as_ptr() as *const c_char, func: Some(card_bms_data_wait), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_playerdata_save\0".as_ptr() as *const c_char, func: Some(card_bms_save), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_playerdata_save_wait\0".as_ptr() as *const c_char, func: Some(card_bms_data_wait), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ranking_get\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ranking_get_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_matching_query\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_matching_query_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_matching_request\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_matching_request_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_matching_reset_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_get_server_message\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_get_server_message_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_property_get\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_property_get_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_initialize\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_server_accept\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_server_listen\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_server_close_dstsocket_all\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_sendto\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_recvfrom\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_client_connect_request\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_client_connect_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_net_tcp_client_disconnect\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_keepalive_test_request\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_keepalive_test_request_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ea3_license_agree\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ea3_license_agree_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ea3_get_status\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ea3_get_status_wait\0".as_ptr() as *const c_char, func: Some(avs_bms_ea3_status_wait), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ea3_get_url_eapass\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ea3_get_url_konaminetdx\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: b"libbms.dll\0".as_ptr() as *const c_char, name: b"bms_ea3_get_eapass_valid\0".as_ptr() as *const c_char, func: Some(avs_bms_ok), nargs: 0 },
+    ImportDef { dll: core::ptr::null(), name: core::ptr::null(), func: None, nargs: 0 },
+];
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_default_game_dir(out: *const std::ffi::c_char, cap: usize) -> i32 {
+    match sandbox::prepared_dir() {
+        Some(dir) => abi::write_cstr(out as *mut std::ffi::c_char, cap, &dir.to_string_lossy()),
+        None => 0,
+    }
+}

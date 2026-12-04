@@ -53,10 +53,11 @@ keep the proof surface small.
 
 Order: smallest/least entangled first, always delete the C file after smoke.
 
-1. `card.c` ✅
-2. `config.c`, `memory.c`, `win32_user32.c`
-3. `avs.c` (input/touch/coins), `imports.c`, `patches.c`
-4. `d3d9*.c`, `d3dx9.c`, `render.c`, `xmodel.c`, `font.c`, `dsound.c`,
+1. `card.c` ✅, `memory.c` ✅, `win32_user32.c` ✅, `config.c` ✅,
+   `imports.c` ✅, `avs.c` ✅ (C files deleted; smoke still passes,
+   300 imports bound; touch/keyboard/coins/card input now in Rust)
+2. `patches.c`
+3. `d3d9*.c`, `d3dx9.c`, `render.c`, `xmodel.c`, `font.c`, `dsound.c`,
    `movie.c`, `dshow.c`, `win32_kernel32.c`, `win32_misc.c`, `main.c`
 
 Each module gets a Rust file with the same exported symbol names while C
@@ -83,7 +84,7 @@ language-independent IR (`xdis.Program`, `emit.Func`/`Block`). Add
   `Emitter.translate` (or a shared IR plus two renderers), not as regex over C.
 - The address table becomes a Rust `static` array of `(addr, fn, cont)`.
 
-Goal: a `recomp/gen-rs/` crate that compiles with the same smoke gate as the C
+Goal: a `out/gen-rs/` crate that compiles with the same smoke gate as the C
 one before switching the build over.
 
 ## Phase 3 — runtime and final switch

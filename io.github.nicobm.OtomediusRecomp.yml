@@ -4,9 +4,11 @@ runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
-command: otomedius-recomp-launch.py
+command: otomedius-recomp
 finish-args:
   - --socket=wayland
+  - --env=SDL_VIDEODRIVER=wayland
+  - --env=LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu/codecs-extra/lib:/app/lib
   - --socket=pulseaudio
   - --device=dri
   - --device=input
@@ -57,7 +59,6 @@ modules:
           - game.zip
           - '*.zip'
           - flatpak/wheels
-          - recomp/gen
           - '**/__pycache__'
           - '*.o'
       - type: archive

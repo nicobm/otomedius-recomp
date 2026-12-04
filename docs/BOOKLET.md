@@ -22,8 +22,7 @@
 This booklet is the canonical, cumulative engineering log, so it is large on
 purpose. **Do not read it end to end.**
 
-1. Read §0 (session protocol), §16 (port status) and the latest session
-   section (§33).
+1. Read §16 (port status) and the latest session section (§33).
 2. Jump to a subsystem with the index below. `grep -n '^## ' docs/BOOKLET.md`
    prints the same list with current line numbers.
 3. Keep `docs/HANDOVER_PROMPT.md` short: it is the plan for the next session,
@@ -33,7 +32,6 @@ purpose. **Do not read it end to end.**
 
 | § | Contents | Use it for |
 |---|---|---|
-| 0 | Session protocol (`INICIAR` / `TERMINAR`) | How to start and close a session |
 | 1 | Environment, toolchain, build pipeline, diagnostic switches | Building and running the port |
 | 2 | Binary and memory map, game globals, key constants | Finding a global or an address |
 | 3 | Recompiler, native runtime, identified functions, subsystems | How the translation works |
@@ -64,59 +62,6 @@ purpose. **Do not read it end to end.**
 
 ---
 
-## 0. Protocolo de sesión (`INICIAR` / `TERMINAR`)
-
-Este repositorio usa un protocolo explícito para que una sesión nueva de IA
-sepa qué hacer sin improvisar. Las reglas operativas están resumidas aquí y en
-[`docs/HANDOVER_PROMPT.md`](HANDOVER_PROMPT.md).
-
-### 0.1 `INICIAR`
-
-El usuario envía `INICIAR` junto con el **token de GitHub**, y nada más: la
-cuenta, el repositorio, el email y la rama se deducen del árbol de trabajo
-(`git remote get-url origin`, `git config user.email`,
-`git branch --show-current`). La IA debe:
-
-1. Leer §0, la sección de estado vigente (§16) y `docs/HANDOVER_PROMPT.md`
-   (que es corto a propósito). Usar el índice del principio para saltar a lo
-   que haga falta; no leer el booklet entero.
-2. Comprobar `git log -1` y `git status` para no pisar trabajo sin commitear.
-3. Reconstruir el Flatpak (`python3 build.py`) solo con una hipótesis
-   declarada y correr `tools/smoke.py` (ver §0.3).
-4. Continuar el plan de `docs/HANDOVER_PROMPT.md`.
-
-El token **nunca** se escribe en un fichero ni se pasa en un argumento visible:
-se usa desde una variable de entorno con `GIT_ASKPASS` cuando toque hacer push.
-
-### 0.2 `TERMINAR`
-
-El usuario envía `TERMINAR`. Solo entonces la IA puede:
-
-1. Correr los tests (`tools/smoke.py`, audio dummy).
-2. Actualizar `README.md`, este booklet (nueva sección de sesión al final, con
-   el estado verificado y los bloqueos) y `docs/HANDOVER_PROMPT.md`.
-3. Hacer `git add`, commit descriptivo y `git push origin master`.
-4. Informar el hash del commit y el resultado del push.
-
-Sin `TERMINAR` (o permiso explícito del usuario) **no se hace commit ni push**.
-Las secciones de sesión son acumulativas: la última manda sobre las anteriores.
-
-### 0.3 Reglas permanentes
-
-- Tests siempre con `SDL_AUDIODRIVER=dummy`.
-- Logs mínimos: `OTOMEDIUS_QUIT_AT` bajo y `grep`/`head`/`tail`; no volcar logs
-  enteros al contexto.
-- No datos del juego en el repo; el dump se traduce en la máquina del usuario.
-- Tocar `native/x86rt.h` obliga a regenerar y recompilar **todos** los
-  `rc_*.c` (42 con `--chunk 120`, 85 con `--chunk 60`).
-- Antes de tocar algo dudoso, `git diff` para no pisar trabajo del usuario.
-- Documentación, comentarios, commits y nombres de ficheros en **inglés**; la
-  conversación con el usuario, en **español**.
-- El build es siempre el Flatpak (§1): `python3 build.py`. Nada se
-  compila en el host; el SDK trae `cc`, SDL3, FreeType y capstone.
-
----
-
 ## 1. Entorno y Toolchain
 
 ### 1.1 Target
@@ -125,7 +70,7 @@ Las secciones de sesión son acumulativas: la última manda sobre las anteriores
 |---|---|
 | Host / target OS | Linux **x86-64 only** (no Windows, no macOS, no 32-bit build) |
 | Delivery | Flatpak, runtime `org.freedesktop.Platform//26.08`, SDK `org.freedesktop.Sdk//26.08` |
-| Display | Wayland only (`--socket=wayland`, no X11/XWayland); the launcher sets `SDL_VIDEODRIVER=wayland` |
+| Display | Wayland only (`--socket=wayland`, no X11/XWayland); the manifest sets `SDL_VIDEODRIVER=wayland` |
 | Sandbox | `--socket=pulseaudio --device=dri --device=input --nofilesystem=home --nofilesystem=host --unshare=network` (**`--share=ipc` intentionally removed**) |
 | UI / GPU | **SDL3 3.4.20** (built as a Flatpak module from upstream tarball, sha256 `f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f`), renderer in use: OpenGL (`platform: opengl renderer`) |
 | Recompiler deps | Python 3 + **capstone 5.0.9** (wheel `capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`, sha256 `273fd8d747d2e35c88f91450be51a603ecfaafb00d96d9f315dcb8689c86193e`, fetched by the wrapper into `flatpak/wheels/`, gitignored) |
@@ -165,7 +110,7 @@ used zig or the host `cc` (§1.2, historical); that path was removed in §31.
 # rebuild everything
 sh /tmp/opencode/build.sh avs.c config.c patches.c …   # natives + link
 sh /tmp/opencode/gen_build.sh                          # 85 generated files
-# regenerate the C from the exe (seeds are read from recomp/seeds.txt)
+# regenerate the C from the exe (seeds are read from tools/seeds.txt)
 PYTHONPATH=../.work/pylib python3 tools/recomp.py \
     --exe ../.work/oto/otomedius.exe --out ../.work/gen --chunk 60
 # run headless
@@ -187,7 +132,7 @@ the toolbox recipe; elsewhere it prints `dnf`/`apt`/`pacman`/`zypper`/`apk`/
 
 1. Finds the dump (argument or XDG Downloads/Documents; `.zip`/`.rar`/`.7z`
    or extracted folder) with `tools/find_game.py`, checks the SHA-256 of
-   `otomedius.exe` against `recomp/exe.sha256`, requires `Data/` next to it and
+   `otomedius.exe` against `tools/exe.sha256`, requires `Data/` next to it and
    writes the normalized `game.zip`. An existing matching `game.zip` is
    reused.
 2. Installs runtime + SDK 26.08 (user remotes first, then system, then Flathub).
@@ -198,9 +143,9 @@ the toolbox recipe; elsewhere it prints `dnf`/`apt`/`pacman`/`zypper`/`apk`/
 
 Manifest module `otomedius-recomp`: the `build-commands` are plain Python
 calls, so the manifest contains no shell. `tools/build_game.py` recompiles
-`data/otomedius.exe` into `recomp/gen`, compiles `native/` and the generated
+`data/otomedius.exe` into `out/gen`, compiles `native/` and the generated
 `rc_*.c` in parallel (one `cc` per file through a thread pool) and links
-`out/otomedius-recomp`; `tools/install_app.py` copies the binary, the launcher,
+`out/otomedius-recomp`; `tools/install_app.py` copies the binary,
 the game data, the desktop/metainfo/icon and the VERSION/hash files into
 `/app`. The same builder takes `--game/--gen/--obj/--bin` for
 `tools/build_local.py`, the fast test build outside the sandbox (§31):
@@ -210,8 +155,7 @@ python3 tools/build_game.py
 python3 tools/install_app.py
 ```
 
-Game data → `/app/share/otomedius-recomp/game/`; the launcher
-`flatpak/otomedius-recomp-launch.py` copies it once to
+Game data → `/app/share/otomedius-recomp/game/`; `src/sandbox.rs` copies it once to
 `$XDG_DATA_HOME/otomedius` (writable) and **copies `otomedius.ini` to
 `oto.ini`** because the game opens `oto.ini` (the dump ships `otomedius.ini`).
 
@@ -219,13 +163,13 @@ Game data → `/app/share/otomedius-recomp/game/`; the launcher
 
 ```
 otomedius-recomp/
-├── README.md  FLATPAK.md  LICENSE (MIT © 2026 nicobm)  VERSION (0.1.0)
+├── README.md  LICENSE (MIT © 2026 nicobm)  VERSION (0.1.0)
 ├── build.py                      # packaging for players: flatpak-builder + install
 ├── tools/build_game.py                   # sandbox build: recompile, compile, link
 ├── tools/install_app.py                  # sandbox install: /app tree, no shell
 ├── tools/find_game.py                    # dump search + SHA-256 check + normalized game.zip
 ├── io.github.nicobm.OtomediusRecomp.yml # Flatpak manifest (python-capstone, sdl3, otomedius-recomp)
-├── flatpak/                              # launcher, .desktop, .svg, .metainfo.xml, wheels/
+├── flatpak/                              # .desktop, .svg, .metainfo.xml, wheels/
 ├── native/                               # the Linux system layer (27 files, ~17k lines)
 │   ├── main.c            boot, fault handler, watchdog, x86_thread_begin, ExitThread longjmp
 │   ├── memory.c          MEM mmap, PE image load, TEB/PEB setup
@@ -250,8 +194,8 @@ otomedius-recomp/
 │   ├── font.c / font.h   FreeType GDI backend (metrics, ABC, GGO_NATIVE outlines)
 │   └── platform.h/_sdl.c SDL3 window, events, input, framebuffer upload, audio stream
 ├── tools/         pe.py (own PE parser), xdis.py (discovery), emit.py (x86→C), recomp.py
-├── recomp/exe.sha256     c55796ad1f2d6ea9bd0fb0d33ed6b6eb6463d0e3ad8f2e1d7c4608ca9dfcf112
-├── recomp/seeds.txt      NEW: 7 manual entry points the discovery misses
+├── tools/exe.sha256     c55796ad1f2d6ea9bd0fb0d33ed6b6eb6463d0e3ad8f2e1d7c4608ca9dfcf112
+├── tools/seeds.txt      NEW: 7 manual entry points the discovery misses
 ├── tools/build_local.py  fast test build outside the Flatpak -> out/dev/
 ├── tools/smoke.py        headless gate (local build by default; Flatpak opt-in)
 ├── tests/platform_null.c (headless C stub, to be ported) headless backend
@@ -483,7 +427,7 @@ gdi32 imports (relevant to the active blocker): `CreateFontA`,
 
 ### 3.1 Recompiler (`tools/recomp`, own implementation, capstone-based)
 
-* `recomp.py --exe X --out recomp/gen [--chunk 60] [--expect-sha256 H] [--seed ADDR] [--seeds-file recomp/seeds.txt]`
+* `recomp.py --exe X --out out/gen [--chunk 60] [--expect-sha256 H] [--seed ADDR] [--seeds-file tools/seeds.txt]`
 * Discovery order: entry+exports+data-pointer seeds → fixpoint over call targets →
   immediate code pointers → **prologue heuristic last** → fixpoint of branch
   targets / call-return sites → **adoption** of data words pointing to unowned
@@ -501,7 +445,7 @@ gdi32 imports (relevant to the active blocker): `CreateFontA`,
 * Unhandled mnemonics (unreachable so far): `int3`(59), `in`(14), `out`(7),
   `les`(6), `aaa`(5), `hlt`(4), `jecxz`(2), `aam`(2), `lcall`(2),
   `cmpltpd`(2), `cmpeqsd`(2), `int`(1).
-* `recomp/seeds.txt` holds the 7 entry points that only appear through computed
+* `tools/seeds.txt` holds the 7 entry points that only appear through computed
   pointers: `419700 40f4d0 40f570 40f5c0 40f5f0 419730 419740`. Without them the
   game dies with `no recompiled code at …` while loading `Once.pak`.
   A blanket "seed after every `int3` run" heuristic was tried (coverage 97.0 %)
@@ -790,7 +734,7 @@ and the call goes through NULL. `x86_patch_call()` returns 1 (skip) when
   `cpu->eip = ret`.
 * **Vtable argument counts:** `STDMETHOD(Name)(THIS)` ⇒ **1**;
   `STDMETHOD(Name)(THIS_ args…)` ⇒ **args + 1**.
-* `--seed` / `recomp/seeds.txt` for entry points reachable only through computed
+* `--seed` / `tools/seeds.txt` for entry points reachable only through computed
   pointers (7 today).
 * `OTOMEDIUS_BADTARGET=skip` turns an unknown target into a no-op that "returns",
   so one run reports **every** missing function (`[missing] <addr> (caller <addr>)`).
@@ -2335,7 +2279,7 @@ M native/patches.c         BOOTDBG de 0x415CE0 (conteo de nodos)
 M README.md                estado y protocolo de sesión
 M docs/BOOKLET.md          esta sección
 M docs/HANDOVER_PROMPT.md  prompt de la sesión siguiente
-A AGENTS.md                protocolo INICIAR / TERMINAR
+A AGENTS.md                project rules
 R docs/HANDOVER.md         renombrado a docs/BOOKLET.md
 ```
 
@@ -2490,7 +2434,7 @@ M native/d3d9.c            GetBackBuffer aliaseado, GetRenderTargetData,
 M native/d3d9_objects.c    surface_alias_backbuffer/copy/pixels/width/height
 M native/d3d9.h            declaraciones nuevas
 M native/platform_sdl.c    contador de chunks de audio descartados
-M AGENTS.md                INICIAR solo con token; §12 como sección vigente
+M AGENTS.md                session rules simplified
 M README.md                protocolo y estado del 3D
 M docs/BOOKLET.md          esta sección
 M docs/HANDOVER_PROMPT.md  prompt de la sesión siguiente
@@ -2891,7 +2835,7 @@ en los 4 nodos.
 | `native/avs.c` | `bms_ea3_get_status_wait` real (escribe `*status=3`, `*sub=0`, `OTOMEDIUS_NETDBG`); registrado en `avs_imports` en lugar de `bms_ok` |
 | `native/render.c` | `drawdbg` añade `caller=%08x` |
 | `tools/farm.py` | `--quiet` ya no se come `--collect` |
-| `AGENTS.md` | §0 nueva: rol, método y reglas críticas (nada de fuerza bruta, parches atómicos, binario como fuente de verdad); §6 regla de comprobar la granja antes de compilar |
+| `AGENTS.md` | project rules added: role, method and critical rules; build-farm rule |
 | `README.md`, `docs/HANDOVER_PROMPT.md` | estado: cartel de red resuelto; §3.1 con la tabla |
 
 ### 16.6 Estado verificado
@@ -3023,7 +2967,7 @@ failed.
 | File | Change |
 |---|---|
 | `native/win32_kernel32.c` | `open_shipped_ini()` + read-only fallback; `sizeof` fix |
-| `README.md` | protocol points at booklet §0; clean-dump note |
+| `README.md` | README updated; clean-dump note |
 | `docs/BOOKLET.md` | navigation index + this section |
 | `docs/HANDOVER_PROMPT.md` | short session prompt |
 
@@ -3073,7 +3017,6 @@ hierarchy for the player's `.x` (the `p02_*` names); every other model returned
 | `native/d3dx9.c` | hierarchy for every `.x`, append-only container table |
 | `AGENTS.md` | short project rules, oracle and context budget |
 | `.opencode/skills/otomedius-{build,re}/SKILL.md` | on-demand build and RE procedures |
-| `docs/AGENTIC.md` | agentic-recompilation practices and baseline |
 | `docs/HANDOVER_PROMPT.md` | updated state and next steps |
 
 ### 20.4 Next
@@ -3093,7 +3036,7 @@ hierarchy for the player's `.x` (the `p02_*` names); every other model returned
   only the Wayland socket, with no X11/XWayland path.
 - The launcher exports `SDL_VIDEODRIVER=wayland`, so a missing Wayland session
   fails loudly instead of silently falling back to another video backend.
-- `README.md` and `FLATPAK.md` now require Wayland and no longer document X11.
+- `README.md` now requires Wayland and no longer document X11.
 
 ### 21.2 Presentation backend
 
@@ -3140,7 +3083,7 @@ Atomic users prepare a toolbox themselves and run the script inside it.
 | `flatpak/otomedius-recomp-launch` | `SDL_VIDEODRIVER=wayland` |
 | `native/platform_sdl.c` | VM detection + Vulkan/OpenGL selection + fallback |
 | `build-game-flatpak.sh` | removed Toolbx automation and host installs |
-| `README.md`, `FLATPAK.md`, `docs/HANDOVER_PROMPT.md` | Wayland-only requirements, no Toolbx |
+| `README.md`, `docs/HANDOVER_PROMPT.md` | Wayland-only requirements, no Toolbx |
 | `docs/BOOKLET.md` | this section |
 
 ---
@@ -3152,12 +3095,12 @@ Atomic users prepare a toolbox themselves and run the script inside it.
 The repository is distributed as **source**. Users build it themselves:
 
 - `build-game-native.sh [dump]` — the default and the development loop. It
-  checks the dump SHA-256, regenerates `recomp/gen`, compiles `native/` and the
+  checks the dump SHA-256, regenerates `out/gen`, compiles `native/` and the
   generated `rc_*.c`, links `out/otomedius-recomp` and prints the run command.
 - `build-game-flatpak.sh` — **optional** sandboxed packaging for users who want
   it. It is slower and is not used to iterate on the port.
 
-The README, `FLATPAK.md` and the `otomedius-build` skill now present the native
+The README now presents the native
 build first and the Flatpak as optional.
 
 ### 22.2 Per-distribution packages
@@ -3185,7 +3128,6 @@ source on older releases.
 |---|---|
 | `build-game-native.sh` | new: dump check, recompile, compile, link, per-distro hints |
 | `README.md` | native build first, optional Flatpak, per-distro package table |
-| `FLATPAK.md` | optional-build framing |
 | `.opencode/skills/otomedius-build/SKILL.md` | one-shot native build first |
 | `docs/HANDOVER_PROMPT.md` | native one-shot entry point |
 | `docs/BOOKLET.md` | this section |
@@ -3751,7 +3693,7 @@ Freedesktop SDK.
 |---|---|
 | `build-game-native.sh` (host `cc`, dependency report, sudo installs) | **removed** |
 | `build-game-flatpak.sh` (POSIX sh) | `build.py` |
-| `flatpak/otomedius-recomp-launch` (POSIX sh) | `flatpak/otomedius-recomp-launch.py` |
+| launcher scripts | Rust `src/sandbox.rs` + manifest env |
 | `tests/smoke.sh` | `tests/smoke.py` |
 | manifest `build-commands` (`mkdir`/`install -D`/`cp -a`, `find ... \| xargs ... sh -c`, `$(cat ...)`) | `python3 tools/build_game.py` + `python3 tools/install_app.py` |
 
@@ -3767,10 +3709,10 @@ Freedesktop SDK.
 * `tools/install_app.py` stages `/app` (binary, launcher, game data,
   desktop/icon/metainfo, `VERSION`, `exe.sha256`), replacing `mkdir -p`,
   `install -D` and `cp -a`.
-* The launcher is Python. `SDL_VIDEODRIVER` defaults to `wayland` with
+* There is no launcher. `SDL_VIDEODRIVER` defaults to `wayland` with
   `setdefault`, so `flatpak run --env=SDL_VIDEODRIVER=offscreen` still works
   for headless runs. The app command and the desktop `Exec` are now
-  `otomedius-recomp-launch.py`.
+  the manifest.
 * `tests/smoke.py` drives the **installed** app: `flatpak run` with
   `--die-with-parent` and `--env=...`, the same checks and PASS/FAIL text as
   the old shell script, and a timeout mapped to exit code 124.
@@ -3889,7 +3831,7 @@ Iteration and the smoke gate run a local binary built with the host toolchain.
     python3 tests/smoke.py
   ```
 
-* README, FLATPAK.md, AGENTS.md, the handover, AGENTIC and both skills were
+* README, AGENTS.md and the handover were
   reoriented: local build + smoke for development, `build.py` for
   players (and only when validating a package). §31.4's "the closing gate is
   the installed Flatpak" is superseded: the gate is the local smoke; the
