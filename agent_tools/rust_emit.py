@@ -536,5 +536,5 @@ def write_all(prog, funcs, out, chunk=120, header="src/legacy_c/x86rt.h"):
         fh.write('[lib]\nname = "otomedius_gen"\npath = "lib.rs"\ncrate-type = ["staticlib"]\n\n')
         # Opt-level 1 keeps LLVM's peak RSS low enough for this VM; the
         # hand-written native layer still builds at -O2.
-        fh.write('[profile.release]\nopt-level = 1\ndebug = false\nlto = false\ncodegen-units = 16\n')
+        fh.write('[profile.release]\nopt-level = 1\ndebug = false\nlto = false\ncodegen-units = 256\npanic = "abort"\n')
     return len(modules), len(table)

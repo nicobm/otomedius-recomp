@@ -169,10 +169,9 @@ otomedius-recomp/
 │   ├── Cargo.toml                # Rust staticlib manifest
 │   ├── lib.rs, abi.rs, exports.rs, game_main.rs, d3dx9.rs,
 │   │   d3dx9_wrappers.rs, …      # all Rust game/runtime code
-│   └── legacy_c/                 # remaining C until each port passes the gate:
-│       d3d9.h,
-│       x86rt.h,                  # still included by generated C inline helpers
-│       rust_abi.c, win32.h, font.h, movie.h, platform.h, xmodel.h
+│   └── legacy_c/                 # the last C shim and the shared headers:
+│       rust_abi.c,               # signals/watchdog/threads/SDL_Event/x87
+│       x86rt.h, win32.h, d3d9.h, font.h, movie.h, platform.h, xmodel.h
 ├── agent_tools/                  # internal agent tooling, not user commands
 │   ├── recomp.py, pe.py, xdis.py, emit.py, rust_emit.py
 │   ├── build_game.py, install_app.py, build_local.py, verify_binary.py
@@ -3904,8 +3903,8 @@ non-pointer dwords whose bytes happen to look like code.
 
 `src/legacy_c/render.c` is gone; its state and software rasteriser now live in
 `src/render.rs` (`#![forbid(unsafe_code)]`), with the `render_*` symbols exported
-from `src/exports.rs` and the remaining C helpers (`buffer_data`,
-`texture_by_name`, `g_verbose`, platform backend) behind `src/abi.rs`.
+from `src/exports.rs`. `buffer_data`, `texture_by_name`, `g_verbose` and the
+platform backend are Rust too; `src/abi.rs` only forwards.
 
 ### 34.1 Translated semantics kept
 
@@ -4005,12 +4004,14 @@ helpers and the `OTOMEDIUS_WATCH`, `WATCHMEM`, `PEEKREGS`, `PEEKARGS`,
 `WATCHCHG`, `TRIPWIRE`, `COMDBG` and `BADTARGET=skip` diagnostics.
 
 The 111 out-of-line `x86_*` symbols keep their exact C names and signatures.
-The x87 register file is C `long double` (80-bit in 16-byte slots), so those
-entry points (and `x86_st_get`) remain in `src/legacy_c/rust_abi.c`; `MEM`,
-`x86_game_dir`, `x86_cpu_idx`, `x86_import_name`, `x86_cpu_dead`, `x86_shadow`
-and `x86_shadow_sp` also moved there in plain C. `x86rt.h` is kept because the
-generated C code still includes its inline ALU/flag/`x86_ret_from` helpers, and
-`rust_abi.c` still exports the `oto_x86_*` shims the generated Rust crate calls.
+The 30 former header-inline ALU/flag/`x86_ret_from` helpers are now Rust bodies
+too, exported as the `oto_x86_*` symbols the generated crate calls (plus
+`x86_pinsrw_raw`). The x87 register file is C `long double` (80-bit in 16-byte
+slots), so those entry points (and `x86_st_get`) remain in
+`src/legacy_c/rust_abi.c`. `MEM`, `g_verbose`, `x86_import_name` and
+`x86_cpu_dead` are Rust statics; only `x86_cpu_idx` stays in C because the
+signal handler reads it from signal context. `x86rt.h` is kept for the
+remaining C shim and for the emitter's signature parser.
 
 ### 36.1 Translated semantics kept
 

@@ -45,8 +45,14 @@ keep the proof surface small.
   `agent_tools/build_game.py`. `src/` contains all Rust modules plus the
   temporary `src/legacy_c/` C sources; the old `native/` and root `recomp/`
   directories are gone. Ported C files are deleted from `src/legacy_c/`.
-- `src/legacy_c/rust_abi.c` exports five helpers (`arg32`, `ret32`, `MEM`, game dir,
-  logger). All Rust `unsafe` lives in `src/abi.rs`.
+- `src/legacy_c/rust_abi.c` is now the minimal C shim: the sigaction
+  handlers (`SIGSEGV`/`SIGBUS`/`SIGFPE`/`SIGILL`, `SIGUSR1`, `SIGTERM`), the
+  watchdog pthread, the emulated-thread `setjmp`/`longjmp` trampoline, the
+  `SDL_Event` poll and the x87 80-bit entry points.  `MEM`, the logger switch,
+  the import-name array, the CPU field accessors, `arg32`/`ret32`, mmap,
+  clocks, iconv and the SDL/FreeType calls are Rust now (`src/abi.rs`).
+  All Rust `unsafe` lives in `src/abi.rs` plus the thin `*_wrappers.rs`
+  C-ABI files.
 - First ported module: `src/legacy_c/card.c` → `src/card.rs` (deleted afterwards), same
   status codes and 0x6B8-byte record layout).
 
@@ -65,42 +71,53 @@ Order: smallest/least entangled first, always delete the C file after verify.
    `src/entry_helpers.rs` for TLS bounds checks, game-directory lookup, tick
    and hinstance, while the signal/setjmp/ucontext shims stay in
    `src/legacy_c/rust_abi.c`.
-   `font.c` is now `src/font.rs`; the raw FreeType calls live in shims in
-   `src/legacy_c/rust_abi.c` behind `src/abi.rs`.
+   `font.c` is now `src/font.rs`; FreeType itself is called through Rust
+   `extern "C"` declarations in `src/abi.rs` (the public `FT_FaceRec`/
+   `FT_GlyphSlotRec` prefixes are mirrored there with compile-time offset
+   assertions).
    `win32_kernel32.c` is now `src/kernel32.rs` + `src/kernel32_wrappers.rs`;
-   all 107 import thunks and the `k32_imports` table are exported from Rust,
-   with small C shims for threads/TLS/iconv/clocks in `rust_abi.c`.
+   all 107 import thunks and the `k32_imports` table are exported from Rust.
+   TLS, the directory lookup and the clock/iconv/`strdup` wrappers are Rust
+   libc declarations; only the emulated-thread `setjmp` trampoline and the
+   signal handlers remain in C.
    `d3d9.c` is now `src/d3d9.rs` + `src/d3d9_wrappers.rs`; its 136 COM method
    thunks, `d3d9_imports` table and COM helpers (`emu_alloc`, `com_create*`,
    `com_method_name`) are exported from Rust.
    `platform_sdl.c` is now `src/platform_sdl.rs`; window layout, bezel hole
-   detection, event/input mapping and audio queue policy are Rust, with the
-   SDL3 API calls confined to shims in `src/legacy_c/rust_abi.c` behind
-   `src/abi.rs`.
+   detection, event/input mapping and audio queue policy are Rust, and the
+   SDL3 API calls are direct Rust `extern "C"` declarations in `src/abi.rs`.
+   Only `SDL_PollEvent` stays in C, because `SDL_Event` is a union whose
+   member offsets are not stable across SDL releases.
    `render.c` is now `src/render.rs` plus the `render_*` C ABI exports in
    `src/exports.rs`: the software framebuffer lives in emulated memory and the
    rasteriser (signed triangle area, barycentric inside test,
    perspective-correct UVs, D3DCMP 1..8 z-test, texture stage ops and blending)
-   keeps the fixes already made in C. `buffer_data` and `g_verbose` remain C
-   helpers behind `src/abi.rs`; `texture_by_name` is now exported from Rust.
+   keeps the fixes already made in C. `buffer_data`, `g_verbose` and
+   `texture_by_name` are now exported by Rust; `src/abi.rs` only forwards.
    `d3dx9.c` is now `src/d3dx9.rs` + `src/d3dx9_wrappers.rs`: all 35 import
    thunks, the `d3dx9_imports` table, the 79-method ID3DXEffect vtable, the
    DDS/TGA image path, the pak texture-name harvest and the HLE `.x` frame
    hierarchy are Rust, behind safe helpers in `src/abi.rs`.
    `x86rt.c` is now `src/x86rt.rs` + `src/x86rt_wrappers.rs`: CPU registry and
    TLS dispatch, the dispatcher, ALU/flags helpers, mul/div, string ops,
-   cpuid/rdtsc, fs/gs, SSE2 and all trace/watch diagnostics are Rust. The x87
-   register file is C `long double`, so those entry points stay in
-   `src/legacy_c/rust_abi.c`; `MEM`, `x86_game_dir` and the C TLS/global arrays
-   also live there. `x86rt.h` stays because generated C code still includes its
-   inline helpers.
+   cpuid/rdtsc, fs/gs, SSE2 and all trace/watch diagnostics are Rust. The 30
+   former header-inline ALU helpers are exported from `x86rt_wrappers.rs` as
+   the `oto_x86_*` symbols the generated crate calls (plus
+   `x86_pinsrw_raw`). The x87 register file is C `long double`, so those entry
+   points stay in `src/legacy_c/rust_abi.c`; `MEM`, `g_verbose`,
+   `x86_import_name` and `x86_cpu_dead` are Rust statics, and the per-thread
+   index stays in C because the signal handler reads it directly. `x86rt.h`
+   is now only needed by the remaining C shim and by the emitter's signature
+   parser.
    `d3d9_objects.c` is now `src/d3d9_objects.rs`: texture/surface/buffer/shader
    objects in guest memory, DXT decode, LockRect and surface alias/copy. The
    surface vtable keeps `GetContainer` in slot 11 and the exact 17-entry order,
    and the texture cache tracks buffer capacity when recycling a slot.
 
-Only the C bridge (`src/legacy_c/rust_abi.c`) and the headers that generated C
-still includes remain. Every game, runtime and system-layer module is Rust.
+Only `src/legacy_c/rust_abi.c` and the project headers remain. Every game,
+runtime and system-layer module is Rust. The C file is 563 lines: 34 x87
+80-bit entry points, the signal handlers/backtrace, the watchdog pthread, the
+emulated-thread trampoline and the `SDL_Event` poll.
 
 Each module gets a Rust file with the same exported symbol names while C
 callers remain. `RUST_PORTED_C` in `agent_tools/build_game.py` lists files excluded
@@ -109,12 +126,15 @@ from the C compile; remove an entry when the C file is deleted.
 ## Phase 2 — Rust backend for the generated functions (done)
 
 `python3 agent_tools/recomp.py --lang rust --out <dir>` emits a complete Rust crate
-for the 4 884 functions and the 73 756-entry dispatch table. `cargo check` on
-that crate passes with **0 errors**, and `OTOMEDIUS_RUST_GAME=1
-python3 agent_tools/build_local.py` plus `agent_tools/verify_binary.py` passes with the whole game
-running from those Rust functions. The generated crate builds at `opt-level=1`
-to keep peak RAM below the memguard limit. The IR cache (`out/ir-cache.pkl`) makes
-emitter iterations take ~28 s instead of ~95 s.
+for the 4 884 functions and the 73 756-entry dispatch table, and it is now the
+**default build path**: `agent_tools/build_game.py` always generates Rust and no
+longer runs the C emitter. `cargo check` on that crate passes with **0 errors**
+and the plain `python3 agent_tools/build_local.py` + `agent_tools/verify_binary.py`
+gate passes with the whole game running from Rust, including the full rendered
+4700-present gate. The generated crate builds at `opt-level=1` with
+`codegen-units=256` and `panic="abort"` to keep peak RAM below the memguard
+limit. The IR cache (`out/ir-cache.pkl`) makes emitter iterations take ~28 s
+instead of ~95 s.
 
 Do **not** hand-transcribe 4 884 functions. The recompiler already has a
 language-independent IR (`xdis.Program`, `emit.Func`/`Block`). Add
@@ -129,15 +149,19 @@ language-independent IR (`xdis.Program`, `emit.Func`/`Block`). Add
   `Emitter.translate` (or a shared IR plus two renderers), not as regex over C.
 - The address table becomes a Rust `static` array of `(addr, fn, cont)`.
 
-Goal: a `out/gen-rs/` crate that compiles with the same verification gate as the C
-one before switching the build over.
+Status: the generated Rust crate is the only build path. The C emitter remains
+in `agent_tools/` as a debugging tool but is not used by the build.
 
 ## Phase 3 — runtime and final switch
 
 - `src/legacy_c/x86rt.c` is ported (`src/x86rt.rs`); `GuestMem` can now replace
   the raw `MEM` bridge and bounds-check guest addresses where the original game
   is known to be safe.
-- Remove `src/legacy_c/rust_abi.c` and every remaining `.c` file, clear
-  `RUST_PORTED_C`, and make `agent_tools/build_game.py` link only the Rust crate.
+- Removing the last C file needs a sound 80-bit soft-float for the x87 entry
+  points (do not approximate with `f64`), a way to express
+  `setjmp`/`longjmp` + `sigaction`/`ucontext` without UB, and a stable
+  `SDL_Event` layout; until then `rust_abi.c` stays. Everything else is ported.
+  When those land, delete `src/legacy_c/rust_abi.c`, clear `RUST_PORTED_C`, and
+  link only the Rust crate.
 - Keep `agent_tools/verify_binary.py` and the frame counters as the only oracle. No verify
   weakening, ever.

@@ -82,11 +82,23 @@ pub(crate) fn cpu_dead(i: usize) -> bool {
 }
 
 pub(crate) fn ret_snapshot() -> ([[u32; 2]; 64], u32) {
-    // SAFETY: the C header-inline `x86_ret_from` updates these plain globals.
+    // SAFETY: updated only by `ret_log_push` on the calling thread.
     unsafe { (x86_ret_log, x86_ret_pos) }
 }
 
-/// Updated by the header-inline `x86_ret_from` in generated C code.
+pub(crate) fn ret_log_push(at: u32, ret: u32) {
+    // SAFETY: plain diagnostic ring buffer, written from one emulated thread.
+    unsafe {
+        x86_ret_log[(x86_ret_pos & 63) as usize] = [at, ret];
+        x86_ret_pos = x86_ret_pos.wrapping_add(1);
+    }
+}
+
+pub(crate) fn verbose_level() -> i32 {
+    x86rt::verbose_level()
+}
+
+/// Ring buffer of the last returns, for crash reports.
 #[unsafe(no_mangle)]
 pub static mut x86_ret_log: [[u32; 2]; 64] = [[0; 2]; 64];
 #[unsafe(no_mangle)]
@@ -485,4 +497,125 @@ pub extern "C" fn x86_d2i(bits: u64) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_sqrt(bits: u64) -> f64 {
     x86rt::sqrt(bits)
+}
+
+/* ---------------------------------------------- generated-code ALU bridges
+ * The generated crate calls `oto_x86_*` for the helpers that used to be
+ * header inlines in x86rt.h.  They now dispatch to `x86rt`'s Rust bodies. */
+macro_rules! alu {
+    ($name:ident, $target:ident) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+            x86rt::$target(unsafe { cpu_mut(c) }, a, b, size)
+        }
+    };
+}
+
+alu!(oto_x86_add, add);
+alu!(oto_x86_adc, adc);
+alu!(oto_x86_sub, sub);
+alu!(oto_x86_sbb, sbb);
+alu!(oto_x86_and, and);
+alu!(oto_x86_or, or);
+alu!(oto_x86_xor, xor);
+alu!(oto_x86_cmp, cmp);
+alu!(oto_x86_imul2, imul2);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_test(c: *mut Cpu, a: u32, b: u32, size: i32) {
+    x86rt::test(unsafe { cpu_mut(c) }, a, b, size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_inc(c: *mut Cpu, a: u32, size: i32) -> u32 {
+    x86rt::inc(unsafe { cpu_mut(c) }, a, size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_dec(c: *mut Cpu, a: u32, size: i32) -> u32 {
+    x86rt::dec(unsafe { cpu_mut(c) }, a, size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_neg(c: *mut Cpu, a: u32, size: i32) -> u32 {
+    x86rt::neg(unsafe { cpu_mut(c) }, a, size)
+}
+
+macro_rules! shift {
+    ($name:ident, $target:ident) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 {
+            x86rt::$target(unsafe { cpu_mut(c) }, a, cnt, size)
+        }
+    };
+}
+
+shift!(oto_x86_shl, shl);
+shift!(oto_x86_shr, shr);
+shift!(oto_x86_sar, sar);
+shift!(oto_x86_rol, rol);
+shift!(oto_x86_ror, ror);
+shift!(oto_x86_rcl, rcl);
+shift!(oto_x86_rcr, rcr);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_shld(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32 {
+    x86rt::shld(unsafe { cpu_mut(c) }, d, s, cnt, size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_shrd(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32 {
+    x86rt::shrd(unsafe { cpu_mut(c) }, d, s, cnt, size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_bt(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32 {
+    x86rt::bt(unsafe { cpu_mut(c) }, a, bit, size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_bts(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32 {
+    x86rt::bts(unsafe { cpu_mut(c) }, a, bit, size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_signext(v: u32, bits: i32) -> u32 {
+    x86rt::signext(v, bits)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_jump(c: *mut Cpu, target: u32) {
+    x86rt::jump(unsafe { cpu_mut(c) }, target)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_push32(c: *mut Cpu, v: u32) {
+    x86rt::push32(unsafe { cpu_mut(c) }, v)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_peek32(c: *mut Cpu) -> u32 {
+    x86rt::peek32(unsafe { cpu_mut(c) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_r8(c: *mut Cpu, i: i32) -> u32 {
+    x86rt::r8(unsafe { cpu_mut(c) }, i)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_r8_set(c: *mut Cpu, i: i32, v: u32) {
+    x86rt::r8_set(unsafe { cpu_mut(c) }, i, v)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_x86_ret_from(c: *mut Cpu, at: u32) -> u32 {
+    x86rt::ret_from(unsafe { cpu_mut(c) }, at)
+}
+
+/// The emitter calls this instead of the header inline so it can pass the
+/// byte/word operands it loaded as u32.
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_pinsrw_raw(c: *mut Cpu, r: i32, idx: i32, v: u64) {
+    x86rt::pinsrw(unsafe { cpu_mut(c) }, r, idx, v)
 }

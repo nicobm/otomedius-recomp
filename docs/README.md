@@ -1,18 +1,46 @@
-# Otomedius — native Linux recompilation
+# Otomedius — native Linux port
 
-A native **Linux x86-64** port of the 2008 Konami arcade shooter *Otomedius*,
-built by **static recompilation** (AOT translation, not emulation): the
-original 32-bit Windows executable is translated **ahead of time** on your
-machine into native code — **Rust is the target language**; the transitional
-build still emits C — and linked against a hand-written Linux system layer
-(SDL3, pthreads, Vulkan or OpenGL for presentation). The Rust backend already
-emits and type-checks every generated function; see
-[`docs/RUST_MIGRATION.md`](RUST_MIGRATION.md). No Wine, no emulator, no JIT,
-no interpreter, no TeknoParrot.
+Play the 2008 Konami arcade shooter **Otomedius** on Linux, natively — no
+emulator, no Wine, no JIT.
 
-Development builds are **local** (`python3 agent_tools/build_local.py`, host
-toolchain); the **Flatpak** (`python3 build.py`) is the packaged build
-for people who just want to play. See [Testing](#testing-headless-silent).
+## Play it
+
+You need your own copy of the game (the `otomedius.exe` dump). The game data is
+not included in this repository.
+
+With Flatpak and `flatpak-builder` installed, building and installing is one
+command:
+
+```sh
+python3 build.py
+```
+
+The script looks for the game in your XDG **Downloads** and **Documents**
+folders (usually `~/Downloads` and `~/Documents`, localized on non-English
+systems), builds it and installs it. If your game is somewhere else, pass the
+path to the `.zip` (or to the extracted folder that contains `otomedius.exe`):
+
+```sh
+python3 build.py "/path/to/otomedius.zip"
+```
+
+Then open **Otomedius** from your application menu, or run:
+
+```sh
+flatpak run io.github.nicobm.OtomediusRecomp
+```
+
+The first build takes a few minutes. Under the hood the original executable is
+recompiled to native Rust (static recompilation, no emulation) and linked with
+the Linux system layer (SDL3, Vulkan or OpenGL).
+
+## For developers
+
+Building locally on the host (no Flatpak) uses
+`python3 agent_tools/build_local.py` and
+`python3 agent_tools/verify_binary.py`; see
+[`docs/RUST_MIGRATION.md`](RUST_MIGRATION.md) for the Rust port status and
+[Testing](#testing-headless-silent) for the verification gate.
 
 A build-time memory guard (`agent_tools/memguard.py`) watches RAM and `/dev/shm`:
 it warns (plus a GNOME notification) at 20% free and aborts at 5%, and it also
@@ -41,8 +69,9 @@ limited to `agent_tools/` and `build.py`; `flatpak/` holds packaging;
 > **Direction: the recompilation will be 100 % Rust and memory-safe.** The
 > final tree contains **no C source**: game, runtime and system layer are Rust;
 > Python is only for the recompiler/build tooling and the test scripts. The
-> current translation is C (`rc_*.c` plus `src/legacy_c/*.c`) while it is replaced
-> module by module. All Rust code goes into the root-level `src/`, declared by
+> generated game code and system layer are Rust; only `src/legacy_c/rust_abi.c`
+> remains (signals, watchdog, thread `setjmp`, `SDL_Event`, x87 80-bit) because
+> those cannot be expressed safely yet. All Rust code goes into `src/`, declared by
 > `src/Cargo.toml` as a `staticlib` crate with
 > `extern "C"` entry points while C callers remain, safe Rust by default, and
 > `unsafe` confined to a thin, documented compatibility layer. Every step must
@@ -54,14 +83,13 @@ limited to `agent_tools/` and `build.py`; `flatpak/` holds packaging;
 What "static" means here, precisely:
 
 * Every instruction of the game is decoded once, at build time, and becomes
-  native code (Rust in the target build, C in the transitional one). At run
-  time there is **no instruction decoder and no interpreter loop**: the CPU
-  executes native x86-64 code produced by the compiler.
+  native Rust code. At run time there is **no instruction decoder and no
+  interpreter loop**: the CPU executes native x86-64 code produced by the
+  compiler.
 * There is no emulated guest CPU state machine stepping through opcodes: the
   game's registers live in a plain struct (`Cpu`), its branches are local
-  block transitions (a `match`/`loop` in Rust, `goto`s in the transitional C
-  build) and its calls are native calls plus a small dispatcher for computed
-  targets.
+  block transitions (a `match`/`loop` in Rust) and its calls are native calls
+  plus a small dispatcher for computed targets.
 * The only "emulated" thing that survives is the **32-bit address space**:
   the game keeps its original pointers, so its memory is mapped inside a
   reserved 4 GiB window of the 64-bit process.
@@ -107,13 +135,15 @@ layer, memory-safe):
 rust migration [███████████████████░]  99%*   generated functions, entry point, D3D9, SDL, fonts, kernel32, .x parser, renderer, runtime helpers and native modules ported
 ```
 The generated game code itself is 100% Rust and the verification gate passes with it;
-the remaining 1% is the small C bridge (`rust_abi.c`) and the
-`x86rt.h` inline helpers that generated C still includes; every game, runtime
-and system-layer module is Rust.
+every game, runtime and system-layer module is Rust. The remaining 1% is
+`src/legacy_c/rust_abi.c` (563 lines): the x87 80-bit entry points, the signal
+handlers/backtrace, the watchdog pthread, the emulated-thread `setjmp`
+trampoline, the `SDL_Event` poll and two CPU-index accessors. The 30
+`oto_x86_*` ALU helpers generated code calls are Rust exports.
 *Tracked by module, not by instruction count: a module counts when its C file is
 gone and the verification gate still passes. The 4 884 generated `fn_*` and their
-73 756-entry table already compile as Rust (`agent_tools/recomp.py --lang rust`);
-the remaining work is the runtime and the other `src/legacy_c/*.c` modules.
+73 756-entry table compile as Rust (`agent_tools/recomp.py --lang rust`); the
+full rendered 4700-present gate also passes.
 
 Runtime (estimate: 16 of 22 checklist items):
 
@@ -468,11 +498,12 @@ AZERTY, QWERTZ and other layouts.
 ## How it works
 
 ```
- otomedius.exe ──tools.py──▶ out/gen/rc_*.c   (one C function
-       │                                        │                 per x86 function)
-       │                                        │
+ otomedius.exe ──recomp.py --lang rust──▶ out/gen-rs/  (one Rust function
+       │                                              │   per x86 function,
+       │                                              │   73 756-entry table)
+       │                                              │
        └── src/ (Rust: kernel32, d3d9, d3dx9, AVS, renderer, SDL, …) ──cargo──▶ libotomedius_rust.a
-             src/legacy_c/ (x86rt, rust_abi, d3d9_objects shims) ──cc──▶ out/otomedius-recomp
+             src/legacy_c/rust_abi.c (signals, threads, SDL_Event, x87) ──cc──▶ out/otomedius-recomp
                 SDL3 presentation: Vulkan on bare metal, OpenGL/virgl in a Boxes VM
                  └─ build.py ──▶ installed Flatpak (sandbox)
 ```
@@ -480,8 +511,9 @@ AZERTY, QWERTZ and other layouts.
 - The original image is mapped at its original base address inside a reserved
   4 GiB region, so every 32-bit pointer the game stored in its own memory keeps
   working.
-- Every discovered x86 function becomes a C function. Registers and flags live
-  in a per-thread `cpu_t`; branches inside a function are C `goto`s.
+- Every discovered x86 function becomes a Rust function. Registers and flags
+  live in a per-thread `cpu_t`; branches inside a function are block
+  assignments in a `loop`/`match`.
 - `call`, `ret`, indirect jumps and tail jumps leave the generated function and
   come back through a dispatcher that maps a 32-bit address to a
   (function, continuation) pair, so return addresses are first-class entry
@@ -498,7 +530,7 @@ AZERTY, QWERTZ and other layouts.
 |---|---|
 | `src/` | all Rust game/runtime modules (`lib.rs`, `abi.rs`, `exports.rs`, …) |
 | `src/Cargo.toml` | Rust `staticlib` manifest, linked by `build_game.py` |
-| `src/legacy_c/` | C sources not yet ported (CPU runtime shims, `d3d9_objects.c`) |
+| `src/legacy_c/` | minimal C shim (`rust_abi.c`: signals, watchdog, thread `setjmp`, `SDL_Event`, x87 `long double`) + shared headers |
 | `agent_tools/` | internal agent tooling: PE reader, x86 discovery/decoder, C/Rust emitters, driver |
 | `agent_tools/exe.sha256` | hash of the executable the port is validated against |
 | `build.py` | packaging for players: dump check, runtime/SDK, capstone wheel, `flatpak-builder`, install |

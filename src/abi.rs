@@ -170,137 +170,108 @@ pub fn find_c_import(dll: &str, name: &str) -> Option<FoundImport> {
     None
 }
 
+/// Base of the flat 4 GiB emulated address space.  Defined here (not in C) so
+/// the last C shim can simply `extern` it; the mapping itself is reserved in
+/// `memory.rs` and installed with `set_mem`.
+#[unsafe(no_mangle)]
+pub static mut MEM: *mut u8 = ptr::null_mut();
+
+/// Logger verbosity (`OTOMEDIUS_LOG`).  Kept as a C-visible global for the
+/// thread-start messages that still live in `rust_abi.c`.
+#[unsafe(no_mangle)]
+pub static mut g_verbose: i32 = 1;
+
+/// Diagnostic name of the import currently executing on each emulated thread,
+/// read by the C fault handler when it prints a crash report.
+#[unsafe(no_mangle)]
+pub static mut x86_import_name: [*const c_char; 64] = [ptr::null(); 64];
+
+/// Per-thread liveness flags, written by the C thread trampoline.
+#[unsafe(no_mangle)]
+pub static mut x86_cpu_dead: [i32; 64] = [0; 64];
+
+thread_local! {
+    /// Per-thread CPU owned by `x86rt::cpu()`.  A `Cell` with a const
+    /// initialiser is a plain TLS slot (no allocation, no lazy init), so the
+    /// signal-safe read path stays simple.
+    static TLS_CPU: std::cell::Cell<*mut crate::x86rt::Cpu> =
+        const { std::cell::Cell::new(ptr::null_mut()) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_tls_cpu_get() -> *mut crate::x86rt::Cpu {
+    TLS_CPU.with(|slot| slot.get())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_tls_cpu_set(cpu: *mut crate::x86rt::Cpu) {
+    TLS_CPU.with(|slot| slot.set(cpu))
+}
+
 unsafe extern "C" {
-    fn oto_arg32(i: i32) -> u32;
-    fn oto_ret32(v: u32);
-    fn oto_mem() -> *mut u8;
-    fn oto_game_dir() -> *const c_char;
-    fn oto_log_line(msg: *const c_char);
-    fn oto_reserve_mem() -> *mut u8;
-    fn oto_cpu_set_teb(v: u32);
-    fn oto_cpu_set_stack(v: u32);
-    fn oto_cpu_esp() -> u32;
-    fn oto_cpu_set_esp(v: u32);
-    fn oto_cpu_eax() -> u32;
-    fn oto_guest_push(v: u32);
-    fn x86_dispatch(addr: u32);
-    fn x86_run();
-    fn platform_wait();
-    #[link_name = "x86_bad_target"]
-    fn oto_bad_target(addr: u32);
-    #[link_name = "x86_trace_dump"]
-    fn oto_trace_dump();
-    fn oto_note_import(name: *const c_char);
-    fn oto_clear_import();
-    fn oto_cpu_eip() -> u32;
-    fn oto_cpu_set_eip(v: u32);
-    fn oto_cpu_teb() -> u32;
-    fn oto_com_method_name(thunk: u32) -> *const c_char;
-    fn oto_emu_alloc(size: u32) -> u32;
-    fn oto_read_pad(out: *mut PadState);
-    fn oto_read_touch(out: *mut TouchState);
-    fn oto_audio_open(rate: i32, channels: i32) -> i32;
-    fn oto_audio_write(data: *const u8, len: i32);
-    fn oto_audio_close();
-    fn oto_win_tick() -> u32;
-    fn oto_font_init();
-    fn oto_font_shutdown();
-    fn oto_font_available() -> i32;
-    fn oto_font_add_memory(data: *const u8, size: u64) -> i32;
-    fn oto_font_create(height: i32, face: *const c_char) -> u32;
-    fn oto_font_select(handle: u32);
-    fn oto_font_destroy(handle: u32);
-    fn oto_font_text_metrics(handle: u32, tm: u32) -> i32;
-    fn oto_font_abc_widths(handle: u32, first: u32, last: u32, abc: u32) -> i32;
-    fn oto_font_glyph_outline(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
-                              buf: u32, size: *mut u32) -> i32;
-    fn oto_font_glyph_bitmap(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
-                             buf: u32, size: *mut u32) -> i32;
-    fn oto_ft_init() -> i32;
-    fn oto_ft_done();
-    fn oto_ft_face_file(path: *const c_char) -> u64;
-    fn oto_ft_face_mem(data: *const u8, size: i64) -> u64;
-    fn oto_ft_done_face(h: u64);
-    fn oto_ft_set_px(h: u64, px: u32) -> i32;
-    fn oto_ft_char_index(h: u64, ch: u32) -> u32;
-    fn oto_ft_load(h: u64, gi: u32, flags: i32) -> i32;
-    fn oto_ft_load_char(h: u64, ch: u32, flags: i32) -> i32;
-    fn oto_ft_metrics(h: u64, out: *mut FtMetrics);
-    fn oto_ft_bitmap(h: u64, out: *mut FtBitmap);
-    fn oto_ft_decompose(h: u64, mv: FtMove, ln: FtLine, cn: FtConic,
-                        cb: FtCubic, user: *mut c_void) -> i32;
-    fn oto_cpu_ebp() -> u32;
-    fn oto_cpu_ecx() -> u32;
-    fn oto_cpu_ebx() -> u32;
-    fn oto_cpu_esi() -> u32;
-    fn oto_cpu_edi() -> u32;
-    fn oto_cpu_set_eax(v: u32);
-    fn oto_cpu_set_ebp(v: u32);
-    fn oto_cpu_set_ebx(v: u32);
-    fn oto_cpu_set_esi(v: u32);
-    fn oto_cpu_set_edi(v: u32);
-    fn oto_render_presents() -> u32;
-    fn oto_call_stdcall(target: u32, args: *const u32, nargs: i32) -> u32;
-    fn oto_fake_model_iface() -> u32;
-    fn oto_render_framebuffer_guest() -> u32;
-    fn oto_render_framebuffer(w: *mut i32, h: *mut i32) -> *const u8;
-    fn oto_texture_argb(obj: u32, w: *mut u32, h: *mut u32) -> u32;
-    fn oto_strdup_c(text: *const c_char) -> *mut c_char;
-    fn oto_thread_begin(start: u32, param: u32, stack_top: u32, teb: u32);
-    fn oto_thread_exit();
-    fn oto_tls_set(idx: u32, v: u32);
-    fn oto_tls_get(idx: u32) -> u32;
-    fn oto_clock_ms() -> u64;
-    fn oto_clock_us() -> u64;
-    fn oto_filetime() -> u64;
-    fn oto_thread_id() -> u32;
-    fn oto_iconv(from: *const c_char, to: *const c_char, src: *const u8,
-                 srclen: usize, dst: *mut u8, dstlen: usize) -> isize;
-    fn oto_com_create_named(name: *const c_char, methods: *const Method,
-                            count: i32, extra: u32) -> u32;
+    /* Thread trampoline and process-wide C runtime pieces that need
+     * setjmp/longjmp, sigaction or ucontext. */
+    #[link_name = "x86_thread_begin"]
+    fn c_thread_begin(start: u32, param: u32, stack_top: u32, teb: u32) -> i32;
+    #[link_name = "x86_thread_exit"]
+    fn c_thread_exit() -> i32;
     fn oto_install_fault_handler();
-    fn oto_find_game_dir(out: *mut c_char, cap: usize) -> i32;
     fn oto_start_watchdog();
-    #[link_name = "win_set_game_dir"]
-    fn oto_set_game_dir(path: *const c_char);
-    #[link_name = "x86_mem_init"]
-    fn oto_mem_init() -> i32;
-    #[link_name = "x86_load_image"]
-    fn oto_load_image(path: *const c_char) -> i32;
-    #[link_name = "g_verbose"]
-    static G_VERBOSE: i32;
-    #[link_name = "game_config_load"]
-    fn oto_config_load();
-    #[link_name = "game_state_init"]
-    fn oto_state_init();
-    #[link_name = "platform_init"]
-    fn oto_platform_init() -> i32;
-    #[link_name = "platform_shutdown"]
-    fn oto_platform_shutdown();
-    #[link_name = "dsound_shutdown"]
-    fn oto_dsound_shutdown();
-    #[link_name = "x86_stack_top"]
-    fn oto_stack_top() -> u32;
-    #[link_name = "x86_entry_address"]
-    fn oto_entry_address() -> u32;
-    #[link_name = "x86_run"]
-    fn oto_run();
-    #[link_name = "bind_imports"]
-    fn oto_bind_imports(base: u32) -> i32;
-    static mut MEM: *mut u8;
+}
+
+/* ------------------------------------------------------------ libc bridge */
+#[repr(C)]
+struct Timespec { tv_sec: i64, tv_nsec: i64 }
+
+unsafe extern "C" {
+    fn clock_gettime(clock: i32, out: *mut Timespec) -> i32;
+    fn pthread_self() -> usize;
+    fn strdup(text: *const c_char) -> *mut c_char;
+    fn iconv_open(to: *const c_char, from: *const c_char) -> *mut c_void;
+    #[link_name = "iconv"]
+    fn libc_iconv(cd: *mut c_void, inbuf: *mut *mut u8, inleft: *mut usize,
+                  outbuf: *mut *mut u8, outleft: *mut usize) -> usize;
+    fn iconv_close(cd: *mut c_void) -> i32;
+    fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32,
+            fd: i32, offset: i64) -> *mut c_void;
+}
+
+const CLOCK_MONOTONIC: i32 = 1;
+const PROT_READ: i32 = 1;
+const PROT_WRITE: i32 = 2;
+const MAP_PRIVATE: i32 = 2;
+const MAP_ANONYMOUS: i32 = 0x20;
+const MAP_NORESERVE: i32 = 0x4000;
+const X86_MEM_SIZE: usize = 0x1_0000_0000;
+
+fn monotonic() -> Timespec {
+    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid writable timespec.
+    unsafe { clock_gettime(CLOCK_MONOTONIC, &mut ts) };
+    ts
+}
+
+#[inline]
+fn cpu() -> *mut crate::x86rt::Cpu {
+    crate::x86rt::cpu()
+}
+
+/// Monotonic counter for the emulated RDTSC instruction (~3 GHz ticks).
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_rdtsc_value() -> u64 {
+    let ts = monotonic();
+    (ts.tv_sec as u64).wrapping_mul(3_000_000_000)
+        .wrapping_add((ts.tv_nsec as u64).wrapping_mul(3))
 }
 
 /// Read a 32-bit stack argument of the native import call (cdecl, arg 0-based).
 pub fn arg32(i: i32) -> u32 {
-    // SAFETY: the C runtime always has a live cpu_t and a valid stack frame
-    // while an import thunk is executing.
-    unsafe { oto_arg32(i) }
+    mem_u32(cpu_esp().wrapping_add(4).wrapping_add(4u32.wrapping_mul(i as u32)))
 }
 
 /// Write the native import's return value into EAX.
 pub fn ret32(v: u32) {
-    // SAFETY: same call frame as `arg32`.
-    unsafe { oto_ret32(v) }
+    cpu_set_eax(v)
 }
 
 /// Borrow `len` bytes of emulated guest memory at `addr`.
@@ -309,87 +280,90 @@ pub fn ret32(v: u32) {
 /// card records those ranges are fixed game buffers.
 pub fn mem_slice(addr: u32, len: usize) -> &'static [u8] {
     // SAFETY: see above; the 4 GiB mapping is resident for the process lifetime.
-    unsafe { std::slice::from_raw_parts(oto_mem().add(addr as usize), len) }
+    unsafe { std::slice::from_raw_parts(MEM.add(addr as usize), len) }
 }
 
 pub fn mem_write(addr: u32, data: &[u8]) {
     // SAFETY: see `mem_slice`; the destination is a game-owned buffer.
-    unsafe { ptr::copy_nonoverlapping(data.as_ptr(), oto_mem().add(addr as usize), data.len()) }
+    unsafe { ptr::copy_nonoverlapping(data.as_ptr(), MEM.add(addr as usize), data.len()) }
 }
 
 pub fn mem_zero(addr: u32, len: usize) {
     // SAFETY: see `mem_slice`; the destination is a game-owned buffer.
-    unsafe { ptr::write_bytes(oto_mem().add(addr as usize), 0, len) }
+    unsafe { ptr::write_bytes(MEM.add(addr as usize), 0, len) }
 }
 
 pub fn mem_u8(addr: u32) -> u8 {
     // SAFETY: one byte inside the resident guest mapping.
-    unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const u8) }
+    unsafe { ptr::read_unaligned(MEM.add(addr as usize) as *const u8) }
 }
 
 pub fn mem_u16(addr: u32) -> u16 {
     // SAFETY: two bytes inside the resident guest mapping.
-    unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const u16) }
+    unsafe { ptr::read_unaligned(MEM.add(addr as usize) as *const u16) }
 }
 
 pub fn mem_u32(addr: u32) -> u32 {
     // SAFETY: four bytes inside the resident guest mapping; unaligned reads are
     // allowed on x86-64.
-    unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const u32) }
+    unsafe { ptr::read_unaligned(MEM.add(addr as usize) as *const u32) }
 }
 
 
 pub fn mem_set_u8(addr: u32, value: u8) {
     // SAFETY: one byte inside the resident guest mapping.
-    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut u8, value) }
+    unsafe { ptr::write_unaligned(MEM.add(addr as usize) as *mut u8, value) }
 }
 
 pub fn mem_set_u16(addr: u32, value: u16) {
     // SAFETY: two bytes inside the resident guest mapping.
-    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut u16, value) }
+    unsafe { ptr::write_unaligned(MEM.add(addr as usize) as *mut u16, value) }
 }
 
 pub fn mem_set_u32(addr: u32, value: u32) {
     // SAFETY: four bytes inside the resident guest mapping.
-    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut u32, value) }
+    unsafe { ptr::write_unaligned(MEM.add(addr as usize) as *mut u32, value) }
 }
 
 pub fn mem_u64(addr: u32) -> u64 {
     // SAFETY: eight bytes inside the resident guest mapping.
-    unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const u64) }
+    unsafe { ptr::read_unaligned(MEM.add(addr as usize) as *const u64) }
 }
 
 pub fn mem_set_u64(addr: u32, value: u64) {
     // SAFETY: eight bytes inside the resident guest mapping.
-    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut u64, value) }
+    unsafe { ptr::write_unaligned(MEM.add(addr as usize) as *mut u64, value) }
 }
 
 pub fn mem_set_f64(addr: u32, value: f64) {
     // SAFETY: eight bytes inside the resident guest mapping.
-    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut f64, value) }
+    unsafe { ptr::write_unaligned(MEM.add(addr as usize) as *mut f64, value) }
 }
 
 pub fn mem_set_f32(addr: u32, value: f32) {
     // SAFETY: four bytes inside the resident guest mapping.
-    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut f32, value) }
+    unsafe { ptr::write_unaligned(MEM.add(addr as usize) as *mut f32, value) }
 }
 
 /// Game directory (`win_game_dir()`), valid for the lifetime of the process.
 pub fn game_dir() -> &'static str {
-    // SAFETY: the C runtime returns a pointer to a static/owning buffer.
-    unsafe { CStr::from_ptr(oto_game_dir()) }
+    // SAFETY: the kernel32 module hands out a leaked C string.
+    unsafe { CStr::from_ptr(crate::kernel32::game_dir_ptr()) }
         .to_str()
         .unwrap_or(".")
 }
 
-/// Reserve the flat 4 GiB guest address space (C `mmap` bridge).
+/// Reserve the flat 4 GiB guest address space.
 pub fn reserve_mem() -> Option<*mut u8> {
-    // SAFETY: the C side maps anonymous memory and never frees it.
-    let ptr = unsafe { oto_reserve_mem() };
+    // SAFETY: anonymous private mapping; the process never frees it.
+    let ptr = unsafe {
+        mmap(ptr::null_mut(), X86_MEM_SIZE, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0)
+    };
     if ptr as usize == usize::MAX {
         None
     } else {
-        Some(ptr)
+        Some(ptr as *mut u8)
     }
 }
 
@@ -404,55 +378,47 @@ pub fn set_mem(ptr: *mut u8) {
 
 pub fn cpu_set_teb(v: u32) {
     // SAFETY: a live emulated CPU always exists inside the game loop.
-    unsafe { oto_cpu_set_teb(v) }
+    unsafe { (*cpu()).teb = v }
 }
 
 pub fn cpu_set_stack(v: u32) {
     // SAFETY: see `cpu_set_teb`.
-    unsafe { oto_cpu_set_stack(v) }
+    unsafe { let c = &mut *cpu(); c.esp = v; c.ebp = v; }
 }
 
 pub fn cpu_esp() -> u32 {
     // SAFETY: a live emulated CPU always exists during a native import call.
-    unsafe { oto_cpu_esp() }
+    unsafe { (*cpu()).esp }
 }
 
 pub fn cpu_set_esp(v: u32) {
     // SAFETY: see `cpu_esp`.
-    unsafe { oto_cpu_set_esp(v) }
+    unsafe { (*cpu()).esp = v }
 }
 
 pub fn cpu_eax() -> u32 {
     // SAFETY: see `cpu_esp`.
-    unsafe { oto_cpu_eax() }
+    unsafe { (*cpu()).eax }
 }
 
 pub const X86_RET_SENTINEL: u32 = 0xffff_fff1;
 
 pub fn guest_push(v: u32) {
     // SAFETY: the dispatcher owns the guest stack frame.
-    unsafe { oto_guest_push(v) }
+    unsafe {
+        let c = &mut *cpu();
+        c.esp = c.esp.wrapping_sub(4);
+        mem_set_u32(c.esp, v);
+    }
 }
 
-pub fn dispatch(addr: u32) {
-    // SAFETY: `addr` is a game code address resolved by the dispatcher.
-    unsafe { x86_dispatch(addr) }
-}
+pub fn dispatch(addr: u32) { crate::x86rt::dispatch(addr) }
 
-pub fn run_cpu() {
-    // SAFETY: called only from a native import while the CPU is active.
-    unsafe { x86_run() }
-}
+pub fn run_cpu() { crate::x86rt::run() }
 
-pub fn bad_target(addr: u32) {
-    // SAFETY: only reports an invalid dispatcher address.
-    unsafe { oto_bad_target(addr) }
-}
+pub fn bad_target(addr: u32) { crate::x86rt::bad_target(addr) }
 
-pub fn trace_dump() {
-    // SAFETY: diagnostic only.
-    unsafe { oto_trace_dump() }
-}
+pub fn trace_dump() { crate::x86rt::trace_dump() }
 
 pub fn call_thunk(func: Option<unsafe extern "C" fn()>) {
     // SAFETY: the pointer came from a registered native import.
@@ -462,60 +428,57 @@ pub fn call_thunk(func: Option<unsafe extern "C" fn()>) {
 }
 
 pub fn note_import(name: &CStr) {
-    // SAFETY: `name` outlives the call (it is owned by the thunk table).
-    unsafe { oto_note_import(name.as_ptr()) }
+    let idx = cpu_idx_get();
+    if (0..64).contains(&idx) {
+        // SAFETY: the thunk table owns `name` for the process lifetime.
+        unsafe { x86_import_name[idx as usize] = name.as_ptr() }
+    }
 }
 
 pub fn clear_import() {
-    // SAFETY: clears a TLS diagnostic pointer.
-    unsafe { oto_clear_import() }
+    let idx = cpu_idx_get();
+    if (0..64).contains(&idx) {
+        // SAFETY: clears a TLS diagnostic pointer.
+        unsafe { x86_import_name[idx as usize] = ptr::null() }
+    }
 }
 
 pub fn cpu_eip() -> u32 {
     // SAFETY: a live emulated CPU exists during import dispatch.
-    unsafe { oto_cpu_eip() }
+    unsafe { (*cpu()).eip }
 }
 
 pub fn cpu_set_eip(v: u32) {
     // SAFETY: see `cpu_eip`.
-    unsafe { oto_cpu_set_eip(v) }
+    unsafe { (*cpu()).eip = v }
 }
 
 pub fn cpu_teb() -> u32 {
     // SAFETY: see `cpu_eip`.
-    unsafe { oto_cpu_teb() }
+    unsafe { (*cpu()).teb }
 }
 
 /* ---------------------------------------------------------- CPU registers
  * Field accessors for the dispatcher and diagnostics.  They never hold a Rust
  * reference across a call into generated/native code, so re-entry through
- * `x86_cpu()` stays sound. */
+ * `x86_cpu()` stays sound.  The per-thread index stays in C because the signal
+ * handler reads it directly. */
 unsafe extern "C" {
-    fn oto_cpu_edx() -> u32;
-    fn oto_cpu_cont() -> u16;
-    fn oto_cpu_set_cont(v: u16);
-    fn oto_cpu_entry_esp() -> u32;
-    fn oto_cpu_set_entry_esp(v: u32);
-    fn oto_cpu_esp_check() -> u8;
-    fn oto_cpu_set_esp_check(v: u8);
     fn oto_cpu_idx_get() -> i32;
     fn oto_cpu_idx_set(v: i32);
 }
 
-pub fn cpu_edx() -> u32 { unsafe { oto_cpu_edx() } }
-pub fn cpu_cont() -> u16 { unsafe { oto_cpu_cont() } }
-pub fn cpu_set_cont(v: u16) { unsafe { oto_cpu_set_cont(v) } }
-pub fn cpu_entry_esp() -> u32 { unsafe { oto_cpu_entry_esp() } }
-pub fn cpu_set_entry_esp(v: u32) { unsafe { oto_cpu_set_entry_esp(v) } }
-pub fn cpu_esp_check() -> u8 { unsafe { oto_cpu_esp_check() } }
-pub fn cpu_set_esp_check(v: u8) { unsafe { oto_cpu_set_esp_check(v) } }
+pub fn cpu_edx() -> u32 { unsafe { (*cpu()).edx } }
+pub fn cpu_cont() -> u16 { unsafe { (*cpu()).cont } }
+pub fn cpu_set_cont(v: u16) { unsafe { (*cpu()).cont = v } }
+pub fn cpu_entry_esp() -> u32 { unsafe { (*cpu()).entry_esp } }
+pub fn cpu_set_entry_esp(v: u32) { unsafe { (*cpu()).entry_esp = v } }
+pub fn cpu_esp_check() -> u8 { unsafe { (*cpu()).esp_check } }
+pub fn cpu_set_esp_check(v: u8) { unsafe { (*cpu()).esp_check = v } }
 pub fn cpu_idx_get() -> i32 { unsafe { oto_cpu_idx_get() } }
 pub fn cpu_idx_set(v: i32) { unsafe { oto_cpu_idx_set(v) } }
 
-pub fn emu_alloc(size: u32) -> u32 {
-    // SAFETY: the C allocator returns aligned guest memory.
-    unsafe { oto_emu_alloc(size) }
-}
+pub fn emu_alloc(size: u32) -> u32 { crate::d3d9::emu_alloc(size) }
 
 /// Write a NUL-terminated string into a C buffer; returns 0 when too small.
 pub fn host_slice<'a>(p: *const u8, len: usize) -> &'a [u8] {
@@ -530,12 +493,12 @@ pub fn ptr_offset<T>(p: *const T, n: usize) -> *const T {
 
 pub fn guest_ptr(addr: u32) -> *const u8 {
     // SAFETY: the 4 GiB guest mapping is resident.
-    unsafe { oto_mem().add(addr as usize) }
+    unsafe { MEM.add(addr as usize) }
 }
 
 pub fn guest_addr(p: *const u8) -> u32 {
     // SAFETY: `p` points inside the guest mapping.
-    unsafe { p.offset_from(oto_mem()) as u32 }
+    unsafe { p.offset_from(MEM) as u32 }
 }
 
 pub fn write_u32(out: *mut u32, value: u32) {
@@ -582,146 +545,389 @@ pub fn write_cstr(out: *mut c_char, cap: usize, text: &str) -> i32 {
 
 pub fn read_pad() -> PadState {
     let mut pad = PadState::default();
-    // SAFETY: `pad` is a valid C struct passed by pointer.
-    unsafe { oto_read_pad(&mut pad) };
+    crate::platform_sdl::read_pad(&mut pad);
     pad
 }
 
 pub fn read_touch() -> TouchState {
     let mut touch = TouchState::default();
-    // SAFETY: `touch` is a valid C struct passed by pointer.
-    unsafe { oto_read_touch(&mut touch) };
+    crate::platform_sdl::read_touch(&mut touch);
     touch
 }
 
 pub fn win_tick() -> u32 {
-    // SAFETY: the platform tick counter has no preconditions.
-    unsafe { oto_win_tick() }
+    let mut lo = 0u32;
+    crate::entry_helpers::tick(&mut lo);
+    lo
 }
 
-pub fn font_init() { unsafe { oto_font_init() } }
-pub fn font_shutdown() { unsafe { oto_font_shutdown() } }
-pub fn font_available() -> bool { unsafe { oto_font_available() != 0 } }
+/* Font calls take the module lock that the C ABI entry points use, so the
+ * locking discipline survives the removal of the C forwarding layer. */
+pub fn font_lock() -> std::sync::MutexGuard<'static, ()> {
+    crate::font::LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn font_init() {
+    let _g = font_lock();
+    crate::font::init();
+}
+pub fn font_shutdown() {
+    let _g = font_lock();
+    crate::font::shutdown();
+}
+pub fn font_available() -> bool {
+    let _g = font_lock();
+    crate::font::available() != 0
+}
 
 pub fn font_add_memory(data: &[u8]) -> bool {
-    // SAFETY: the font backend reads `size` bytes from `data` synchronously.
-    unsafe { oto_font_add_memory(data.as_ptr(), data.len() as u64) != 0 }
+    let _g = font_lock();
+    crate::font::add_memory(data) != 0
 }
 
 pub fn font_create(height: i32, face: &str) -> u32 {
-    let Ok(name) = CString::new(face) else { return 0 };
-    // SAFETY: `name` outlives the call; the backend copies what it needs.
-    unsafe { oto_font_create(height, name.as_ptr()) }
+    let _g = font_lock();
+    crate::font::create(height, face)
 }
 
-pub fn font_select(handle: u32) { unsafe { oto_font_select(handle) } }
-pub fn font_destroy(handle: u32) { unsafe { oto_font_destroy(handle) } }
+pub fn font_select(handle: u32) {
+    let _g = font_lock();
+    crate::font::select(handle);
+}
+pub fn font_destroy(handle: u32) {
+    let _g = font_lock();
+    crate::font::destroy(handle);
+}
 
 pub fn font_text_metrics(handle: u32, tm: u32) -> bool {
-    unsafe { oto_font_text_metrics(handle, tm) != 0 }
+    let _g = font_lock();
+    crate::font::text_metrics(handle, tm) != 0
 }
 
 pub fn font_abc_widths(handle: u32, first: u32, last: u32, abc: u32) -> bool {
-    unsafe { oto_font_abc_widths(handle, first, last, abc) != 0 }
+    let _g = font_lock();
+    crate::font::abc_widths(handle, first, last, abc) != 0
 }
 
-pub fn ft_init() -> bool { unsafe { oto_ft_init() != 0 } }
-pub fn ft_done() { unsafe { oto_ft_done() } }
+/* ----------------------------------------------------------- FreeType
+ * FreeType is a C library, so the structures are mirrored here.  Only the
+ * prefix up to the field the port reads is declared; the `const` assertions
+ * pin the offsets against FreeType 2.x's stable public ABI. */
+#[repr(C)]
+pub struct FtGeneric {
+    pub data: *mut c_void,
+    pub finalizer: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
+#[repr(C)]
+pub struct FtBBox { pub x_min: i64, pub y_min: i64, pub x_max: i64, pub y_max: i64 }
+
+#[repr(C)]
+pub struct FtFaceRec {
+    num_faces: i64, face_index: i64, face_flags: i64, style_flags: i64,
+    num_glyphs: i64,
+    family_name: *mut c_char, style_name: *mut c_char,
+    num_fixed_sizes: i32, available_sizes: *mut c_void,
+    num_charmaps: i32, charmaps: *mut c_void,
+    generic: FtGeneric, bbox: FtBBox,
+    units_per_em: u16, ascender: i16, descender: i16, height: i16,
+    max_advance_width: i16, max_advance_height: i16,
+    underline_position: i16, underline_thickness: i16,
+    pub glyph: *mut FtGlyphSlotRec, pub size: *mut FtSizeRec,
+    charmap: *mut c_void,
+}
+
+#[repr(C)]
+pub struct FtSizeMetrics {
+    x_ppem: u16, y_ppem: u16,
+    x_scale: i64, y_scale: i64,
+    pub ascender: i64, pub descender: i64,
+    pub height: i64, pub max_advance: i64,
+}
+
+#[repr(C)]
+pub struct FtSizeRec {
+    face: *mut FtFaceRec,
+    generic: FtGeneric,
+    pub metrics: FtSizeMetrics,
+}
+
+#[repr(C)]
+pub struct FtGlyphMetrics {
+    pub width: i64, pub height: i64,
+    pub hori_bearing_x: i64, pub hori_bearing_y: i64,
+    pub hori_advance: i64,
+    vert_bearing_x: i64, vert_bearing_y: i64, vert_advance: i64,
+}
+
+#[repr(C)]
+pub struct FtBitmapRec {
+    pub rows: u32, pub width: u32, pub pitch: i32, pub buffer: *mut u8,
+    num_grays: u16, pub pixel_mode: u8, palette_mode: u8, palette: *mut c_void,
+}
+
+#[repr(C)]
+pub struct FtOutline {
+    n_contours: u16, n_points: u16,
+    points: *mut FtVector, tags: *mut u8, contours: *mut u16, flags: i32,
+}
+
+#[repr(C)]
+pub struct FtGlyphSlotRec {
+    library: *mut c_void,
+    face: *mut FtFaceRec,
+    next: *mut FtGlyphSlotRec,
+    glyph_index: u32,
+    generic: FtGeneric,
+    pub metrics: FtGlyphMetrics,
+    linear_hori_advance: i64,
+    linear_vert_advance: i64,
+    pub advance: FtVector,
+    format: i32,
+    pub bitmap: FtBitmapRec,
+    pub bitmap_left: i32,
+    pub bitmap_top: i32,
+    pub outline: FtOutline,
+}
+
+#[repr(C)]
+pub struct FtOutlineFuncs {
+    move_to: FtMove, line_to: FtLine, conic_to: FtConic, cubic_to: FtCubic,
+    shift: i32, delta: i64,
+}
+
+/* Offsets checked against the installed FreeType headers; these are the
+ * invariants the mirror above depends on. */
+const _: () = {
+    assert!(core::mem::offset_of!(FtFaceRec, glyph) == 152);
+    assert!(core::mem::offset_of!(FtFaceRec, size) == 160);
+    assert!(core::mem::offset_of!(FtSizeRec, metrics) == 24);
+    assert!(core::mem::offset_of!(FtSizeMetrics, ascender) == 24);
+    assert!(core::mem::offset_of!(FtSizeMetrics, height) == 40);
+    assert!(core::mem::offset_of!(FtGlyphSlotRec, metrics) == 48);
+    assert!(core::mem::offset_of!(FtGlyphSlotRec, advance) == 128);
+    assert!(core::mem::offset_of!(FtGlyphSlotRec, bitmap) == 152);
+    assert!(core::mem::offset_of!(FtGlyphSlotRec, outline) == 200);
+    assert!(core::mem::offset_of!(FtBitmapRec, pitch) == 8);
+    assert!(core::mem::offset_of!(FtBitmapRec, buffer) == 16);
+    assert!(core::mem::offset_of!(FtOutline, points) == 8);
+    assert!(core::mem::offset_of!(FtOutline, flags) == 32);
+    assert!(core::mem::size_of::<FtOutlineFuncs>() == 48);
+};
+
+unsafe extern "C" {
+    fn FT_Init_FreeType(library: *mut *mut c_void) -> i32;
+    fn FT_Done_FreeType(library: *mut c_void) -> i32;
+    fn FT_New_Face(library: *mut c_void, path: *const c_char, index: i64,
+                   face: *mut *mut FtFaceRec) -> i32;
+    fn FT_New_Memory_Face(library: *mut c_void, data: *const u8, size: i64,
+                          index: i64, face: *mut *mut FtFaceRec) -> i32;
+    fn FT_Done_Face(face: *mut FtFaceRec) -> i32;
+    fn FT_Set_Pixel_Sizes(face: *mut FtFaceRec, width: u32, height: u32) -> i32;
+    fn FT_Get_Char_Index(face: *mut FtFaceRec, ch: u64) -> u32;
+    fn FT_Load_Glyph(face: *mut FtFaceRec, index: u32, flags: i32) -> i32;
+    fn FT_Load_Char(face: *mut FtFaceRec, ch: u64, flags: i32) -> i32;
+    fn FT_Outline_Decompose(outline: *const FtOutline, funcs: *const FtOutlineFuncs,
+                            user: *mut c_void) -> i32;
+}
+
+static FT_LIB: std::sync::atomic::AtomicPtr<c_void> =
+    std::sync::atomic::AtomicPtr::new(ptr::null_mut());
+
+fn ft_lib() -> *mut c_void {
+    FT_LIB.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn ft_init() -> bool {
+    let mut lib: *mut c_void = ptr::null_mut();
+    // SAFETY: FreeType writes the library handle into `lib`.
+    if unsafe { FT_Init_FreeType(&mut lib) } == 0 {
+        FT_LIB.store(lib, std::sync::atomic::Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
+}
+pub fn ft_done() {
+    let lib = FT_LIB.swap(ptr::null_mut(), std::sync::atomic::Ordering::Relaxed);
+    if !lib.is_null() {
+        // SAFETY: `lib` came from FT_Init_FreeType and is released once.
+        unsafe { FT_Done_FreeType(lib) };
+    }
+}
 pub fn ft_face_file(path: &str) -> u64 {
     let Ok(text) = CString::new(path) else { return 0 };
-    unsafe { oto_ft_face_file(text.as_ptr()) }
+    let mut face: *mut FtFaceRec = ptr::null_mut();
+    // SAFETY: `text` is NUL terminated and outlives the call.
+    if unsafe { FT_New_Face(ft_lib(), text.as_ptr(), 0, &mut face) } == 0 {
+        face as u64
+    } else {
+        0
+    }
 }
 pub fn ft_face_mem(data: &[u8]) -> u64 {
-    unsafe { oto_ft_face_mem(data.as_ptr(), data.len() as i64) }
+    let mut face: *mut FtFaceRec = ptr::null_mut();
+    // SAFETY: FreeType borrows `data`, which the caller keeps alive.
+    if unsafe { FT_New_Memory_Face(ft_lib(), data.as_ptr(), data.len() as i64, 0, &mut face) } == 0 {
+        face as u64
+    } else {
+        0
+    }
 }
-pub fn ft_done_face(h: u64) { unsafe { oto_ft_done_face(h) } }
-pub fn ft_set_px(h: u64, px: u32) -> bool { unsafe { oto_ft_set_px(h, px) != 0 } }
-pub fn ft_char_index(h: u64, ch: u32) -> u32 { unsafe { oto_ft_char_index(h, ch) } }
-pub fn ft_load(h: u64, gi: u32, flags: i32) -> bool { unsafe { oto_ft_load(h, gi, flags) != 0 } }
-pub fn ft_load_char(h: u64, ch: u32, flags: i32) -> bool { unsafe { oto_ft_load_char(h, ch, flags) != 0 } }
+pub fn ft_done_face(h: u64) {
+    if h != 0 {
+        // SAFETY: handles come from `ft_face_file`/`ft_face_mem`.
+        unsafe { FT_Done_Face(h as usize as *mut FtFaceRec) };
+    }
+}
+pub fn ft_set_px(h: u64, px: u32) -> bool {
+    unsafe { FT_Set_Pixel_Sizes(h as usize as *mut FtFaceRec, 0, px) == 0 }
+}
+pub fn ft_char_index(h: u64, ch: u32) -> u32 {
+    unsafe { FT_Get_Char_Index(h as usize as *mut FtFaceRec, ch as u64) }
+}
+pub fn ft_load(h: u64, gi: u32, flags: i32) -> bool {
+    unsafe { FT_Load_Glyph(h as usize as *mut FtFaceRec, gi, flags) == 0 }
+}
+pub fn ft_load_char(h: u64, ch: u32, flags: i32) -> bool {
+    unsafe { FT_Load_Char(h as usize as *mut FtFaceRec, ch as u64, flags) == 0 }
+}
 pub fn ft_metrics(h: u64) -> FtMetrics {
     let mut out = FtMetrics::default();
-    unsafe { oto_ft_metrics(h, &mut out) };
+    let face = h as usize as *mut FtFaceRec;
+    // SAFETY: `face` is live while the caller holds the font lock.
+    unsafe {
+        let size = (*face).size;
+        if !size.is_null() {
+            let m = &(*size).metrics;
+            out.height = m.height;
+            out.ascender = m.ascender;
+            out.descender = m.descender;
+            out.max_advance = m.max_advance;
+        }
+        let g = (*face).glyph;
+        if !g.is_null() {
+            out.adv_x = (*g).advance.x;
+            out.bearing_x = (*g).metrics.hori_bearing_x;
+            out.bearing_y = (*g).metrics.hori_bearing_y;
+            out.width = (*g).metrics.width;
+            out.glyph_height = (*g).metrics.height;
+            out.bitmap_left = (*g).bitmap_left;
+            out.bitmap_top = (*g).bitmap_top;
+        }
+    }
     out
 }
 pub fn ft_bitmap(h: u64) -> FtBitmap {
     let mut out = FtBitmap::default();
-    unsafe { oto_ft_bitmap(h, &mut out) };
+    let face = h as usize as *mut FtFaceRec;
+    // SAFETY: see `ft_metrics`.
+    unsafe {
+        let g = (*face).glyph;
+        if !g.is_null() {
+            let bm = &(*g).bitmap;
+            out.width = bm.width;
+            out.rows = bm.rows;
+            out.pitch = bm.pitch as u32;
+            out.pixel_mode = bm.pixel_mode as i32;
+            out.buffer = bm.buffer;
+        }
+    }
     out
 }
 pub unsafe fn ft_decompose(h: u64, mv: FtMove, ln: FtLine, cn: FtConic,
                            cb: FtCubic, user: *mut c_void) -> bool {
-    unsafe { oto_ft_decompose(h, mv, ln, cn, cb, user) != 0 }
+    let face = h as usize as *mut FtFaceRec;
+    let funcs = FtOutlineFuncs {
+        move_to: mv, line_to: ln, conic_to: cn, cubic_to: cb, shift: 0, delta: 0,
+    };
+    // SAFETY: the caller holds the font lock and `face` is live.
+    unsafe {
+        let g = (*face).glyph;
+        if g.is_null() {
+            return false;
+        }
+        FT_Outline_Decompose(&(*g).outline, &funcs, user) == 0
+    }
 }
 
 pub fn font_glyph_outline(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
                           buf: u32, size: &mut u32) -> i32 {
-    unsafe { oto_font_glyph_outline(h, ch, fmt, gm, cb, buf, size) }
+    let _g = font_lock();
+    crate::font::glyph_outline(h, ch, fmt, gm, cb, buf, size)
 }
 
 pub fn font_glyph_bitmap(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
                          buf: u32, size: &mut u32) -> i32 {
-    unsafe { oto_font_glyph_bitmap(h, ch, fmt, gm, cb, buf, size) }
+    let _g = font_lock();
+    crate::font::glyph_bitmap(h, ch, fmt, gm, cb, buf, size)
 }
 
 pub fn install_fault_handler() { unsafe { oto_install_fault_handler() } }
 pub fn find_game_dir(out: *mut c_char, cap: usize) -> i32 {
-    unsafe { oto_find_game_dir(out, cap) }
+    crate::entry_helpers::find_game_dir(out, cap)
 }
 pub fn start_watchdog() { unsafe { oto_start_watchdog() } }
-pub fn set_game_dir(path: &str) {
-    let Ok(text) = CString::new(path) else { return };
-    unsafe { oto_set_game_dir(text.as_ptr()) }
-}
-pub fn mem_init() -> i32 { unsafe { oto_mem_init() } }
+pub fn set_game_dir(path: &str) { crate::kernel32::set_game_dir_c(path) }
+pub fn mem_init() -> i32 { crate::memory::mem_init() }
 pub fn load_image(path: &str) -> i32 {
     let Ok(text) = CString::new(path) else { return -1 };
-    unsafe { oto_load_image(text.as_ptr()) }
+    crate::memory::load_image(text.as_ptr())
 }
-pub fn config_load() { unsafe { oto_config_load() } }
-/// The C logger's verbosity level (`g_verbose` in `rust_abi.c`).
-pub fn verbose() -> i32 { unsafe { G_VERBOSE } }
-pub fn state_init() { unsafe { oto_state_init() } }
-pub fn platform_init() -> i32 { unsafe { oto_platform_init() } }
-pub fn platform_shutdown() { unsafe { oto_platform_shutdown() } }
-pub fn dsound_shutdown() { unsafe { oto_dsound_shutdown() } }
-pub fn stack_top() -> u32 { unsafe { oto_stack_top() } }
-pub fn entry_address() -> u32 { unsafe { oto_entry_address() } }
-pub fn run() { unsafe { oto_run() } }
+pub fn config_load() { crate::config::game_config_load() }
+/// Logger verbosity (`g_verbose`).
+pub fn verbose() -> i32 { unsafe { g_verbose } }
+pub fn state_init() { crate::config::game_state_init() }
+pub fn platform_init() -> i32 { crate::platform_sdl::init() }
+pub fn platform_shutdown() { crate::platform_sdl::shutdown() }
+pub fn dsound_shutdown() { crate::dsound::shutdown() }
+pub fn stack_top() -> u32 { crate::memory::x86_stack_top() }
+pub fn entry_address() -> u32 { crate::memory::x86_entry_address() }
+pub fn run() { crate::x86rt::run() }
 
-pub fn cpu_ebp() -> u32 { unsafe { oto_cpu_ebp() } }
-pub fn cpu_ecx() -> u32 { unsafe { oto_cpu_ecx() } }
-pub fn cpu_ebx() -> u32 { unsafe { oto_cpu_ebx() } }
-pub fn cpu_esi() -> u32 { unsafe { oto_cpu_esi() } }
-pub fn cpu_edi() -> u32 { unsafe { oto_cpu_edi() } }
-pub fn cpu_set_eax(v: u32) { unsafe { oto_cpu_set_eax(v) } }
-pub fn cpu_set_ebp(v: u32) { unsafe { oto_cpu_set_ebp(v) } }
-pub fn cpu_set_ebx(v: u32) { unsafe { oto_cpu_set_ebx(v) } }
-pub fn cpu_set_esi(v: u32) { unsafe { oto_cpu_set_esi(v) } }
-pub fn cpu_set_edi(v: u32) { unsafe { oto_cpu_set_edi(v) } }
+pub fn cpu_ebp() -> u32 { unsafe { (*cpu()).ebp } }
+pub fn cpu_ecx() -> u32 { unsafe { (*cpu()).ecx } }
+pub fn cpu_ebx() -> u32 { unsafe { (*cpu()).ebx } }
+pub fn cpu_esi() -> u32 { unsafe { (*cpu()).esi } }
+pub fn cpu_edi() -> u32 { unsafe { (*cpu()).edi } }
+pub fn cpu_set_eax(v: u32) { unsafe { (*cpu()).eax = v } }
+pub fn cpu_set_ebp(v: u32) { unsafe { (*cpu()).ebp = v } }
+pub fn cpu_set_ebx(v: u32) { unsafe { (*cpu()).ebx = v } }
+pub fn cpu_set_esi(v: u32) { unsafe { (*cpu()).esi = v } }
+pub fn cpu_set_edi(v: u32) { unsafe { (*cpu()).edi = v } }
 
-pub fn render_presents() -> u32 { unsafe { oto_render_presents() } }
+pub fn render_presents() -> u32 { crate::render::presents() }
 
 pub fn call_stdcall(target: u32, args: &[u32]) -> u32 {
-    // SAFETY: `args` lives for the call; the C runtime reads `nargs` words.
-    unsafe { oto_call_stdcall(target, args.as_ptr(), args.len() as i32) }
+    crate::x86rt::call_stdcall(target, args)
 }
 
-pub fn fake_model_iface() -> u32 { unsafe { oto_fake_model_iface() } }
+/// Empty COM interface used when the `.x` animation data is missing.
+pub fn fake_model_iface() -> u32 {
+    use std::sync::OnceLock;
+    static OBJ: OnceLock<u32> = OnceLock::new();
+    *OBJ.get_or_init(|| {
+        let stub: unsafe extern "C" fn() = crate::exports::oto_model_stub;
+        let methods = [Method { func: Some(stub), nargs: 3 }; 4];
+        let obj = crate::d3d9::com_create(methods.as_ptr(), 4, 0x50);
+        // SAFETY: `obj` is a guest COM object with the extra 0x50 bytes.
+        unsafe { *MEM.add((obj + 0x44) as usize).cast::<u32>() = obj + 4 };
+        obj
+    })
+}
 
-pub fn framebuffer_guest() -> u32 { unsafe { oto_render_framebuffer_guest() } }
+pub fn framebuffer_guest() -> u32 { crate::render::framebuffer_guest() }
 pub fn framebuffer_ptr() -> Option<(usize, u32, u32)> {
-    let mut w = 0i32;
-    let mut h = 0i32;
-    let p = unsafe { oto_render_framebuffer(&mut w, &mut h) };
-    if p.is_null() { None } else { Some((p as usize, w.max(0) as u32, h.max(0) as u32)) }
+    let (w, h, guest) = crate::render::framebuffer_info();
+    if guest == 0 {
+        None
+    } else {
+        Some((guest_ptr(guest) as usize, w.max(0) as u32, h.max(0) as u32))
+    }
 }
 
 pub fn framebuffer() -> Option<(u32, u32)> {
-    let mut w = 0i32;
-    let mut h = 0i32;
-    // SAFETY: the renderer writes dimensions and returns a guest framebuffer.
-    let _p = unsafe { oto_render_framebuffer(&mut w, &mut h) };
+    let (w, h, _) = crate::render::framebuffer_info();
     Some((w.max(0) as u32, h.max(0) as u32))
 }
 
@@ -729,27 +935,56 @@ pub fn texture_argb(obj: u32) -> Option<(u32, u32, u32)> {
     crate::d3d9_objects::texture_argb(obj)
 }
 
-pub fn strdup_c(text: &CStr) -> *mut c_char { unsafe { oto_strdup_c(text.as_ptr()) } }
+pub fn strdup_c(text: &CStr) -> *mut c_char { unsafe { strdup(text.as_ptr()) } }
 
-pub fn clock_ms() -> u64 { unsafe { oto_clock_ms() } }
-pub fn clock_us() -> u64 { unsafe { oto_clock_us() } }
-pub fn filetime() -> u64 { unsafe { oto_filetime() } }
-pub fn thread_id() -> u32 { unsafe { oto_thread_id() } }
+pub fn clock_ms() -> u64 {
+    let ts = monotonic();
+    (ts.tv_sec as u64).wrapping_mul(1000)
+        .wrapping_add(ts.tv_nsec as u64 / 1_000_000)
+}
+pub fn clock_us() -> u64 {
+    let ts = monotonic();
+    (ts.tv_sec as u64).wrapping_mul(1_000_000)
+        .wrapping_add(ts.tv_nsec as u64 / 1000)
+}
+pub fn filetime() -> u64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    (now.as_secs() + 11_644_473_600)
+        .wrapping_mul(10_000_000)
+        .wrapping_add(now.subsec_nanos() as u64 / 100)
+}
+pub fn thread_id() -> u32 { unsafe { pthread_self() as u32 } }
 
 pub fn thread_begin(start: u32, param: u32, stack_top: u32, teb: u32) {
-    unsafe { oto_thread_begin(start, param, stack_top, teb) }
+    unsafe { c_thread_begin(start, param, stack_top, teb); }
 }
-pub fn thread_exit() { unsafe { oto_thread_exit() } }
-pub fn tls_set(idx: u32, v: u32) { unsafe { oto_tls_set(idx, v) } }
-pub fn tls_get(idx: u32) -> u32 { unsafe { oto_tls_get(idx) } }
+pub fn thread_exit() { unsafe { c_thread_exit(); } }
+pub fn tls_set(idx: u32, v: u32) { crate::entry_helpers::tls_set(idx, v) }
+pub fn tls_get(idx: u32) -> u32 { crate::entry_helpers::tls_get(idx) }
 
 /// Convert between codepages using libc iconv. `from`/`to` are iconv names.
 /// Returns bytes written into `dst`, or -1 on failure.
 pub fn iconv(from: &str, to: &str, src: &[u8], dst: &mut [u8]) -> isize {
     let Ok(a) = CString::new(from) else { return -1 };
     let Ok(b) = CString::new(to) else { return -1 };
-    unsafe { oto_iconv(a.as_ptr(), b.as_ptr(), src.as_ptr(), src.len(),
-                       dst.as_mut_ptr(), dst.len()) }
+    // SAFETY: both strings are NUL terminated and live through the call.
+    let cd = unsafe { iconv_open(b.as_ptr(), a.as_ptr()) };
+    if cd as isize == -1 {
+        return -1;
+    }
+    let mut in_ptr = src.as_ptr() as *mut u8;
+    let mut in_left = src.len();
+    let mut out_ptr = dst.as_mut_ptr();
+    let mut out_left = dst.len();
+    // SAFETY: the pointers refer to the slices above and are updated in place.
+    unsafe {
+        libc_iconv(cd, &mut in_ptr, &mut in_left, &mut out_ptr, &mut out_left);
+        iconv_close(cd);
+    }
+    // Matches the old C bridge: a partial conversion still counts.
+    (dst.len() - out_left) as isize
 }
 
 pub fn guest_bytes(addr: u32) -> Vec<u8> {
@@ -780,12 +1015,10 @@ pub fn win_host_path(path: &str) -> Option<String> {
 
 
 pub fn com_create_named(name: &str, methods: &[Method], extra: u32) -> u32 {
-    let Ok(text) = CString::new(name) else { return 0 };
-    // SAFETY: `methods` lives for the call; the C side copies the vtable.
-    let obj = unsafe { oto_com_create_named(text.as_ptr(), methods.as_ptr(), methods.len() as i32, extra) };
+    let obj = crate::d3d9::com_create_named(name, methods.as_ptr(), methods.len() as i32, extra);
     if std::env::var_os("OTOMEDIUS_COMDBG").is_some() {
-        let vt = unsafe { ptr::read_unaligned(oto_mem().add(obj as usize) as *const u32) };
-        let m18 = unsafe { ptr::read_unaligned(oto_mem().add(vt.wrapping_add(0x48) as usize) as *const u32) };
+        let vt = unsafe { ptr::read_unaligned(MEM.add(obj as usize) as *const u32) };
+        let m18 = unsafe { ptr::read_unaligned(MEM.add(vt.wrapping_add(0x48) as usize) as *const u32) };
         log(&format!("com: {name} obj={obj:08x} vt={vt:08x} m18={m18:08x}"));
     }
     obj
@@ -794,23 +1027,23 @@ pub fn com_create_named(name: &str, methods: &[Method], extra: u32) -> u32 {
 /// Read a DirectSound buffer object from guest memory.
 pub fn dsbuffer(addr: u32) -> DsBuffer {
     // SAFETY: the object lives inside the resident guest mapping.
-    unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const DsBuffer) }
+    unsafe { ptr::read_unaligned(MEM.add(addr as usize) as *const DsBuffer) }
 }
 
 pub fn set_dsbuffer(addr: u32, value: &DsBuffer) {
     // SAFETY: see `dsbuffer`.
-    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut DsBuffer, *value) }
+    unsafe { ptr::write_unaligned(MEM.add(addr as usize) as *mut DsBuffer, *value) }
 }
 
 macro_rules! guest_struct {
     ($read:ident, $write:ident, $ty:ty) => {
         pub fn $read(addr: u32) -> $ty {
             // SAFETY: the object lives inside the resident guest mapping.
-            unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const $ty) }
+            unsafe { ptr::read_unaligned(MEM.add(addr as usize) as *const $ty) }
         }
         pub fn $write(addr: u32, value: &$ty) {
             // SAFETY: see the matching read function.
-            unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut $ty, *value) }
+            unsafe { ptr::write_unaligned(MEM.add(addr as usize) as *mut $ty, *value) }
         }
     };
 }
@@ -821,38 +1054,27 @@ guest_struct!(read_shader, write_shader, ShaderObj);
 
 
 pub fn audio_open(rate: i32, channels: i32) -> i32 {
-    // SAFETY: the SDL audio backend is initialised by the platform layer.
-    unsafe { oto_audio_open(rate, channels) }
+    crate::platform_sdl::audio_open(rate, channels)
 }
 
 pub fn audio_write(data: &[u8]) {
-    // SAFETY: the C backend copies `len` bytes from `data` synchronously.
-    unsafe { oto_audio_write(data.as_ptr(), data.len() as i32) }
+    crate::platform_sdl::audio_write(data)
 }
 
 pub fn audio_close() {
-    // SAFETY: closes the SDL audio device if it was opened.
-    unsafe { oto_audio_close() }
+    crate::platform_sdl::audio_close()
 }
 
-pub fn com_method_name(thunk: u32) -> Option<&'static str> {
-    // SAFETY: the D3D9 table returns a static string or NULL.
-    let ptr = unsafe { oto_com_method_name(thunk) };
-    if ptr.is_null() {
-        None
-    } else {
-        unsafe { CStr::from_ptr(ptr) }.to_str().ok()
-    }
+pub fn com_method_name(thunk: u32) -> Option<String> {
+    crate::d3d9::com_method_name(thunk)
 }
 
 pub fn wait_platform() {
-    // SAFETY: the SDL platform layer is initialised before the message loop.
-    unsafe { platform_wait() }
+    crate::platform_sdl::wait()
 }
 
 pub fn bind_imports(base: u32) -> i32 {
-    // SAFETY: the image is already mapped when this is called.
-    unsafe { oto_bind_imports(base) }
+    crate::imports::bind_imports(base)
 }
 
 /// Borrow a NUL-terminated string from a host pointer (used by the loader).
@@ -869,16 +1091,16 @@ pub fn host_cstr<'a>(p: *const c_char) -> &'a str {
 /// Borrow a NUL-terminated string from guest memory.
 pub fn guest_cstr(addr: u32) -> &'static str {
     // SAFETY: the table entries point to strings inside the mapped image.
-    unsafe { CStr::from_ptr(oto_mem().add(addr as usize) as *const c_char) }
+    unsafe { CStr::from_ptr(MEM.add(addr as usize) as *const c_char) }
         .to_str()
         .unwrap_or("")
 }
 
-/// Log through the project's logger without C varargs in Rust.
+/// Log through the project's logger (`log_printf` semantics: one line to
+/// stderr, gated by `g_verbose`).
 pub fn log(msg: &str) {
-    if let Ok(text) = CString::new(msg) {
-        // SAFETY: `text` outlives the call and the C side only reads it.
-        unsafe { oto_log_line(text.as_ptr()) }
+    if verbose() != 0 {
+        eprintln!("{msg}");
     }
 }
 
@@ -1033,7 +1255,10 @@ pub fn native_register(func: Option<unsafe extern "C" fn()>, nargs: i32) -> u32 
     crate::imports::native_register(func, nargs, "")
 }
 
-/* ------------------------------------------------------------ platform/SDL */
+/* ------------------------------------------------------------ platform/SDL
+ * SDL3 is linked into the binary, so the calls go straight to it.  The only
+ * public struct read here is SDL_Surface (a documented, stable layout); event
+ * decoding stays in C because `SDL_Event` is a union. */
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct OtoEvent {
@@ -1041,116 +1266,270 @@ pub struct OtoEvent {
     pub button: i32, pub which: u32,
 }
 
+/// Prefix of `SDL_Surface`; only the read-only fields used by the bezels and
+/// the screenshot path are named.
+#[repr(C)]
+pub struct SdlSurface {
+    pub flags: u32,
+    pub format: i32,
+    pub w: i32,
+    pub h: i32,
+    pub pitch: i32,
+    pub pixels: *mut c_void,
+    pub refcount: i32,
+    pub reserved: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SdlFRect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+#[repr(C)]
+pub struct SdlAudioSpec { pub format: u16, pub channels: i32, pub freq: i32 }
+
+const SDL_INIT_AUDIO: u32 = 0x10;
+const SDL_INIT_VIDEO: u32 = 0x20;
+const SDL_INIT_GAMEPAD: u32 = 0x2000;
+const SDL_WINDOW_RESIZABLE: u32 = 0x20;
+const SDL_WINDOW_HIGH_PIXEL_DENSITY: u32 = 0x2000;
+const SDL_WINDOWPOS_CENTERED: i32 = 0x2FFF_0000u32 as i32;
+const SDL_PIXELFORMAT_ARGB8888: i32 = 0x1636_2004;
+const SDL_TEXTUREACCESS_STREAMING: i32 = 1;
+const SDL_BLENDMODE_BLEND: i32 = 1;
+const SDL_SCALEMODE_LINEAR: i32 = 1;
+const SDL_AUDIO_S16LE: u16 = 0x8010;
+const SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK: u32 = 0xFFFF_FFFF;
+
 unsafe extern "C" {
-    fn oto_sdl_init() -> i32;
-    fn oto_sdl_quit();
-    fn oto_sdl_error() -> *const c_char;
-    fn oto_window_create(w: i32, h: i32) -> *mut c_void;
-    fn oto_window_destroy(win: *mut c_void);
-    fn oto_window_set_size(win: *mut c_void, w: i32, h: i32);
-    fn oto_window_fullscreen(win: *mut c_void, on: i32);
-    fn oto_window_center(win: *mut c_void);
-    fn oto_window_sizes(win: *mut c_void, pw: *mut i32, ph: *mut i32, lw: *mut i32, lh: *mut i32);
-    fn oto_renderer_create(win: *mut c_void, driver: *const c_char) -> *mut c_void;
-    fn oto_renderer_destroy(ren: *mut c_void);
-    fn oto_renderer_name(ren: *mut c_void) -> *const c_char;
-    fn oto_bezel_surface(path: *const c_char, w: *mut i32, h: *mut i32,
-                         pitch: *mut i32, px: *mut *const u8) -> *mut c_void;
-    fn oto_bezel_texture(ren: *mut c_void, surface: *mut c_void) -> *mut c_void;
-    fn oto_surface_destroy(surface: *mut c_void);
-    fn oto_stream_texture(ren: *mut c_void, w: i32, h: i32) -> *mut c_void;
-    fn oto_texture_destroy(tex: *mut c_void);
-    fn oto_texture_update(tex: *mut c_void, fb: *const u8, w: i32, pitch: i32);
-    fn oto_present_frame(ren: *mut c_void, tex: *mut c_void, bezel: *mut c_void,
-                         gx: f32, gy: f32, gw: f32, gh: f32,
-                         bx: f32, by: f32, bw: f32, bh: f32,
-                         overlay: i32, color: u32);
-    fn oto_render_read(ren: *mut c_void, w: *mut i32, h: *mut i32,
-                       pitch: *mut i32, px: *mut *const u8) -> *mut c_void;
+    fn SDL_Init(flags: u32) -> bool;
+    fn SDL_InitSubSystem(flags: u32) -> bool;
+    fn SDL_Quit();
+    fn SDL_GetError() -> *const c_char;
+    fn SDL_CreateWindow(title: *const c_char, w: i32, h: i32, flags: u32) -> *mut c_void;
+    fn SDL_DestroyWindow(win: *mut c_void);
+    fn SDL_SetWindowSize(win: *mut c_void, w: i32, h: i32) -> bool;
+    fn SDL_SetWindowFullscreen(win: *mut c_void, on: bool) -> bool;
+    fn SDL_SetWindowPosition(win: *mut c_void, x: i32, y: i32) -> bool;
+    fn SDL_GetWindowSizeInPixels(win: *mut c_void, w: *mut i32, h: *mut i32) -> bool;
+    fn SDL_GetWindowSize(win: *mut c_void, w: *mut i32, h: *mut i32) -> bool;
+    fn SDL_SetHint(name: *const c_char, value: *const c_char) -> bool;
+    fn SDL_ResetHint(name: *const c_char) -> bool;
+    fn SDL_CreateRenderer(win: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn SDL_DestroyRenderer(ren: *mut c_void);
+    fn SDL_GetRendererName(ren: *mut c_void) -> *const c_char;
+    fn SDL_SetRenderVSync(ren: *mut c_void, vsync: i32) -> bool;
+    fn SDL_LoadPNG(path: *const c_char) -> *mut SdlSurface;
+    fn SDL_ConvertSurface(surface: *mut SdlSurface, format: i32) -> *mut SdlSurface;
+    fn SDL_DestroySurface(surface: *mut SdlSurface);
+    fn SDL_CreateTextureFromSurface(ren: *mut c_void, surface: *mut SdlSurface) -> *mut c_void;
+    fn SDL_SetTextureBlendMode(tex: *mut c_void, mode: i32) -> bool;
+    fn SDL_SetTextureScaleMode(tex: *mut c_void, mode: i32) -> bool;
+    fn SDL_CreateTexture(ren: *mut c_void, format: i32, access: i32, w: i32, h: i32) -> *mut c_void;
+    fn SDL_DestroyTexture(tex: *mut c_void);
+    fn SDL_UpdateTexture(tex: *mut c_void, rect: *const c_void, pixels: *const c_void, pitch: i32) -> bool;
+    fn SDL_SetRenderDrawColor(ren: *mut c_void, r: u8, g: u8, b: u8, a: u8) -> bool;
+    fn SDL_RenderClear(ren: *mut c_void) -> bool;
+    fn SDL_RenderTexture(ren: *mut c_void, tex: *mut c_void, src: *const SdlFRect,
+                         dst: *const SdlFRect) -> bool;
+    fn SDL_RenderPresent(ren: *mut c_void);
+    fn SDL_RenderReadPixels(ren: *mut c_void, rect: *const c_void) -> *mut SdlSurface;
+    fn SDL_GetKeyboardState(numkeys: *mut i32) -> *const bool;
+    fn SDL_GetScancodeFromKey(key: u32, modstate: *mut i32) -> u32;
+    fn SDL_OpenGamepad(which: u32) -> *mut c_void;
+    fn SDL_GetGamepadButton(pad: *mut c_void, button: i32) -> bool;
+    fn SDL_GetGamepadAxis(pad: *mut c_void, axis: i32) -> i16;
+    fn SDL_OpenAudioDeviceStream(devid: u32, spec: *const SdlAudioSpec,
+                                 callback: *const c_void, userdata: *mut c_void) -> *mut c_void;
+    fn SDL_ResumeAudioStreamDevice(stream: *mut c_void) -> bool;
+    fn SDL_DestroyAudioStream(stream: *mut c_void);
+    fn SDL_GetAudioStreamQueued(stream: *mut c_void) -> i32;
+    fn SDL_PutAudioStreamData(stream: *mut c_void, data: *const c_void, len: i32) -> bool;
+    fn SDL_Delay(ms: u32);
+    fn SDL_WaitEventTimeout(event: *mut c_void, timeout_ms: i32) -> bool;
     fn oto_poll(out: *mut OtoEvent) -> i32;
-    fn oto_key_down(name: *const c_char) -> i32;
-    fn oto_gamepad_open(which: u32) -> *mut c_void;
-    fn oto_gamepad_button(pad: *mut c_void, button: i32) -> i32;
-    fn oto_gamepad_axis(pad: *mut c_void, axis: i32) -> i32;
-    fn oto_audio_open_stream(rate: i32, channels: i32) -> *mut c_void;
-    fn oto_audio_close_stream(stream: *mut c_void);
-    fn oto_audio_queued(stream: *mut c_void) -> i32;
-    fn oto_audio_put(stream: *mut c_void, data: *const u8, len: i32);
-    fn oto_sleep_ms(ms: i32);
-    fn oto_wait_event(ms: i32) -> i32;
     #[link_name = "render_dump_fb"] fn c_render_dump_fb(path: *const c_char);
     #[link_name = "movie_close"] fn c_movie_close();
     #[link_name = "win_request_quit"] fn c_win_request_quit();
 }
 
-pub fn sdl_init() -> bool { unsafe { oto_sdl_init() == 0 } }
-pub fn sdl_quit() { unsafe { oto_sdl_quit() } }
-pub fn sdl_error() -> String {
-    unsafe { CStr::from_ptr(oto_sdl_error()).to_string_lossy().into_owned() }
+pub fn sdl_init() -> bool {
+    // SAFETY: SDL's usual init sequence; audio is optional.
+    unsafe {
+        if !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) {
+            return false;
+        }
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+    }
+    true
 }
-pub fn window_create(w: i32, h: i32) -> *mut c_void { unsafe { oto_window_create(w, h) } }
-pub fn window_destroy(win: *mut c_void) { unsafe { oto_window_destroy(win) } }
-pub fn window_set_size(win: *mut c_void, w: i32, h: i32) { unsafe { oto_window_set_size(win, w, h) } }
-pub fn window_fullscreen(win: *mut c_void, on: bool) { unsafe { oto_window_fullscreen(win, i32::from(on)) } }
-pub fn window_center(win: *mut c_void) { unsafe { oto_window_center(win) } }
+pub fn sdl_quit() { unsafe { SDL_Quit() } }
+pub fn sdl_error() -> String {
+    unsafe { CStr::from_ptr(SDL_GetError()).to_string_lossy().into_owned() }
+}
+pub fn window_create(w: i32, h: i32) -> *mut c_void {
+    // SAFETY: title is a static string; SDL copies what it needs.
+    unsafe {
+        SDL_CreateWindow(c"Otomedius".as_ptr(), w, h,
+                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)
+    }
+}
+pub fn window_destroy(win: *mut c_void) { unsafe { SDL_DestroyWindow(win) } }
+pub fn window_set_size(win: *mut c_void, w: i32, h: i32) { unsafe { SDL_SetWindowSize(win, w, h) }; }
+pub fn window_fullscreen(win: *mut c_void, on: bool) { unsafe { SDL_SetWindowFullscreen(win, on) }; }
+pub fn window_center(win: *mut c_void) {
+    unsafe { SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED) };
+}
 pub fn window_sizes(win: *mut c_void) -> (i32, i32, i32, i32) {
     let (mut pw, mut ph, mut lw, mut lh) = (0, 0, 0, 0);
-    unsafe { oto_window_sizes(win, &mut pw, &mut ph, &mut lw, &mut lh) }
+    // SAFETY: four writable ints.
+    unsafe {
+        SDL_GetWindowSizeInPixels(win, &mut pw, &mut ph);
+        SDL_GetWindowSize(win, &mut lw, &mut lh);
+    }
     (pw, ph, lw, lh)
 }
 pub fn renderer_create(win: *mut c_void, driver: &str) -> *mut c_void {
     let Ok(text) = CString::new(driver) else { return ptr::null_mut() };
-    unsafe { oto_renderer_create(win, text.as_ptr()) }
+    // SAFETY: hint strings live for the call; SDL copies them.
+    unsafe {
+        SDL_SetHint(c"SDL_RENDER_DRIVER".as_ptr(), text.as_ptr());
+        let mut r = SDL_CreateRenderer(win, ptr::null());
+        if r.is_null() {
+            SDL_ResetHint(c"SDL_RENDER_DRIVER".as_ptr());
+            r = SDL_CreateRenderer(win, ptr::null());
+        }
+        if !r.is_null() {
+            SDL_SetRenderVSync(r, 1);
+        }
+        r
+    }
 }
-pub fn renderer_destroy(ren: *mut c_void) { unsafe { oto_renderer_destroy(ren) } }
+pub fn renderer_destroy(ren: *mut c_void) { unsafe { SDL_DestroyRenderer(ren) } }
 pub fn renderer_name(ren: *mut c_void) -> String {
-    unsafe { CStr::from_ptr(oto_renderer_name(ren)).to_string_lossy().into_owned() }
+    // SAFETY: a live renderer returns a static name.
+    unsafe { CStr::from_ptr(SDL_GetRendererName(ren)).to_string_lossy().into_owned() }
 }
 pub fn bezel_surface(path: &str) -> Option<(*mut c_void, i32, i32, i32, *const u8)> {
     let Ok(text) = CString::new(path) else { return None };
-    let (mut w, mut h, mut pitch, mut px) = (0, 0, 0, ptr::null());
-    let surface = unsafe { oto_bezel_surface(text.as_ptr(), &mut w, &mut h, &mut pitch, &mut px) };
-    if surface.is_null() { None } else { Some((surface, w, h, pitch, px)) }
+    // SAFETY: surface fields are read-only and the surface stays alive.
+    unsafe {
+        let surface = SDL_LoadPNG(text.as_ptr());
+        if surface.is_null() { return None; }
+        let argb = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
+        SDL_DestroySurface(surface);
+        if argb.is_null() { return None; }
+        Some((argb as *mut c_void, (*argb).w, (*argb).h, (*argb).pitch,
+              (*argb).pixels as *const u8))
+    }
 }
 pub fn bezel_texture(ren: *mut c_void, surface: *mut c_void) -> *mut c_void {
-    unsafe { oto_bezel_texture(ren, surface) }
+    // SAFETY: `surface` comes from `bezel_surface` and is consumed here.
+    unsafe {
+        let t = SDL_CreateTextureFromSurface(ren, surface as *mut SdlSurface);
+        SDL_DestroySurface(surface as *mut SdlSurface);
+        if !t.is_null() {
+            SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+        }
+        t
+    }
 }
-pub fn surface_destroy(s: *mut c_void) { unsafe { oto_surface_destroy(s) } }
+pub fn surface_destroy(s: *mut c_void) { unsafe { SDL_DestroySurface(s as *mut SdlSurface) } }
 pub fn stream_texture(ren: *mut c_void, w: i32, h: i32) -> *mut c_void {
-    unsafe { oto_stream_texture(ren, w, h) }
+    // SAFETY: a streaming texture owned by the renderer.
+    unsafe {
+        let t = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
+                                  SDL_TEXTUREACCESS_STREAMING, w, h);
+        if !t.is_null() { SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); }
+        t
+    }
 }
-pub fn texture_destroy(tex: *mut c_void) { unsafe { oto_texture_destroy(tex) } }
+pub fn texture_destroy(tex: *mut c_void) { unsafe { SDL_DestroyTexture(tex) } }
 pub fn texture_update(tex: *mut c_void, fb: &[u8], pitch: i32) {
-    unsafe { oto_texture_update(tex, fb.as_ptr(), fb.len() as i32 / pitch.max(1), pitch) }
+    // SAFETY: `fb` holds the whole frame described by `pitch`.
+    unsafe { SDL_UpdateTexture(tex, ptr::null(), fb.as_ptr() as *const c_void, pitch) };
 }
 pub fn present_frame(ren: *mut c_void, tex: *mut c_void, bezel: *mut c_void,
                      game: (f32, f32, f32, f32), art: (f32, f32, f32, f32),
                      overlay: bool, color: u32) {
-    unsafe { oto_present_frame(ren, tex, bezel, game.0, game.1, game.2, game.3,
-                              art.0, art.1, art.2, art.3, i32::from(overlay), color) }
+    let g = SdlFRect { x: game.0, y: game.1, w: game.2, h: game.3 };
+    let b = SdlFRect { x: art.0, y: art.1, w: art.2, h: art.3 };
+    // SAFETY: all handles are live renderer objects.
+    unsafe {
+        SDL_SetRenderDrawColor(ren, ((color >> 16) & 0xFF) as u8,
+                               ((color >> 8) & 0xFF) as u8, (color & 0xFF) as u8, 255);
+        SDL_RenderClear(ren);
+        if !bezel.is_null() && !overlay { SDL_RenderTexture(ren, bezel, ptr::null(), &b); }
+        if !tex.is_null() {
+            SDL_RenderTexture(ren, tex, ptr::null(),
+                              if bezel.is_null() { ptr::null() } else { &g });
+        }
+        if !bezel.is_null() && overlay { SDL_RenderTexture(ren, bezel, ptr::null(), &b); }
+        SDL_RenderPresent(ren);
+    }
 }
 pub fn render_read(ren: *mut c_void) -> Option<(*mut c_void, i32, i32, i32, *const u8)> {
-    let (mut w, mut h, mut pitch, mut px) = (0, 0, 0, ptr::null());
-    let surface = unsafe { oto_render_read(ren, &mut w, &mut h, &mut pitch, &mut px) };
-    if surface.is_null() { None } else { Some((surface, w, h, pitch, px)) }
+    // SAFETY: same surface ownership rules as `bezel_surface`.
+    unsafe {
+        let surface = SDL_RenderReadPixels(ren, ptr::null());
+        if surface.is_null() { return None; }
+        let argb = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
+        SDL_DestroySurface(surface);
+        if argb.is_null() { return None; }
+        Some((argb as *mut c_void, (*argb).w, (*argb).h, (*argb).pitch,
+              (*argb).pixels as *const u8))
+    }
 }
 pub fn poll() -> Option<OtoEvent> {
     let mut ev = OtoEvent::default();
     if unsafe { oto_poll(&mut ev) } != 0 { Some(ev) } else { None }
 }
 pub fn key_down(name: &str) -> bool {
-    let Ok(text) = CString::new(name) else { return false };
-    unsafe { oto_key_down(text.as_ptr()) != 0 }
+    let key = match name {
+        "up" => 0x4000_0092, "w" => 119, "down" => 0x4000_0091, "s" => 115,
+        "left" => 0x4000_0090, "a" => 97, "right" => 0x4000_008F, "d" => 100,
+        "z" => 122, "j" => 106, "x" => 120, "k" => 107,
+        "c" => 99, "l" => 108, "v" => 118, "i" => 105,
+        "return" => 13, "kp_enter" => 0x4000_00A8, "5" => 53, "6" => 54,
+        "f1" => 0x4000_003A, "f2" => 0x4000_003B, "f3" => 0x4000_003C,
+        _ => return false,
+    };
+    // SAFETY: SDL returns the process-wide keyboard state array.
+    unsafe {
+        let state = SDL_GetKeyboardState(ptr::null_mut());
+        if state.is_null() {
+            false
+        } else {
+            *state.add(SDL_GetScancodeFromKey(key, ptr::null_mut()) as usize)
+        }
+    }
 }
-pub fn gamepad_open(which: u32) -> *mut c_void { unsafe { oto_gamepad_open(which) } }
-pub fn gamepad_button(pad: *mut c_void, button: i32) -> bool { unsafe { oto_gamepad_button(pad, button) != 0 } }
-pub fn gamepad_axis(pad: *mut c_void, axis: i32) -> i32 { unsafe { oto_gamepad_axis(pad, axis) } }
-pub fn platform_audio_stream(rate: i32, channels: i32) -> *mut c_void { unsafe { oto_audio_open_stream(rate, channels) } }
-pub fn platform_audio_stream_close(stream: *mut c_void) { unsafe { oto_audio_close_stream(stream) } }
-pub fn audio_queued(stream: *mut c_void) -> i32 { unsafe { oto_audio_queued(stream) } }
-pub fn audio_put(stream: *mut c_void, data: &[u8]) { unsafe { oto_audio_put(stream, data.as_ptr(), data.len() as i32) } }
-pub fn sleep_ms(ms: i32) { unsafe { oto_sleep_ms(ms) } }
-pub fn wait_event(ms: i32) { unsafe { oto_wait_event(ms) }; }
+pub fn gamepad_open(which: u32) -> *mut c_void { unsafe { SDL_OpenGamepad(which) } }
+pub fn gamepad_button(pad: *mut c_void, button: i32) -> bool {
+    unsafe { SDL_GetGamepadButton(pad, button) }
+}
+pub fn gamepad_axis(pad: *mut c_void, axis: i32) -> i32 {
+    unsafe { SDL_GetGamepadAxis(pad, axis) as i32 }
+}
+pub fn platform_audio_stream(rate: i32, channels: i32) -> *mut c_void {
+    let spec = SdlAudioSpec { format: SDL_AUDIO_S16LE, channels, freq: rate };
+    // SAFETY: the stream owns its copy of the spec.
+    unsafe {
+        let s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                          ptr::null(), ptr::null_mut());
+        if !s.is_null() { SDL_ResumeAudioStreamDevice(s); }
+        s
+    }
+}
+pub fn platform_audio_stream_close(stream: *mut c_void) {
+    unsafe { SDL_DestroyAudioStream(stream) }
+}
+pub fn audio_queued(stream: *mut c_void) -> i32 { unsafe { SDL_GetAudioStreamQueued(stream) } }
+pub fn audio_put(stream: *mut c_void, data: &[u8]) {
+    unsafe { SDL_PutAudioStreamData(stream, data.as_ptr() as *const c_void, data.len() as i32) };
+}
+pub fn sleep_ms(ms: i32) { unsafe { SDL_Delay(ms.max(0) as u32) } }
+pub fn wait_event(ms: i32) { unsafe { SDL_WaitEventTimeout(ptr::null_mut(), ms) }; }
 
 pub fn render_dump_fb(path: &str) {
     let Ok(text) = CString::new(path) else { return };
@@ -1158,4 +1537,4 @@ pub fn render_dump_fb(path: &str) {
 }
 pub fn movie_close() { unsafe { c_movie_close() } }
 pub fn request_quit() { unsafe { c_win_request_quit() } }
-pub fn read_touch_state() -> TouchState { let mut out = TouchState::default(); unsafe { oto_read_touch(&mut out) }; out }
+pub fn read_touch_state() -> TouchState { read_touch() }

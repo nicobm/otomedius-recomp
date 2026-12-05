@@ -144,7 +144,8 @@ def compile_sources(sources, what, cflags, jobs, obj):
 
 def build(game, gen, obj, binary):
     memguard.start_monitor("build_game")
-    rust_game = os.environ.get("OTOMEDIUS_RUST_GAME") == "1"
+    # The generated game code is always Rust. The C emitter is no longer used.
+    rust_game = True
     # Cap parallel C compilers: more jobs push this VM into swap and memguard
     # (correctly) aborts. Four jobs is still fast and keeps RSS predictable.
     jobs = min(os.cpu_count() or 4, 4)
@@ -216,8 +217,7 @@ def main(argv):
     verify_dump(game)
     # In Rust-game mode the emitter generates its own crate directly from the
     # PE; the C pass would only waste a minute and a lot of RAM.
-    if os.environ.get("OTOMEDIUS_RUST_GAME") != "1":
-        recompile(game, gen)
+    # Generated game code is always Rust; no C regeneration pass.
     build(game, gen, obj, binary)
     say("Built %s" % binary)
 

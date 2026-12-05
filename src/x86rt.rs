@@ -655,6 +655,335 @@ fn sub_flags(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
     r
 }
 
+/* ----------------------------------------------- ALU helpers called by the
+ * generated Rust crate (`oto_x86_*`).  They mirror the former header-inline
+ * bodies in x86rt.h exactly, including the shift-count masking. */
+
+pub(crate) fn add(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    let ua = mask(a, size) as u64;
+    let ub = mask(b, size) as u64;
+    let bits = (size * 8) as u32;
+    let r = mask((ua.wrapping_add(ub)) as u32, size);
+    c.cf = (((ua + ub) >> bits) & 1) as u8;
+    c.of = (((((ua as u32) ^ r) & ((ub as u32) ^ r)) >> (bits - 1)) & 1) as u8;
+    c.af = ((((ua as u32) ^ (ub as u32) ^ r) >> 4) & 1) as u8;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn adc(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    let ua = mask(a, size) as u64;
+    let ub = mask(b, size) as u64;
+    let k = c.cf as u64;
+    let bits = (size * 8) as u32;
+    let r = mask((ua.wrapping_add(ub).wrapping_add(k)) as u32, size);
+    c.cf = (((ua + ub + k) >> bits) & 1) as u8;
+    c.of = (((((ua as u32) ^ r) & ((ub as u32) ^ r)) >> (bits - 1)) & 1) as u8;
+    c.af = ((((ua as u32) ^ (ub as u32) ^ r) >> 4) & 1) as u8;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn sub(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    sub_flags(c, a, b, size)
+}
+
+pub(crate) fn sbb(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    let ua = mask(a, size);
+    let ub = mask(b, size);
+    let k = c.cf as u32;
+    let r = mask(ua.wrapping_sub(ub).wrapping_sub(k), size);
+    let bits = (size * 8) as u32;
+    c.cf = u8::from((ua as u64) < (ub as u64) + k as u64);
+    c.of = ((((ua ^ ub) & (ua ^ r)) >> (bits - 1)) & 1) as u8;
+    c.af = (((ua ^ ub ^ r) >> 4) & 1) as u8;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn and(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    let r = mask(a & b, size);
+    c.cf = 0;
+    c.of = 0;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn or(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    let r = mask(a | b, size);
+    c.cf = 0;
+    c.of = 0;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn xor(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    let r = mask(a ^ b, size);
+    c.cf = 0;
+    c.of = 0;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn cmp(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    sub_flags(c, a, b, size);
+    mask(a, size)
+}
+
+pub(crate) fn test(c: &mut Cpu, a: u32, b: u32, size: i32) {
+    and(c, a, b, size);
+}
+
+pub(crate) fn inc(c: &mut Cpu, a: u32, size: i32) -> u32 {
+    let cf = c.cf;
+    let r = add(c, a, 1, size);
+    c.cf = cf;
+    r
+}
+
+pub(crate) fn dec(c: &mut Cpu, a: u32, size: i32) -> u32 {
+    let cf = c.cf;
+    let r = sub(c, a, 1, size);
+    c.cf = cf;
+    r
+}
+
+pub(crate) fn neg(c: &mut Cpu, a: u32, size: i32) -> u32 {
+    sub(c, 0, a, size)
+}
+
+pub(crate) fn signext(v: u32, bits: i32) -> u32 {
+    match bits {
+        8 => (v as u8 as i8 as i32) as u32,
+        16 => (v as u16 as i16 as i32) as u32,
+        _ => v,
+    }
+}
+
+/* --------------------------------------------------------------- shifts */
+fn size_mask(size: i32) -> u32 {
+    if size == 4 { 0xFFFF_FFFF } else { (1u32 << (size * 8)) - 1 }
+}
+
+pub(crate) fn shl(c: &mut Cpu, a: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let cnt = cnt & 31;
+    if cnt == 0 { return a & m; }
+    let a = a & m;
+    let r = ((a as u64) << cnt) as u32 & m;
+    c.cf = ((a >> ((bits.wrapping_sub(cnt)) & 31)) & 1) as u8;
+    c.of = (((r >> (bits - 1)) & 1) ^ c.cf as u32) as u8;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn shr(c: &mut Cpu, a: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let cnt = cnt & 31;
+    if cnt == 0 { return a & m; }
+    let a = a & m;
+    let r = if cnt >= bits { 0 } else { a >> cnt };
+    c.cf = if cnt > bits { 0 } else { ((a >> (cnt - 1)) & 1) as u8 };
+    c.of = ((a >> (bits - 1)) & 1) as u8;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn sar(c: &mut Cpu, a: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let s = signext(a & m, size * 8) as i32;
+    let cnt = cnt & 31;
+    if cnt == 0 { return a & m; }
+    let cnt = if cnt >= bits { bits } else { cnt };
+    let r = mask((s >> cnt) as u32, size);
+    c.cf = ((mask(a, size) >> (cnt - 1)) & 1) as u8;
+    c.of = 0;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn rol(c: &mut Cpu, a: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let mut a = a & m;
+    let raw = cnt & 31;
+    if raw == 0 { return a; }
+    let cnt = raw % bits;
+    if cnt != 0 {
+        a = ((a << cnt) | (a >> (bits - cnt))) & m;
+    }
+    c.cf = (a & 1) as u8;
+    c.of = (((a >> (bits - 1)) & 1) ^ c.cf as u32) as u8;
+    a
+}
+
+pub(crate) fn ror(c: &mut Cpu, a: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let mut a = a & m;
+    let raw = cnt & 31;
+    if raw == 0 { return a; }
+    let cnt = raw % bits;
+    if cnt != 0 {
+        a = ((a >> cnt) | (a << (bits - cnt))) & m;
+    }
+    c.cf = ((a >> (bits - 1)) & 1) as u8;
+    c.of = (((a >> (bits - 1)) & 1) ^ ((a >> (bits - 2)) & 1)) as u8;
+    a
+}
+
+pub(crate) fn rcl(c: &mut Cpu, a: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let mut r = a & m;
+    let mut k = (c.cf & 1) as u32;
+    let mut cnt = cnt & 31;
+    if cnt == 0 { return r; }
+    cnt %= bits + 1;
+    while cnt > 0 {
+        let hi = (r >> (bits - 1)) & 1;
+        r = ((r << 1) | k) & m;
+        k = hi;
+        cnt -= 1;
+    }
+    c.cf = k as u8;
+    c.of = (((r >> (bits - 1)) & 1) ^ c.cf as u32) as u8;
+    r
+}
+
+pub(crate) fn rcr(c: &mut Cpu, a: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let mut r = a & m;
+    let mut k = (c.cf & 1) as u32;
+    let mut cnt = cnt & 31;
+    if cnt == 0 { return r; }
+    cnt %= bits + 1;
+    while cnt > 0 {
+        let lo = r & 1;
+        r = (r >> 1) | (k << (bits - 1));
+        k = lo;
+        cnt -= 1;
+    }
+    c.cf = k as u8;
+    c.of = (((r >> (bits - 1)) & 1) ^ ((r >> (bits - 2)) & 1)) as u8;
+    r
+}
+
+pub(crate) fn shld(c: &mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let d = d & m;
+    let s = s & m;
+    let cnt = cnt & 31;
+    if cnt == 0 || cnt > bits { return d; }
+    let v = ((d as u64) << 32) | s as u64;
+    let r = ((v >> (32 - cnt)) as u32) & m;
+    c.cf = ((d >> (bits - cnt)) & 1) as u8;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn shrd(c: &mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    let d = d & m;
+    let s = s & m;
+    let cnt = cnt & 31;
+    if cnt == 0 || cnt > bits { return d; }
+    let v = ((s as u64) << 32) | d as u64;
+    let r = ((v >> cnt) as u32) & m;
+    c.cf = ((d >> (cnt - 1)) & 1) as u8;
+    szp(c, r, size);
+    r
+}
+
+pub(crate) fn bt(c: &mut Cpu, a: u32, bit: u32, size: i32) -> u32 {
+    let bits = (size * 8) as u32;
+    let m = size_mask(size);
+    c.cf = (((a & m) >> (bit & (bits - 1))) & 1) as u8;
+    a
+}
+
+pub(crate) fn bts(c: &mut Cpu, a: u32, bit: u32, size: i32) -> u32 {
+    let r = bt(c, a, bit, size);
+    r | (1u32 << (bit & (size as u32 * 8 - 1)))
+}
+
+pub(crate) fn imul2(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
+    let r = match size {
+        1 => (a as u8 as i8).wrapping_mul(b as u8 as i8) as u8 as u32,
+        2 => (a as u16 as i16).wrapping_mul(b as u16 as i16) as u16 as u32,
+        _ => (a as i32).wrapping_mul(b as i32) as u32,
+    };
+    c.of = u8::from(r != signext(r, size * 8));
+    c.cf = c.of;
+    r
+}
+
+/* --------------------------------------------------------------- stack */
+pub(crate) fn jump(c: &mut Cpu, target: u32) {
+    if target == 0 {
+        bad_target(0);
+    }
+    c.eip = target;
+}
+
+pub(crate) fn push32(c: &mut Cpu, v: u32) {
+    c.esp = c.esp.wrapping_sub(4);
+    abi::mem_set_u32(c.esp, v);
+}
+
+pub(crate) fn peek32(c: &mut Cpu) -> u32 {
+    abi::mem_u32(c.esp)
+}
+
+pub(crate) fn r8(c: &Cpu, i: i32) -> u32 {
+    match i {
+        0 => c.eax & 0xFF,
+        1 => c.ecx & 0xFF,
+        2 => c.edx & 0xFF,
+        3 => c.ebx & 0xFF,
+        4 => (c.eax >> 8) & 0xFF,
+        5 => (c.ecx >> 8) & 0xFF,
+        6 => (c.edx >> 8) & 0xFF,
+        _ => (c.ebx >> 8) & 0xFF,
+    }
+}
+
+pub(crate) fn r8_set(c: &mut Cpu, i: i32, v: u32) {
+    match i {
+        0 => c.eax = (c.eax & !0xFF) | (v & 0xFF),
+        1 => c.ecx = (c.ecx & !0xFF) | (v & 0xFF),
+        2 => c.edx = (c.edx & !0xFF) | (v & 0xFF),
+        3 => c.ebx = (c.ebx & !0xFF) | (v & 0xFF),
+        4 => c.eax = (c.eax & !0xFF00) | ((v & 0xFF) << 8),
+        5 => c.ecx = (c.ecx & !0xFF00) | ((v & 0xFF) << 8),
+        6 => c.edx = (c.edx & !0xFF00) | ((v & 0xFF) << 8),
+        _ => c.ebx = (c.ebx & !0xFF00) | ((v & 0xFF) << 8),
+    }
+}
+
+pub(crate) fn ret_from(c: &mut Cpu, at: u32) -> u32 {
+    let a = abi::mem_u32(c.esp);
+    c.esp = c.esp.wrapping_add(4);
+    let mut want = c.entry_esp.wrapping_add(4);
+    if abi::mem_u8(at) == 0xC2 {
+        want = want.wrapping_add(abi::mem_u16(at.wrapping_add(1)) as u32);
+    }
+    if c.esp_check != 0 && c.esp != want && ffi::verbose_level() > 1 {
+        eprintln!(
+            "x86: IMBALANCE ret at {:08x}: esp={:08x}, entered with {:08x} (expected {:08x})",
+            at, c.esp, c.entry_esp, want
+        );
+    }
+    ffi::ret_log_push(at, a);
+    a
+}
+
 /* -------------------------------------------------------------- mul/div */
 pub(crate) fn mul(c: &mut Cpu, src: u32, size: i32) {
     match size {
@@ -1274,11 +1603,6 @@ pub(crate) fn sqrt(bits: u64) -> f64 {
 }
 
 /* --------------------------------------------------------------- helpers */
-fn push32(c: &mut Cpu, v: u32) {
-    c.esp = c.esp.wrapping_sub(4);
-    abi::mem_set_u32(c.esp, v);
-}
-
 fn parse_hex(text: &str) -> Option<(u32, &str)> {
     let mut rest = text.trim_start();
     if let Some(stripped) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {

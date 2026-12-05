@@ -72,14 +72,16 @@ the index, then §16 and the latest session §32). Repo:
   objects and the 48 kHz mixer thread), `src/legacy_c/dshow.c` ->
   `src/dshow.rs` (DirectShow COM filter graph and movie texture tick), and
   `src/legacy_c/xmodel.c` -> `src/xmodel.rs` (binary `.x` frame-tree parser), and
-  `src/legacy_c/font.c` -> `src/font.rs` (FreeType GDI font/glyph backend; raw
-  FreeType calls stay in shims in `src/legacy_c/rust_abi.c`), and
-  `src/legacy_c/win32_kernel32.c` -> `src/kernel32.rs` +
-  `src/kernel32_wrappers.rs` (all 107 kernel32 imports; C shims in `rust_abi.c`
-  for threads/TLS/iconv/clocks), and `src/legacy_c/d3d9.c` -> `src/d3d9.rs` +
+  `src/legacy_c/font.c` -> `src/font.rs` (FreeType GDI font/glyph backend;
+  FreeType is called through Rust `extern "C"` declarations in `src/abi.rs`),
+  and `src/legacy_c/win32_kernel32.c` -> `src/kernel32.rs` +
+  `src/kernel32_wrappers.rs` (all 107 kernel32 imports; TLS/iconv/clocks are
+  Rust libc calls, only the emulated-thread trampoline is C), and
+  `src/legacy_c/d3d9.c` -> `src/d3d9.rs` +
   `src/d3d9_wrappers.rs` (136 COM device methods, `d3d9_imports`, COM helpers),
   and `src/legacy_c/platform_sdl.c` -> `src/platform_sdl.rs` (SDL3 window/input/
-  audio logic; SDL calls stay in shims in `rust_abi.c`), and
+  audio logic; SDL3 is called directly from Rust, only `SDL_PollEvent` stays C
+  because `SDL_Event` is a union), and
   `src/legacy_c/render.c` -> `src/render.rs` (software rasteriser: framebuffer in
   emulated memory, fixed-function state, FVF/XYZ vertex paths, z-buffer, texture
   stages and all diagnostics; guest-memory access stays in `abi.rs`), and
@@ -88,22 +90,26 @@ the index, then §16 and the latest session §32). Repo:
   79-method ID3DXEffect vtable and the HLE `.x` frame hierarchy), and
   `src/legacy_c/x86rt.c` -> `src/x86rt.rs` + `src/x86rt_wrappers.rs` (CPU
   registry/TLS dispatch, dispatcher, ALU/flags, mul/div, strings, cpuid/rdtsc,
-  fs/gs, SSE2, trace/watch diagnostics; x87 stays in C shims in `rust_abi.c`
-  because it is `long double`).
-  The variadic logger, mmap and CPU-register
-  helpers remain in `src/legacy_c/rust_abi.c`. Ported C files are deleted in
-  the same change; old commits are the reference.
+  fs/gs, SSE2, trace/watch diagnostics; the 30 `oto_x86_*` inline helpers are
+  now Rust exports, and x87 stays in C because it is `long double`).
+  `rust_abi.c` is down to the signal handlers/backtrace, the watchdog pthread,
+  the emulated-thread `setjmp` trampoline, the `SDL_Event` poll, two CPU-index
+  accessors and the 34 x87 entry points. Ported C files are deleted in the
+  same change; old commits are the reference.
 - Verified after the layout changes: plain `python3 agent_tools/build_local.py ...`
   plus `agent_tools/verify_binary.py` PASS (state 5, clean exit).
-- Verified: `OTOMEDIUS_RUST_GAME=1 python3 agent_tools/build_local.py ...` plus
-  `agent_tools/verify_binary.py` passes with all 4 884 functions running from Rust. The
-  generated crate uses `opt-level = 1` and the C build is capped at four jobs
-  to stay under the memguard threshold; do not weaken the guard.
+- Verified: the plain `python3 agent_tools/build_local.py ...` plus
+  `agent_tools/verify_binary.py` passes with all 4 884 functions running from
+  Rust; this is now the only build path (the C emitter is not used). The
+  generated crate uses `opt-level = 1`, `codegen-units = 256` and
+  `panic = "abort"` to stay under the memguard threshold; do not weaken the
+  guard. The full rendered 4700-present gate also passes.
 - Rust migration: `agent_tools/recomp.py --lang rust` emits a full Rust crate for the
   4 884 generated functions + 73 756-entry table and `cargo check` passes with
-  0 errors. The dispatcher/runtime (`x86rt.c`) is now Rust. Next: port the
-  remaining `src/legacy_c/d3d9_objects.c`.
-  Twenty-two C modules have been deleted so far.
+  0 errors. The dispatcher/runtime (`x86rt.c`), D3D9, D3DX9, SDL, FreeType,
+  kernel32 and renderer are Rust. All twenty-two C modules are deleted; the
+  only C left is the minimal `src/legacy_c/rust_abi.c` shim (signals, watchdog,
+  thread `setjmp`, `SDL_Event` poll, x87 `long double`).
 - Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled
