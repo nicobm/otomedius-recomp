@@ -56,8 +56,8 @@ Order: smallest/least entangled first, always delete the C file after verify.
 1. `card.c` ✅, `memory.c` ✅, `win32_user32.c` ✅, `config.c` ✅,
    `imports.c` ✅, `avs.c` ✅, `movie.c` ✅, `win32_misc.c` ✅, `patches.c` ✅,
    `main.c` ✅, `dsound.c` ✅, `dshow.c` ✅, `xmodel.c` ✅, `font.c` ✅,
-   `win32_kernel32.c` ✅, `d3d9.c` ✅, `platform_sdl.c` ✅ (17 C files deleted;
-   verify still passes, 300 imports bound).
+   `win32_kernel32.c` ✅, `d3d9.c` ✅, `platform_sdl.c` ✅, `render.c` ✅
+   (18 C files deleted; verify still passes, 300 imports bound).
     `main()` now lives in `src/game_main.rs`; signal handlers, setjmp-based
    thread exit and TLS stay temporarily in `src/legacy_c/entry_helpers.c`.
    `font.c` is now `src/font.rs`; the raw FreeType calls live in shims in
@@ -72,11 +72,17 @@ Order: smallest/least entangled first, always delete the C file after verify.
    detection, event/input mapping and audio queue policy are Rust, with the
    SDL3 API calls confined to shims in `src/legacy_c/rust_abi.c` behind
    `src/abi.rs`.
+   `render.c` is now `src/render.rs` plus the `render_*` C ABI exports in
+   `src/exports.rs`: the software framebuffer lives in emulated memory and the
+   rasteriser (signed triangle area, barycentric inside test,
+   perspective-correct UVs, D3DCMP 1..8 z-test, texture stage ops and blending)
+   keeps the fixes already made in C. `buffer_data`, `texture_by_name` and
+   `g_verbose` remain C helpers behind `src/abi.rs`.
 - **WIP:** `d3d9_objects.c` has a Rust draft in `src/d3d9_objects.rs` behind the
   Cargo feature `d3d9-objects`. It is disabled because it regresses the verify
   gate (a late `CreateTexture` arrives with garbage dimensions and exhausts the
   bump allocator). Keep the C file until the feature passes; delete it then.
-2. `d3d9_objects.c`, `d3dx9.c`, `render.c`, `x86rt.c`
+2. `d3d9_objects.c`, `d3dx9.c`, `x86rt.c`
 
 Each module gets a Rust file with the same exported symbol names while C
 callers remain. `RUST_PORTED_C` in `agent_tools/build_game.py` lists files excluded

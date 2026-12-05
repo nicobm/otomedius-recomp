@@ -169,7 +169,7 @@ otomedius-recomp/
 │   ├── Cargo.toml                # Rust staticlib manifest
 │   ├── lib.rs, abi.rs, exports.rs, game_main.rs, …  # all Rust game/runtime code
 │   └── legacy_c/                 # remaining C until each port passes the gate:
-│       d3d9.h, d3d9_objects.c, d3dx9.c, render.c,
+│       d3d9.h, d3d9_objects.c, d3dx9.c,
 │       x86rt.c/.h,
 │       entry_helpers.c, rust_abi.c, win32.h, font.h, movie.h, platform.h, xmodel.h
 ├── agent_tools/                  # internal agent tooling, not user commands
@@ -3898,3 +3898,50 @@ OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
 `OTOMEDIUS_NOMOVIE=1` is now a cheap way to skip the ~60 s wall-clock intro in
 short runs. The 159 dropped seeds are a reminder that data sections can hold
 non-pointer dwords whose bytes happen to look like code.
+
+## 34. Renderer ported to Rust (`src/render.rs`)
+
+`src/legacy_c/render.c` is gone; its state and software rasteriser now live in
+`src/render.rs` (`#![forbid(unsafe_code)]`), with the `render_*` symbols exported
+from `src/exports.rs` and the remaining C helpers (`buffer_data`,
+`texture_by_name`, `g_verbose`, platform backend) behind `src/abi.rs`.
+
+### 34.1 Translated semantics kept
+
+- Framebuffer is `0xAARRGGBB` in emulated memory (back buffer or bound texture),
+  with a per-target z-buffer and the original viewport/transform state.
+- `draw_tri` keeps the **signed** triangle area, the barycentric same-sign
+  inside test, perspective-correct UVs (`u/w`, `v/w` divided by interpolated
+  `1/w`), the `D3DCMP_*` 1..8 compare table and the texture-stage/blend ops.
+- The game-specific fixes from C are preserved: malformed 2D quad repair,
+  cell-index UV expansion for the font atlas, the identity VIEW default and
+  the CId texture mapping for the 3D model.
+- All switches still behave as before: `OTOMEDIUS_NORENDER`, `ORDERDBG`,
+  `RTDBG`, `DRAWDBG`, `TEST_3D`, `TEST_QUAD` plus the movie/quit/dump hooks.
+
+### 34.2 Verification
+
+A feature-gated draft (`OTOMEDIUS_RENDER_RUST=1`, since removed) was verified first:
+
+```
+cargo check --release --features render-rust        # exit 0
+OTOMEDIUS_RENDER_RUST=1 python3 agent_tools/build_local.py <dump>   # exit 0
+OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
+  OTOMEDIUS_NOMOVIE=1 python3 agent_tools/verify_binary.py
+  verify-binary: PASS (state 5 reached, clean exit)
+```
+
+The feature and the env switch were then removed, `render.c` deleted, and the
+plain default build plus the same gate re-run. `RUST_PORTED_C` now contains
+`render.c`. No change to `verify_binary.py` or `memguard.py`.
+
+Two defects found while porting:
+
+- Copying the whole decoded texture into a Rust vector on every draw (the C
+  code only samples it lazily) made the `NORENDER` gate segfault on a late
+  `DrawPrimitiveUP`; the Rust sampler now reads texels from the guest address
+  on demand, exactly like the C pointer.
+- Calling `platform_present()` while holding the renderer lock deadlocked,
+  because the SDL backend calls `render_framebuffer()` back through the C ABI.
+  `render::present()` now releases the lock first. A rendered 1200-frame smoke
+  run exits cleanly (`OTOMEDIUS_QUIT_AT=1200`, no `NORENDER`).

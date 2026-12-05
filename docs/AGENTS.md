@@ -115,3 +115,28 @@ user in **Spanish**.
 - No game data in the repo.
 - The user commits and pushes manually. Agents do not run `git commit` or
   `git push`; no GitHub token is handled here.
+
+## Subagents
+
+Subagents run in the background with a fresh context and share the same
+working tree. Delegate conservatively:
+
+- Parallelise only read-only groundwork and implementations that own disjoint
+  files (one C module per subagent, with its own `src/<module>.rs` and
+  `src/<module>_wrappers.rs`).
+- Serialise every edit to shared files: `agent_tools/build_game.py`,
+  `src/Cargo.toml`, `src/abi.rs`, `src/exports.rs`, `src/lib.rs`,
+  `RUST_PORTED_C` and the docs. The main agent reviews and integrates one
+  report before another subagent touches those files.
+- Serialise native builds and verification: one build at a time. Concurrent
+  builds compete for RAM and can trip `MEMGUARD: ABORT`.
+- Brief each subagent completely — it has no conversation context. Give exact
+  paths, the local build/test commands, the feature/env gate pattern, the
+  verification gate, and the rule that `verify_binary.py` and `memguard.py`
+  are never weakened.
+- A subagent may stage a port behind a disabled feature, but it must not
+  promote it, delete the C file or edit docs until its feature build passes
+  `verify_binary.py`. The main agent reviews that step before integration.
+- Never duplicate another subagent's work. If a task overlaps, send a
+  follow-up to that same session instead of starting a second one.
+- Subagents never commit or push; the user does that manually.

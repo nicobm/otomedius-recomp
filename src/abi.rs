@@ -267,6 +267,8 @@ unsafe extern "C" {
     fn oto_mem_init() -> i32;
     #[link_name = "x86_load_image"]
     fn oto_load_image(path: *const c_char) -> i32;
+    #[link_name = "g_verbose"]
+    static G_VERBOSE: i32;
     #[link_name = "game_config_load"]
     fn oto_config_load();
     #[link_name = "game_state_init"]
@@ -641,6 +643,8 @@ pub fn load_image(path: &str) -> i32 {
     unsafe { oto_load_image(text.as_ptr()) }
 }
 pub fn config_load() { unsafe { oto_config_load() } }
+/// The C logger's verbosity level (`g_verbose` in `rust_abi.c`).
+pub fn verbose() -> i32 { unsafe { G_VERBOSE } }
 pub fn state_init() { unsafe { oto_state_init() } }
 pub fn platform_init() -> i32 { unsafe { oto_platform_init() } }
 pub fn platform_shutdown() { unsafe { oto_platform_shutdown() } }
@@ -880,6 +884,24 @@ unsafe extern "C" {
     #[link_name = "surface_pixels"] fn c_surface_pixels(s: u32) -> u32;
     #[link_name = "surface_width"] fn c_surface_width(s: u32) -> i32;
     #[link_name = "surface_height"] fn c_surface_height(s: u32) -> i32;
+    /* Platform backend. These symbols are exported by `exports.rs` (Rust), but
+     * the renderer reaches them through this C ABI just like the old C file. */
+    #[link_name = "platform_set_size"] fn c_platform_set_size(w: i32, h: i32);
+    #[link_name = "platform_clear"] fn c_platform_clear(flags: u32, color: u32);
+    #[link_name = "platform_present"] fn c_platform_present();
+    #[link_name = "platform_viewport"] fn c_platform_viewport(x: i32, y: i32, w: i32, h: i32);
+    #[link_name = "platform_transform"] fn c_platform_transform(state: u32, matrix: *const u8);
+    #[link_name = "platform_state"] fn c_platform_state(state: u32, value: u32);
+    #[link_name = "platform_sampler"] fn c_platform_sampler(stage: u32, ty: u32, value: u32);
+    #[link_name = "platform_texture"] fn c_platform_texture(stage: u32, tex: u32);
+    #[link_name = "platform_stream"] fn c_platform_stream(stream: u32, vb: u32, off: u32, stride: u32);
+    #[link_name = "platform_indices"] fn c_platform_indices(ib: u32, base: u32);
+    #[link_name = "platform_pixel_shader"] fn c_platform_pixel_shader(ps: u32);
+    #[link_name = "platform_draw"] fn c_platform_draw(prim: u32, base: u32, min: u32, num: u32, start: u32, indexed: i32, count: u32);
+    #[link_name = "platform_draw_up"] fn c_platform_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32);
+    /* Still in C: vertex-buffer data and the name->texture lookup. */
+    #[link_name = "buffer_data"] fn c_buffer_data(obj: u32, size: *mut u32, is_index: *mut i32, format: *mut u32) -> *const u8;
+    #[link_name = "texture_by_name"] fn c_texture_by_name(name: *const c_char) -> u32;
 }
 
 pub fn render_width() -> i32 { unsafe { c_render_width() } }
@@ -914,6 +936,40 @@ pub fn surface_copy(dst: u32, src: u32) -> bool { unsafe { c_surface_copy(dst, s
 pub fn surface_pixels(s: u32) -> u32 { unsafe { c_surface_pixels(s) } }
 pub fn surface_width(s: u32) -> i32 { unsafe { c_surface_width(s) } }
 pub fn surface_height(s: u32) -> i32 { unsafe { c_surface_height(s) } }
+
+/* Platform backend wrappers (the renderer is the only Rust caller). */
+pub fn platform_set_size(w: i32, h: i32) { unsafe { c_platform_set_size(w, h) } }
+pub fn platform_clear(flags: u32, color: u32) { unsafe { c_platform_clear(flags, color) } }
+pub fn platform_present() { unsafe { c_platform_present() } }
+pub fn platform_viewport(x: i32, y: i32, w: i32, h: i32) { unsafe { c_platform_viewport(x, y, w, h) } }
+pub fn platform_transform(state: u32, matrix: u32) { unsafe { c_platform_transform(state, guest_ptr(matrix)) } }
+pub fn platform_state(state: u32, value: u32) { unsafe { c_platform_state(state, value) } }
+pub fn platform_sampler(stage: u32, ty: u32, value: u32) { unsafe { c_platform_sampler(stage, ty, value) } }
+pub fn platform_texture(stage: u32, tex: u32) { unsafe { c_platform_texture(stage, tex) } }
+pub fn platform_stream(stream: u32, vb: u32, off: u32, stride: u32) { unsafe { c_platform_stream(stream, vb, off, stride) } }
+pub fn platform_indices(ib: u32, base: u32) { unsafe { c_platform_indices(ib, base) } }
+pub fn platform_pixel_shader(ps: u32) { unsafe { c_platform_pixel_shader(ps) } }
+pub fn platform_draw(prim: u32, base: u32, min: u32, num: u32, start: u32, indexed: i32, count: u32) {
+    unsafe { c_platform_draw(prim, base, min, num, start, indexed, count) }
+}
+pub fn platform_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32) {
+    unsafe { c_platform_draw_up(prim, count, data, stride, fvf) }
+}
+
+/// Vertex-buffer data as a guest address plus the buffer metadata.
+pub fn buffer_data(obj: u32) -> Option<(u32, u32, i32, u32)> {
+    let (mut size, mut is_index, mut format) = (0u32, 0i32, 0u32);
+    // SAFETY: the C helper writes all three out-params and returns either NULL
+    // or a pointer inside the resident 4 GiB guest mapping.
+    let p = unsafe { c_buffer_data(obj, &mut size, &mut is_index, &mut format) };
+    if p.is_null() { None } else { Some((guest_addr(p), size, is_index, format)) }
+}
+
+pub fn texture_by_name(name: &str) -> u32 {
+    let Ok(text) = CString::new(name) else { return 0 };
+    // SAFETY: `text` outlives the call; the C lookup only reads the string.
+    unsafe { c_texture_by_name(text.as_ptr()) }
+}
 
 pub fn method_at(methods: *const Method, i: usize) -> Method {
     // SAFETY: C callers pass a static array of `count` method_t entries.

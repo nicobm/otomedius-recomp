@@ -895,3 +895,105 @@ pub extern "C" fn platform_draw(_prim: u32, _base: u32, _min: u32, _num: u32,
 #[unsafe(no_mangle)]
 pub extern "C" fn platform_draw_up(_prim: u32, _count: u32, _data: u32,
                                    _stride: u32, _fvf: u32) {}
+
+/* ---------------------------------------------------------------- render
+ * Software rasteriser (translated from `src/legacy_c/render.c`).  The safe
+ * logic lives in `render.rs`; this is only the C ABI forwarding layer.
+ */
+fn render_guest_addr(p: *const std::ffi::c_void) -> u32 {
+    if p.is_null() { 0 } else { abi::guest_addr(p as *const u8) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn render_width() -> i32 { crate::render::width() }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_height() -> i32 { crate::render::height() }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_init(w: i32, h: i32) { crate::render::init(w, h) }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_framebuffer(w: *mut i32, h: *mut i32) -> *const u8 {
+    let (rw, rh, guest) = crate::render::framebuffer_info();
+    abi::write_i32(w, rw);
+    abi::write_i32(h, rh);
+    if guest == 0 { core::ptr::null() } else { abi::guest_ptr(guest) }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_framebuffer_guest() -> u32 { crate::render::framebuffer_guest() }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_target(guest: u32, w: i32, h: i32) { crate::render::set_target(guest, w, h) }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_dump_fb(path: *const c_char) {
+    if path.is_null() { return; }
+    crate::render::dump_fb(&abi::host_cstr(path));
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_texture_stage_state(stage: u32, ty: u32, value: u32) {
+    crate::render::set_texture_stage_state(stage, ty, value)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_has_view() -> i32 { crate::render::has_view() }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_draw_ship(world: *const f32) {
+    crate::render::draw_ship(render_guest_addr(world as *const std::ffi::c_void))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_effect_light(which: *const c_char, m: *const f32) {
+    if which.is_null() { return; }
+    crate::render::set_effect_light(&abi::host_cstr(which), render_guest_addr(m as *const std::ffi::c_void))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_draw_model(world: *const f32, mesh: i32) {
+    crate::render::draw_model(render_guest_addr(world as *const std::ffi::c_void), mesh)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_present() { crate::render::present() }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_clear(count: i32, rects: u32, flags: u32, color: u32) {
+    crate::render::clear(count, rects, flags, color)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_viewport(x: i32, y: i32, w: i32, h: i32) {
+    crate::render::set_viewport(x, y, w, h)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_transform(state: u32, matrix: *const std::ffi::c_void) {
+    crate::render::set_transform(state, render_guest_addr(matrix))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_get_transform(state: u32, out: *mut std::ffi::c_void) -> i32 {
+    crate::render::get_transform(state, render_guest_addr(out as *const std::ffi::c_void))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_effect_matrix(matrix: *const std::ffi::c_void) {
+    crate::render::set_effect_matrix(render_guest_addr(matrix))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_state(state: u32, value: u32) { crate::render::set_state(state, value) }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_sampler(stage: u32, ty: u32, value: u32) {
+    crate::render::set_sampler(stage, ty, value)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_texture(stage: u32, tex: u32) { crate::render::set_texture(stage, tex) }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_stream(stream: u32, vb: u32, offset: u32, stride: u32) {
+    crate::render::set_stream(stream, vb, offset, stride)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_fvf(fvf: u32) { crate::render::set_fvf(fvf) }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_indices(ib: u32, base: u32) { crate::render::set_indices(ib, base) }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_set_pixel_shader(ps: u32) { crate::render::set_pixel_shader(ps) }
+#[unsafe(no_mangle)]
+pub extern "C" fn render_draw(prim: u32, base_vertex: u32, min_index: u32,
+                              num_vertices: u32, start_index: u32,
+                              indexed: i32, prim_count: u32) {
+    crate::render::draw(prim, base_vertex, min_index, num_vertices, start_index, indexed, prim_count)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32) {
+    crate::render::draw_up(prim, count, data, stride, fvf)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn render_presents() -> u32 { crate::render::presents() }

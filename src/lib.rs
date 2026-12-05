@@ -33,6 +33,7 @@ mod imports;
 mod memory;
 mod movie;
 mod platform_sdl;
+mod render;
 mod patches;
 mod sandbox;
 mod user32;
