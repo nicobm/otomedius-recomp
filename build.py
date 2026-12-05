@@ -3,11 +3,12 @@
 
 This is the only build: the game is compiled inside the Freedesktop SDK, never
 on the host.  Paths are resolved against the repository, so the script can run
-from anywhere.  It requires `flatpak` and `flatpak-builder`; it does not install
-anything on the host and does not use Toolbx.  If they are missing it prints the
-package-manager command for the detected distribution and exits.  On Fedora
-Atomic, where `flatpak-builder` cannot be layered with dnf, run the script
-inside a toolbox/container you prepared yourself.
+from anywhere.  On Fedora it creates a dedicated toolbox container; on other
+distributions it installs distrobox with the host package manager and creates a
+Fedora container.  `flatpak-builder` runs inside that container, so the host is
+never polluted with build packages.  Flatpak runtimes, the Rust SDK extension
+and the app itself are installed through flatpak in the user installation,
+which the host also sees.
 
     python3 build.py [--debug] "/path/to/your/game/dump.zip"
     python3 build.py [--debug] /path/to/dump.rar
@@ -42,6 +43,7 @@ import argparse
 import hashlib
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -52,6 +54,10 @@ ROOT = Path(__file__).resolve().parent
 APP_ID = "io.github.nicobm.OtomediusRecomp"
 DEBUG_ID = APP_ID + ".Debug"
 LOCAL_REMOTE = "otomedius-local"
+TOOLBOX_NAME = "otomedius-recomp"
+IN_TOOLBOX_ENV = "OTOMEDIUS_IN_TOOLBOX"
+DISTROBOX_NAME = "otomedius-recomp"
+IN_DISTROBOX_ENV = "OTOMEDIUS_IN_DISTROBOX"
 MANIFEST = "flatpak/" + APP_ID + ".yml"
 RUNTIME_REF = "org.freedesktop.Platform//26.08"
 SDK_REF = "org.freedesktop.Sdk//26.08"
@@ -100,18 +106,6 @@ def first_line(text):
     return lines[0] if lines else ""
 
 
-def graphical_session():
-    return bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
-
-
-def as_root(command):
-    """Ask for the password through pkexec in a graphical session."""
-    if not os.environ.get("OTOMEDIUS_TERMINAL_SUDO") and graphical_session() and have("pkexec"):
-        return ["pkexec", *command]
-    return ["sudo", *command]
-
-
-# Explain the local package-manager command instead of touching the host.
 def os_name():
     release = Path("/etc/os-release")
     if release.is_file():
@@ -121,14 +115,183 @@ def os_name():
     return "your distribution"
 
 
+def is_fedora():
+    release = Path("/etc/os-release")
+    if not release.is_file():
+        return False
+    for line in release.read_text(errors="replace").splitlines():
+        if line == "ID=fedora":
+            return True
+    return False
+
+
+def in_toolbox():
+    if os.environ.get(IN_TOOLBOX_ENV) == "1":
+        return True
+    return Path("/run/.toolboxenv").exists() or Path("/.toolboxenv").exists()
+
+
+def graphical_session():
+    return bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
+
+
+def as_root(command):
+    """Run a host package-manager command, asking for the password."""
+    if graphical_session() and have("pkexec"):
+        return ["pkexec", *command]
+    if have("sudo"):
+        return ["sudo", *command]
+    die("this step needs administrator rights; run it as root or install the package manually")
+
+
+def in_distrobox():
+    if os.environ.get(IN_DISTROBOX_ENV) == "1":
+        return True
+    return bool(os.environ.get("DISTROBOX_ENTER_PATH"))
+
+
+def in_build_container():
+    return in_toolbox() or in_distrobox()
+
+
+def package_install_command(package):
+    """Return the host package-manager command that installs `package`."""
+    managers = (
+        ("apt", ["apt", "install", "-y", package]),
+        ("apt-get", ["apt-get", "install", "-y", package]),
+        ("dnf", ["dnf", "install", "-y", package]),
+        ("yum", ["yum", "install", "-y", package]),
+        ("pacman", ["pacman", "-S", "--noconfirm", package]),
+        ("zypper", ["zypper", "install", "-y", package]),
+        ("apk", ["apk", "add", package]),
+        ("xbps-install", ["xbps-install", "-y", package]),
+        ("eopkg", ["eopkg", "install", "-y", package]),
+        ("emerge", ["emerge", "--ask=n", "app-containers/" + package]),
+        ("nix-env", ["nix-env", "-iA", "nixpkgs." + package]),
+        ("guix", ["guix", "install", package]),
+    )
+    for manager, command in managers:
+        if have(manager):
+            return manager, command
+    return None, None
+
+
+def ensure_distrobox():
+    """Install distrobox if needed and create the build container."""
+    if not have("distrobox"):
+        manager, command = package_install_command("distrobox")
+        if command is None:
+            print("error: distrobox is not installed and no package manager was detected", file=sys.stderr)
+            print("  install distrobox (and podman or docker) with your system's package manager", file=sys.stderr)
+            raise SystemExit(1)
+        say("Installing distrobox with %s (administrator password may be requested)..." % manager)
+        needs_root = command[0] not in ("nix-env", "guix")
+        result = run(as_root(command) if needs_root else command, check=False)
+        if result.returncode != 0:
+            die("could not install distrobox with %s" % manager)
+    if not have("distrobox"):
+        die("distrobox is still unavailable after installation")
+
+    # distrobox needs a container engine; the package usually pulls one in.
+    if not (have("podman") or have("docker")):
+        die("distrobox needs podman or docker; install one and run this again")
+
+    output = capture(["distrobox", "list"]) or ""
+    if DISTROBOX_NAME not in output:
+        say("Creating distrobox container %s (one time)..." % DISTROBOX_NAME)
+        created = run(["distrobox", "create", "--name", DISTROBOX_NAME,
+                       "--image", "fedora:latest", "--yes"], check=False)
+        if created.returncode != 0:
+            created = run(["distrobox", "create", "--name", DISTROBOX_NAME,
+                           "--image", "fedora:latest"], check=False)
+        if created.returncode != 0:
+            die("could not create the distrobox container")
+
+    check = run(["distrobox", "enter", DISTROBOX_NAME, "--", "sh", "-c",
+                 "command -v flatpak-builder"], check=False, quiet=True)
+    if check.returncode != 0:
+        say("Installing flatpak-builder inside the distrobox (one time)...")
+        install = run(["distrobox", "enter", DISTROBOX_NAME, "--", "sudo", "dnf", "install", "-y",
+                       "flatpak", "flatpak-builder", "python3"], check=False, quiet=True)
+        if install.returncode != 0:
+            if install.stderr:
+                print(install.stderr.rstrip(), file=sys.stderr)
+            die("could not install flatpak-builder inside the distrobox")
+        check = run(["distrobox", "enter", DISTROBOX_NAME, "--", "sh", "-c",
+                     "command -v flatpak-builder"], check=False, quiet=True)
+        if check.returncode != 0:
+            die("flatpak-builder is not available in the distrobox")
+
+
+def reexec_in_distrobox(argv):
+    script = str(Path(__file__).resolve())
+    inner = "cd %s && %s=1 python3 %s %s" % (
+        shlex.quote(str(ROOT)), IN_DISTROBOX_ENV, shlex.quote(script),
+        " ".join(shlex.quote(arg) for arg in argv),
+    )
+    result = run(["distrobox", "enter", DISTROBOX_NAME, "--", "bash", "-lc", inner], check=False)
+    raise SystemExit(result.returncode)
+
+
+def toolbox_has_container():
+    output = capture(["toolbox", "list", "--containers"])
+    if output is None:
+        return False
+    for line in output.splitlines():
+        if TOOLBOX_NAME in line.split():
+            return True
+    return False
+
+
+def ensure_toolbox():
+    """Create the build toolbox and install flatpak-builder inside it.
+
+    The host is never modified: package installation happens only inside the
+    container.  Flatpak runtimes and the app itself still go through flatpak.
+    """
+    if not have("toolbox"):
+        say("  Fedora needs the 'toolbox' command for the build container.")
+        say("  Install it with your system's package manager, then run this again.")
+        raise SystemExit(1)
+    if not toolbox_has_container():
+        say("Creating toolbox container %s (one time)..." % TOOLBOX_NAME)
+        result = run(["toolbox", "create", "--container", TOOLBOX_NAME], check=False)
+        if result.returncode != 0:
+            die("could not create toolbox container %s" % TOOLBOX_NAME)
+    check = run(["toolbox", "run", "--container", TOOLBOX_NAME, "sh", "-c",
+                 "command -v flatpak-builder"], check=False, quiet=True)
+    if check.returncode != 0:
+        say("Installing flatpak-builder inside the toolbox (one time)...")
+        install = run(["toolbox", "run", "--container", TOOLBOX_NAME, "sudo", "dnf", "install", "-y",
+                       "flatpak", "flatpak-builder", "python3"], check=False, quiet=True)
+        if install.returncode != 0:
+            if install.stderr:
+                print(install.stderr.rstrip(), file=sys.stderr)
+            die("could not install flatpak-builder inside the toolbox")
+        check = run(["toolbox", "run", "--container", TOOLBOX_NAME, "sh", "-c",
+                     "command -v flatpak-builder"], check=False, quiet=True)
+        if check.returncode != 0:
+            die("flatpak-builder is not available in the toolbox")
+
+
+def reexec_in_toolbox(argv):
+    script = str(Path(__file__).resolve())
+    inner = "cd %s && %s=1 python3 %s %s" % (
+        shlex.quote(str(ROOT)), IN_TOOLBOX_ENV, shlex.quote(script),
+        " ".join(shlex.quote(arg) for arg in argv),
+    )
+    result = run(["toolbox", "run", "--container", TOOLBOX_NAME, "bash", "-lc", inner], check=False)
+    raise SystemExit(result.returncode)
+
+
 def print_install_hint():
     say("  Detected: %s" % os_name())
-    if have("rpm-ostree"):
-        say("  Fedora Atomic cannot layer flatpak-builder with dnf.")
-        say("  Prepare a toolbox yourself and run this script inside it:")
-        say("    toolbox enter --container otomedius-recomp")
-        say("    sudo dnf install flatpak flatpak-builder")
+    if is_fedora():
+        say("  This script prepares its own toolbox container and never runs dnf on the host.")
+        say("  Run it again once 'toolbox' is available.")
         return
+    say("  This script prepares its own distrobox container and installs the")
+    say("  build tools there, without changing your host packages beyond distrobox.")
     hints = (
         ("apt", "sudo apt install flatpak flatpak-builder"),
         ("apt-get", "sudo apt-get install flatpak flatpak-builder"),
@@ -171,11 +334,7 @@ def flatpak_deps():
 
     if missing:
         say("Missing: %s" % " ".join(missing))
-        if have("dnf") and sys.stdin.isatty() and (have("pkexec") or have("sudo")):
-            say("Running: dnf install -y %s" % " ".join(missing))
-            run(as_root(["dnf", "install", "-y", *missing]), check=False)
-        else:
-            print_install_hint()
+        print_install_hint()
     else:
         say("All host dependencies found.")
 
@@ -198,9 +357,9 @@ def flatpak_has_remote(scope, name):
     return name in (line.strip() for line in output.splitlines())
 
 
-def flathub_system_enabled():
-    """True when flathub exists in the system installation and is enabled."""
-    output = capture(["flatpak", "remotes", "--system", "--columns=name,options"])
+def flathub_enabled(scope):
+    """True when flathub exists in the given installation and is enabled."""
+    output = capture(["flatpak", "remotes", scope, "--columns=name,options"])
     if output is None:
         return False
     for line in output.splitlines():
@@ -210,39 +369,33 @@ def flathub_system_enabled():
     return False
 
 
-def ensure_flathub_system():
-    """Make the system Flathub remote usable, asking for admin via pkexec.
-
-    `pkexec` raises the GNOME polkit password dialog; no password is ever read
-    or stored by this script.  The user installation is deliberately never
-    touched: the SDK extensions must be visible to flatpak-builder's system
-    SDK.
-    """
-    if flathub_system_enabled():
+def ensure_flathub(scope):
+    """Make the Flathub remote usable in the selected installation."""
+    if flathub_enabled(scope):
         return True
 
-    if not flatpak_has_remote("--system", "flathub"):
-        say("Adding flathub to the system installation (admin dialog)...")
+    if not flatpak_has_remote(scope, "flathub"):
+        say("Adding flathub to the %s installation..." % scope.strip("-"))
         added = run(
-            ["pkexec", "flatpak", "remote-add", "--if-not-exists", "flathub",
+            ["flatpak", "remote-add", scope, "--if-not-exists", "flathub",
              "https://flathub.org/repo/flathub.flatpakrepo"],
             check=False,
         ).returncode == 0
         if not added:
-            print("error: pkexec could not add the system flathub remote", file=sys.stderr)
+            print("error: could not add the %s flathub remote" % scope.strip("-"), file=sys.stderr)
             return False
     else:
-        say("Enabling the disabled system flathub remote (admin dialog)...")
+        say("Enabling the disabled %s flathub remote..." % scope.strip("-"))
         enabled = run(
-            ["pkexec", "flatpak", "remote-modify", "--enable", "flathub"],
+            ["flatpak", "remote-modify", scope, "--enable", "flathub"],
             check=False,
         ).returncode == 0
         if not enabled:
-            print("error: pkexec could not enable the system flathub remote", file=sys.stderr)
+            print("error: could not enable the %s flathub remote" % scope.strip("-"), file=sys.stderr)
             return False
 
-    if not flathub_system_enabled():
-        print("error: the system flathub remote is still unavailable", file=sys.stderr)
+    if not flathub_enabled(scope):
+        print("error: the %s flathub remote is still unavailable" % scope.strip("-"), file=sys.stderr)
         return False
     return True
 
@@ -251,13 +404,13 @@ def install_flatpak_ref(ref):
     if flatpak_ref_installed(ref):
         return True
 
-    # Flathub in the system installation is the only source for runtimes and
-    # SDK extensions.  If it is missing or disabled, pkexec asks for the admin
-    # password through the GNOME dialog; the user installation is never used.
-    if not ensure_flathub_system():
+    # Inside the toolbox everything stays in the user installation, which is
+    # shared with the host through $HOME.  Outside it, keep the system scope.
+    scope = "--user" if in_build_container() else "--system"
+    if not ensure_flathub(scope):
         return False
-    say("Installing %s from flathub (system)..." % ref)
-    if run(["flatpak", "install", "-y", "--system", "flathub", ref], check=False).returncode == 0:
+    say("Installing %s from flathub (%s)..." % (ref, scope.strip("-")))
+    if run(["flatpak", "install", "-y", scope, "flathub", ref], check=False).returncode == 0:
         if flatpak_ref_installed(ref):
             return True
 
@@ -491,6 +644,14 @@ def main(argv):
     args = parser.parse_args(argv)
 
     os.chdir(ROOT)
+
+    if not in_build_container():
+        if is_fedora():
+            ensure_toolbox()
+            reexec_in_toolbox(argv)
+        else:
+            ensure_distrobox()
+            reexec_in_distrobox(argv)
 
     if args.deps:
         flatpak_deps()

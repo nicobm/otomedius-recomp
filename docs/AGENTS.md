@@ -29,6 +29,11 @@ user in **Spanish**.
   `out/dev/otomedius-recomp` and `python3 agent_tools/verify_binary.py` runs
   it. `python3 build.py` is only the Flatpak **production/package build for
   players**; do not use `flatpak-builder` or `build.py` for iteration.
+  On Fedora it creates a toolbox container for `flatpak-builder`; on other
+  distributions it installs distrobox with the host package manager and creates
+  a Fedora container. Runtimes, the Rust SDK extension and the app are
+  installed through `flatpak --user` in `$HOME`. The host is not modified
+  beyond toolbox/distrobox.
 - **Memory guard is mandatory:** `agent_tools/memguard.py` monitors every heavy
   build step. At 20% free RAM or `/dev/shm` it prints `MEMGUARD: WARNING` and
   raises a GNOME notification; at 5% it prints `MEMGUARD: ABORT`, notifies, and

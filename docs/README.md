@@ -8,8 +8,7 @@ emulator, no Wine, no JIT.
 You need your own copy of the game (the `otomedius.exe` dump). The game data is
 not included in this repository.
 
-With Flatpak and `flatpak-builder` installed, building and installing is one
-command:
+With Flatpak installed, building and installing is one command:
 
 ```sh
 python3 build.py
@@ -30,9 +29,22 @@ Then open **Otomedius** from your application menu, or run:
 flatpak run io.github.nicobm.OtomediusRecomp
 ```
 
-The first build takes a few minutes. Under the hood the original executable is
-recompiled to native Rust (static recompilation, no emulation) and linked with
-the Linux system layer (SDL3, Vulkan or OpenGL).
+The first build takes a few minutes. How the build tools are isolated depends
+on your distribution:
+
+- **Fedora Workstation and Fedora Silverblue:** everything is built for your
+  user inside a dedicated **toolbox** container. Nothing is installed on the
+  host with dnf.
+- **Ubuntu, Linux Mint, Debian, Void, Arch, openSUSE, Alpine and others:** the
+  script installs **distrobox** with your system's package manager (it asks for
+  your administrator password), creates a Fedora container and builds there.
+  Apart from distrobox, your host packages are not changed.
+
+The Flatpak runtimes, the Rust SDK extension and the app itself are installed
+through `flatpak --user`, so they live in your home and the host can run the
+installed app. Under the hood the original executable is recompiled to native
+Rust (static recompilation, no emulation) and linked with the Linux system
+layer (SDL3, Vulkan or OpenGL).
 
 ## Controls
 
@@ -41,7 +53,7 @@ the Linux system layer (SDL3, Vulkan or OpenGL).
 | Move | Arrow keys or WASD | D-pad or left stick |
 | Shot | Z or J | South face button |
 | Bomb | X or K | East face button |
-| Power-up | L (third action key) | West face button |
+| Power-up | C or L | West face button |
 | Special | V or I | North face button |
 | Start | Enter | Start |
 | Coin | 5 or 6 | Back |
@@ -97,9 +109,9 @@ Local builds stage the dump and all extracted game files in RAM
 - The original image is mapped at its original base address inside a reserved
   4 GiB region, so every 32-bit pointer the game stored in its own memory keeps
   working.
-- Registers and flags live in a per-thread `Cpu`; branches inside a generated
-  function are local block transitions and calls go through a native
-  dispatcher.
+- Registers and flags live in a plain `Cpu` struct; each emulated thread gets
+  its own. Branches inside a generated function are local block transitions and
+  calls go through a native dispatcher.
 - Imports are bound to native thunks: `call dword ptr [IAT]` reaches the Rust
   implementation directly.
 - x87 uses inline assembly and libm for 80-bit operations; SSE2 is modelled per
