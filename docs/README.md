@@ -107,8 +107,8 @@ layer, memory-safe):
 rust migration [███████████████████░]  99%*   generated functions, entry point, D3D9, SDL, fonts, kernel32, .x parser, renderer, runtime helpers and native modules ported
 ```
 The generated game code itself is 100% Rust and the verification gate passes with it;
-the remaining 1% is the large native modules (`d3dx9.c`, `d3d9_objects.c`,
-`x86rt.c`, ...). `d3d9_objects.c` has a WIP Rust draft behind
+the remaining 1% is the large native modules (`d3d9_objects.c`, `x86rt.c`, ...).
+`d3d9_objects.c` has a WIP Rust draft behind
 the disabled `d3d9-objects` Cargo feature (`OTOMEDIUS_D3D9_OBJECTS=1`);
 do not enable it until the verification gate passes.
 *Tracked by module, not by instruction count: a module counts when its C file is
@@ -472,7 +472,8 @@ AZERTY, QWERTZ and other layouts.
  otomedius.exe ──tools.py──▶ out/gen/rc_*.c   (one C function
        │                                        │                 per x86 function)
        │                                        │
-       └── src/legacy_c/ (kernel32, d3d9, d3dx9, AVS, renderer, SDL) ──cc──▶ out/otomedius-recomp
+       └── src/ (Rust: kernel32, d3d9, d3dx9, AVS, renderer, SDL, …) ──cargo──▶ libotomedius_rust.a
+             src/legacy_c/ (x86rt, rust_abi, d3d9_objects shims) ──cc──▶ out/otomedius-recomp
                 SDL3 presentation: Vulkan on bare metal, OpenGL/virgl in a Boxes VM
                  └─ build.py ──▶ installed Flatpak (sandbox)
 ```
@@ -498,7 +499,7 @@ AZERTY, QWERTZ and other layouts.
 |---|---|
 | `src/` | all Rust game/runtime modules (`lib.rs`, `abi.rs`, `exports.rs`, …) |
 | `src/Cargo.toml` | Rust `staticlib` manifest, linked by `build_game.py` |
-| `src/legacy_c/` | C sources not yet ported (runtime, Win32, Konami AVS, D3D9) |
+| `src/legacy_c/` | C sources not yet ported (CPU runtime shims, `d3d9_objects.c`) |
 | `agent_tools/` | internal agent tooling: PE reader, x86 discovery/decoder, C/Rust emitters, driver |
 | `agent_tools/exe.sha256` | hash of the executable the port is validated against |
 | `build.py` | packaging for players: dump check, runtime/SDK, capstone wheel, `flatpak-builder`, install |

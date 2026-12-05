@@ -15,6 +15,8 @@ mod card;
 mod config;
 mod d3d9;
 mod d3d9_wrappers;
+mod d3dx9;
+mod d3dx9_wrappers;
 #[cfg(feature = "d3d9-objects")]
 mod d3d9_objects;
 #[cfg(feature = "d3d9-objects")]

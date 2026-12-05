@@ -167,9 +167,10 @@ otomedius-recomp/
 ├── build.py                      # packaging for players: flatpak-builder + install
 ├── src/
 │   ├── Cargo.toml                # Rust staticlib manifest
-│   ├── lib.rs, abi.rs, exports.rs, game_main.rs, …  # all Rust game/runtime code
+│   ├── lib.rs, abi.rs, exports.rs, game_main.rs, d3dx9.rs,
+│   │   d3dx9_wrappers.rs, …      # all Rust game/runtime code
 │   └── legacy_c/                 # remaining C until each port passes the gate:
-│       d3d9.h, d3d9_objects.c, d3dx9.c,
+│       d3d9.h, d3d9_objects.c,
 │       x86rt.c/.h,
 │       rust_abi.c, win32.h, font.h, movie.h, platform.h, xmodel.h
 ├── agent_tools/                  # internal agent tooling, not user commands
@@ -3945,3 +3946,50 @@ Two defects found while porting:
   because the SDL backend calls `render_framebuffer()` back through the C ABI.
   `render::present()` now releases the lock first. A rendered 1200-frame smoke
   run exits cleanly (`OTOMEDIUS_QUIT_AT=1200`, no `NORENDER`).
+
+## 35. D3DX9 ported to Rust (`src/d3dx9.rs`)
+
+`src/legacy_c/d3dx9.c` is gone; its 1 738 lines are now `src/d3dx9.rs`
+(`#![forbid(unsafe_code)]`) plus `src/d3dx9_wrappers.rs`. All 35 import thunks
+and the `d3dx9_imports` table (exact `nargs`, including the six-argument
+`Vec3TransformArray`/`Vec3TransformNormalArray`), the math helpers, image info
+and DDS decoding, the texture-name table and pak harvest, the 79-method
+ID3DXEffect vtable (declaration order, distinct non-NULL parameter handles) and
+the HLE `.x` hierarchy are Rust. `texture_by_name` and `texture_name_lookup`
+are exported from the Rust staticlib; guest memory and C ABI calls stay behind
+`abi.rs` (which gained a `texture_upload` wrapper and the raw render draw /
+effect helpers).
+
+### 35.1 Translated semantics kept
+
+- `decode_dds` still decides the format from the header masks (A4R4G4B4,
+  R5G6B5, R8G8B8, …) instead of assuming ARGB32; `D3DXCreateTextureFromFileExA`
+  still returns `E_FAIL` when the file cannot be decoded.
+- `D3DXCreateEffect` still returns a non-NULL object whose parameter handles
+  are distinct (packages with HLSL effects finish loading).
+- `D3DXLoadMeshHierarchyFromXInMemory` keeps `ppFrame = arg6`, `ppAnim = arg7`,
+  prefers the real parsed frame tree, and only falls back to the synthetic
+  player hierarchy; an unparsed non-player model returns an empty root when
+  `OTOMEDIUS_EMPTY_ROOT` is set.
+- `.x` containers still come from the game's `MallocLocal` (`0x4142B0`) so
+  `FreeLocal` stays happy; the container table is append-only.
+- All diagnostic switches (`3DDBG`, `VPDBG`, `TEXDBG`, `HARVESTDUMP`, `TEXFMT`,
+  `EFFECTDBG`, `EFFECTDUMP`, `NO_SHIP`, `XMODEL_DBG`, `PAKSCAN`, `PAKDBG`,
+  `PAKDUMP`, `EMPTY_ROOT`) are preserved.
+
+### 35.2 Verification
+
+A feature-gated draft (`OTOMEDIUS_D3DX9_RUST=1`, since removed) was verified
+first:
+
+```
+cargo check --features d3dx9-rust                                  # exit 0
+OTOMEDIUS_D3DX9_RUST=1 python3 agent_tools/build_local.py <dump>    # exit 0
+OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
+  OTOMEDIUS_NOMOVIE=1 python3 agent_tools/verify_binary.py
+  verify-binary: PASS (state 5 reached, clean exit)
+```
+
+The feature and env switch were then removed, `d3dx9.c` deleted, and the plain
+default build plus the same gate re-run. `RUST_PORTED_C` now contains
+`d3dx9.c`. Neither `verify_binary.py` nor `memguard.py` was touched.

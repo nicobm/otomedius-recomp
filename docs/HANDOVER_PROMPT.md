@@ -5,7 +5,7 @@ longer at the repository root). Canonical log: `docs/BOOKLET.md` (read
 the index, then §16 and the latest session §32). Repo:
 `~/Proyectos/otomedius-recomp`, branch `master`.
 
-## State (verified 2026-12-01)
+## State (verified 2026-12-05)
 
 - Static AOT recompilation of `otomedius.exe` (sha256 `c55796ad…`) to native
   Linux x86-64. No game data in the repo.
@@ -82,7 +82,10 @@ the index, then §16 and the latest session §32). Repo:
   audio logic; SDL calls stay in shims in `rust_abi.c`), and
   `src/legacy_c/render.c` -> `src/render.rs` (software rasteriser: framebuffer in
   emulated memory, fixed-function state, FVF/XYZ vertex paths, z-buffer, texture
-  stages and all diagnostics; guest-memory access stays in `abi.rs`).
+  stages and all diagnostics; guest-memory access stays in `abi.rs`), and
+  `src/legacy_c/d3dx9.c` -> `src/d3dx9.rs` + `src/d3dx9_wrappers.rs` (35 import
+  thunks, `d3dx9_imports`, math/DDS helpers, texture-name harvest, the
+  79-method ID3DXEffect vtable and the HLE `.x` frame hierarchy).
   The variadic logger, mmap and CPU-register
   helpers remain in `src/legacy_c/rust_abi.c`. Ported C files are deleted in
   the same change; old commits are the reference.
@@ -99,7 +102,7 @@ the index, then §16 and the latest session §32). Repo:
 - Rust migration: `agent_tools/recomp.py --lang rust` emits a full Rust crate for the
   4 884 generated functions + 73 756-entry table and `cargo check` passes with
   0 errors. Next: port the remaining `src/legacy_c/*.c` modules (dispatcher).
-  Nineteen C modules have been deleted so far.
+  Twenty C modules have been deleted so far.
 - Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled

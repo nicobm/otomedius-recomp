@@ -27,7 +27,7 @@ RECOMP = ROOT / "agent_tools" / "recomp.py"
 RUST_MANIFEST = ROOT / "src" / "Cargo.toml"
 # C files excluded from the C compile because a Rust module replaces them.
 # Entries are removed together with the C file once the verification gate passes.
-RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c", "dsound.c", "dshow.c", "xmodel.c", "font.c", "win32_kernel32.c", "d3d9.c", "platform_sdl.c", "render.c", "entry_helpers.c"}
+RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c", "dsound.c", "dshow.c", "xmodel.c", "font.c", "win32_kernel32.c", "d3d9.c", "platform_sdl.c", "render.c", "entry_helpers.c", "d3dx9.c"}
 
 
 def say(*parts):

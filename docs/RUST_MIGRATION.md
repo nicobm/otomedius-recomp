@@ -57,7 +57,8 @@ Order: smallest/least entangled first, always delete the C file after verify.
    `imports.c` ✅, `avs.c` ✅, `movie.c` ✅, `win32_misc.c` ✅, `patches.c` ✅,
    `main.c` ✅, `dsound.c` ✅, `dshow.c` ✅, `xmodel.c` ✅, `font.c` ✅,
    `win32_kernel32.c` ✅, `d3d9.c` ✅, `platform_sdl.c` ✅, `render.c` ✅,
-   `entry_helpers.c` ✅ (19 C files deleted; verify still passes, 300 imports bound).
+   `entry_helpers.c` ✅, `d3dx9.c` ✅ (20 C files deleted; verify still passes,
+   300 imports bound).
     `main()` now lives in `src/game_main.rs`; `entry_helpers.c` is now
    `src/entry_helpers.rs` for TLS bounds checks, game-directory lookup, tick
    and hinstance, while the signal/setjmp/ucontext shims stay in
@@ -78,13 +79,17 @@ Order: smallest/least entangled first, always delete the C file after verify.
    `src/exports.rs`: the software framebuffer lives in emulated memory and the
    rasteriser (signed triangle area, barycentric inside test,
    perspective-correct UVs, D3DCMP 1..8 z-test, texture stage ops and blending)
-   keeps the fixes already made in C. `buffer_data`, `texture_by_name` and
-   `g_verbose` remain C helpers behind `src/abi.rs`.
+   keeps the fixes already made in C. `buffer_data` and `g_verbose` remain C
+   helpers behind `src/abi.rs`; `texture_by_name` is now exported from Rust.
+   `d3dx9.c` is now `src/d3dx9.rs` + `src/d3dx9_wrappers.rs`: all 35 import
+   thunks, the `d3dx9_imports` table, the 79-method ID3DXEffect vtable, the
+   DDS/TGA image path, the pak texture-name harvest and the HLE `.x` frame
+   hierarchy are Rust, behind safe helpers in `src/abi.rs`.
 - **WIP:** `d3d9_objects.c` has a Rust draft in `src/d3d9_objects.rs` behind the
   Cargo feature `d3d9-objects`. It is disabled because it regresses the verify
   gate (a late `CreateTexture` arrives with garbage dimensions and exhausts the
   bump allocator). Keep the C file until the feature passes; delete it then.
-2. `d3d9_objects.c`, `d3dx9.c`, `x86rt.c`
+2. `d3d9_objects.c`, `x86rt.c`
 
 Each module gets a Rust file with the same exported symbol names while C
 callers remain. `RUST_PORTED_C` in `agent_tools/build_game.py` lists files excluded

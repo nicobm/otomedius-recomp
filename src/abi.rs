@@ -899,9 +899,16 @@ unsafe extern "C" {
     #[link_name = "platform_pixel_shader"] fn c_platform_pixel_shader(ps: u32);
     #[link_name = "platform_draw"] fn c_platform_draw(prim: u32, base: u32, min: u32, num: u32, start: u32, indexed: i32, count: u32);
     #[link_name = "platform_draw_up"] fn c_platform_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32);
-    /* Still in C: vertex-buffer data and the name->texture lookup. */
+    /* Still in C: vertex-buffer data; the name->texture lookup is exported by
+     * the Rust d3dx9 module. */
     #[link_name = "buffer_data"] fn c_buffer_data(obj: u32, size: *mut u32, is_index: *mut i32, format: *mut u32) -> *const u8;
     #[link_name = "texture_by_name"] fn c_texture_by_name(name: *const c_char) -> u32;
+    #[link_name = "texture_upload"] fn c_texture_upload(obj: u32, data: *const u8, size: u32, fmt: i32);
+    /* HLE draw helpers exported by exports.rs (render.rs). */
+    #[link_name = "render_draw_ship"] fn c_render_draw_ship(world: *const f32);
+    #[link_name = "render_draw_model"] fn c_render_draw_model(world: *const f32, mesh: i32);
+    #[link_name = "render_set_effect_light"] fn c_render_set_effect_light(which: *const c_char, m: *const f32);
+    #[link_name = "render_set_effect_matrix"] fn c_render_set_effect_matrix(matrix: *const c_void);
 }
 
 pub fn render_width() -> i32 { unsafe { c_render_width() } }
@@ -927,6 +934,24 @@ pub fn render_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32) {
 pub fn render_set_target(guest: u32, w: i32, h: i32) { unsafe { c_render_set_target(guest, w, h) } }
 pub fn texture_create(w: u32, h: u32, levels: u32, usage: u32, fmt: u32, pool: u32) -> u32 {
     unsafe { c_texture_create(w, h, levels, usage, fmt, pool) }
+}
+/// Upload pixels to a texture object.  `data` may point into guest memory or
+/// into a host-side buffer; the C/Rust implementation clamps `size` to the
+/// texture allocation and copies from that pointer.
+pub fn texture_upload(obj: u32, data: *const u8, size: u32, fmt: i32) {
+    unsafe { c_texture_upload(obj, data, size, fmt) }
+}
+pub fn render_draw_ship_ptr(world: *const f32) { unsafe { c_render_draw_ship(world) } }
+pub fn render_draw_model_ptr(world: *const f32, mesh: i32) {
+    unsafe { c_render_draw_model(world, mesh) }
+}
+pub fn render_set_effect_light(which: &str, m: *const f32) {
+    if let Ok(text) = CString::new(which) {
+        unsafe { c_render_set_effect_light(text.as_ptr(), m) }
+    }
+}
+pub fn render_set_effect_matrix(matrix: *const c_void) {
+    unsafe { c_render_set_effect_matrix(matrix) }
 }
 pub fn buffer_create(size: u32, usage: u32, fvf: u32, index: i32) -> u32 { unsafe { c_buffer_create(size, usage, fvf, index) } }
 pub fn shader_create(code: u32, pixel: i32) -> u32 { unsafe { c_shader_create(code, pixel) } }
