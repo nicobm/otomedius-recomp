@@ -11,7 +11,7 @@ build path. All tooling lives in `agent_tools/`: the recompiler, PE/x86 decoder,
 emitter, dump finder, compile/install orchestration, and the AI-only local
 build. `build.py` is the player-facing wrapper around flatpak-builder (inside
 toolbox/distrobox) and may use `agent_tools/`; the tools never call `build.py`.
-For agent iteration use `agent_tools/build_local.py`, which compiles on the
+For agent iteration use `agent_tools/test_build.py`, which compiles on the
 host and deliberately avoids flatpak-builder.
 
 ## Repository layout
@@ -23,7 +23,7 @@ Exact locations and what belongs in each one:
 | `build.py` | The only player-facing packaging entry point. Runs `flatpak-builder` (inside toolbox/distrobox), prepares the dump and installs the app. It may call `agent_tools/`; no tool calls it back. |
 | `flatpak/` | Flatpak packaging assets only: `io.github.nicobm.OtomediusRecomp.yml`, `.desktop`, `.metainfo.xml`, `.svg`, and the generated `wheels/` directory (ignored by git). |
 | `src/` | All game, runtime and system-layer Rust: `Cargo.toml`, `lib.rs`, `abi.rs`, `x87.rs`, `exports.rs`, `game_main.rs`, the functional modules and their `*_wrappers.rs` files. No C files and no `legacy_c/`. |
-| `agent_tools/` | Internal toolchain. Recompiler and code generation: `recomp.py`, `pe.py`, `xdis.py`, `x86_ir.py`, `rust_emit.py`, `seeds.txt`, `exe.sha256`. Production build helpers: `find_game.py`, `build_game.py`, `install_app.py`. AI-only: `build_local.py`, `verify_binary.py`, `memguard.py`. |
+| `agent_tools/` | Internal toolchain. Recompiler and code generation: `recomp.py`, `pe.py`, `xdis.py`, `x86_ir.py`, `rust_emit.py`, `seeds.txt`, `exe.sha256`. Build helpers: `find_game.py`, `test_build.py`, `install_app.py`. AI-only: `verify_binary.py`, `memguard.py`. |
 | `docs/` | `README.md` (public description and build guide), `AGENTS.md` (this file: rules and layout), `HANDOVER_PROMPT.md` (current state, architecture, constraints). |
 | `LICENSE.md` | MIT license text. |
 
@@ -50,25 +50,26 @@ user in **Spanish**.
 ## Build and test
 
 - Host: Fedora Workstation, GNOME Boxes VM. **Python orchestrates every local
-  native build**: `python3 agent_tools/build_local.py` compiles
+  native build**: `python3 agent_tools/test_build.py` compiles
   `out/dev/otomedius-recomp` and `python3 agent_tools/verify_binary.py` runs
   it. `python3 build.py` is only the Flatpak **production/package build for
   players**; it is a wrapper around flatpak-builder inside toolbox/distrobox.
   Do not use `build.py` or flatpak-builder for agent iteration: use
-  `agent_tools/build_local.py`, which never invokes flatpak-builder.
+  `agent_tools/test_build.py` (default mode), which never invokes
+  flatpak-builder.
   On Fedora it creates a toolbox container for `flatpak-builder`; on other
   distributions it installs distrobox with the host package manager and creates
   a Fedora container. Runtimes, the Rust SDK extension and the app are
   installed through `flatpak --user` in `$HOME`. The host is not modified
   beyond toolbox/distrobox.
 - **Memory guard is mandatory for agent builds:** `agent_tools/memguard.py`
-  monitors every heavy local build step (`build_local.py`), not the
+  monitors every heavy local build step (`test_build.py`), not the
   player-facing `build.py` Flatpak flow. At 20% free RAM or `/dev/shm` it prints `MEMGUARD: WARNING` and
   raises a GNOME notification; at 5% it prints `MEMGUARD: ABORT`, notifies, and
   kills the process. New swap usage warns; more than 128 MB aborts.
   If you see `MEMGUARD: ABORT`, stop the whole task immediately and tell the
   user; never restart the build or weaken the guard.
-- **Always stage the dump in RAM for local builds.** `agent_tools/build_local.py`
+- **Always stage the dump in RAM for local builds.** `agent_tools/test_build.py`
   uses `/dev/shm/otomedius-recomp` by default and exposes it as the `out/game`
   symlink; the zip and extracted files must not be written to disk. It falls
   back to `out/` only when `/dev/shm` has less than ~1.5 GB free. Override with
@@ -133,7 +134,7 @@ working tree. Delegate conservatively:
 - Parallelise only read-only groundwork and implementations that own disjoint
   files (one module per subagent, with its own `src/<module>.rs` and
   `src/<module>_wrappers.rs`).
-- Serialise every edit to shared files: `agent_tools/build_game.py`,
+- Serialise every edit to shared files: `agent_tools/test_build.py`,
   `src/Cargo.toml`, `src/abi.rs`, `src/exports.rs`, `src/lib.rs` and the docs.
   The main agent reviews and integrates one report before another subagent
   touches those files.

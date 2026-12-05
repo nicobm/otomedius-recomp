@@ -30,8 +30,8 @@ Both gates pass on the default build:
 - `agent_tools/` — the project toolchain: recompiler (`recomp.py`), PE reader,
   x86 decoder (`pe.py`, `xdis.py`), shared IR (`x86_ir.py`), Rust emitter
   (`rust_emit.py`), dump finder, compile/install orchestration, plus the
-  AI-only `build_local.py` (host test build that avoids flatpak-builder),
-  `verify_binary.py` (gate) and `memguard.py`.
+  `test_build.py` (local and production builds; the default mode avoids
+  flatpak-builder), `verify_binary.py` (gate) and `memguard.py`.
 - `build.py` — Flatpak packaging for players; a wrapper around
   flatpak-builder inside toolbox/distrobox.
 
@@ -62,7 +62,7 @@ keep the proof surface small.
 
 `python3 agent_tools/recomp.py --lang rust --out <dir>` emits a complete Rust crate
 for the 4 884 functions and the 73 756-entry dispatch table. It is the default
-and only build path: `agent_tools/build_game.py` always generates Rust. `cargo check`
+and only build path: `agent_tools/test_build.py --production` always generates Rust. `cargo check`
 on the generated crate passes with 0 errors and the local gate passes with the
 whole game running from Rust, including the full rendered gate. The generated
 crate builds at `opt-level=1` with `codegen-units=256` and `panic="abort"` to
@@ -81,7 +81,7 @@ language-independent IR (`xdis.Program`, `x86_ir.Func`/`Block`):
 ## Build
 
 ```sh
-python3 agent_tools/build_local.py "/path/to/otomedius.zip"
+python3 agent_tools/test_build.py "/path/to/otomedius.zip"
 python3 agent_tools/verify_binary.py
 ```
 

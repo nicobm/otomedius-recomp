@@ -81,7 +81,7 @@ The full rendered gate drops `OTOMEDIUS_NORENDER` and runs 4700 presents.
 Local development builds compile on the host and stage the dump in RAM:
 
 ```sh
-python3 agent_tools/build_local.py "/path/to/otomedius.zip"
+python3 agent_tools/test_build.py "/path/to/otomedius.zip"
 ```
 
 The local development build uses a memory guard (`agent_tools/memguard.py`)

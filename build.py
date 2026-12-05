@@ -27,7 +27,7 @@ not needed to play, so it is not installed by default.
 The manifest uses this directory as its source tree and a generic game.zip
 for the game data: the repository never hardcodes the name of a particular
 dump, and no source snapshot is needed.  agent_tools/find_game.py does the
-searching, hash check and zip normalization.  agent_tools/build_game.py does the
+searching, hash check and zip normalization.  agent_tools/test_build.py does the
 translation and the compile/link inside the sandbox.  The Freedesktop Platform
 and SDK 26.08 are installed automatically if they are missing, and the Python
 build dependency is downloaded into flatpak/wheels/ on the first run; the

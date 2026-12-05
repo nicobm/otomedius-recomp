@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""Build a local copy of the game for tests, outside the Flatpak.
+"""Build the recompiled game, for local tests or for the Flatpak manifest.
 
-This is the AI-only development helper.  It builds the Rust crates with the
-host toolchain into `out/dev/`, so `agent_tools/verify_binary.py` can run the
-binary directly without reinstalling the Flatpak.
+Two modes share the same compiler pipeline:
 
-    python3 agent_tools/build_local.py ["/path/to/dump"]
-    OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
-        python3 agent_tools/verify_binary.py
+* default (AI/local): stage the dump in RAM, check the host toolchain, monitor
+  memory with memguard and write a fast test binary to `out/dev/`.
+* `--production`: the Flatpak manifest uses the sandbox defaults
+  (`data/`, `out/gen`, `out/obj`, `out/otomedius-recomp`), with no staging,
+  no toolchain probing and no memory guard.
 
-The host needs a system linker, used only to link the Rust static
-libraries), `pkg-config`, the SDL3 and FreeType libraries and the capstone
-Python module; the script prints the package-manager command when something is
-missing.  The dump is the same one the Flatpak build uses.
+    python3 agent_tools/test_build.py ["/path/to/dump"]
+    python3 agent_tools/test_build.py --production
 """
 
 import argparse
@@ -23,17 +21,22 @@ import sys
 import zipfile
 from pathlib import Path
 
-import memguard
-
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
 DEV = OUT / "dev"
-GEN = DEV / "gen"
-OBJ = DEV / "obj"
-BIN = DEV / "otomedius-recomp"
+
+GAME = ROOT / "data"
+GEN = ROOT / "out" / "gen"
+OBJ = ROOT / "out" / "obj"
+BIN = ROOT / "out" / "otomedius-recomp"
+DEV_GEN = DEV / "gen"
+DEV_OBJ = DEV / "obj"
+DEV_BIN = DEV / "otomedius-recomp"
+
 SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
 FIND_GAME = ROOT / "agent_tools" / "find_game.py"
-BUILD = ROOT / "agent_tools" / "build_game.py"
+RECOMP = ROOT / "agent_tools" / "recomp.py"
+RUST_MANIFEST = ROOT / "src" / "Cargo.toml"
 
 HINTS = (
     ("dnf", "sudo dnf group install \"Development Tools\" && sudo dnf install pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone"),
@@ -65,6 +68,38 @@ def query(command):
     result = subprocess.run(command, text=True, capture_output=True)
     return result.stdout.strip() if result.returncode == 0 else None
 
+
+def run(command, *, check=True, quiet=False, env=None):
+    result = subprocess.run(command, text=True, capture_output=quiet, env=env)
+    if check and result.returncode != 0:
+        if quiet and result.stderr:
+            print(result.stderr.rstrip(), file=sys.stderr)
+        die("command failed: %s" % " ".join(str(word) for word in command))
+    return result
+
+
+def pkg_config_flags(option, packages):
+    output = subprocess.run(
+        ["pkg-config", option, *packages], text=True, capture_output=True
+    )
+    if output.returncode != 0:
+        die("pkg-config %s %s failed: %s" % (option, " ".join(packages), output.stderr.strip()))
+    return output.stdout.split()
+
+
+def expected_sha256():
+    return SHA256_FILE.read_text().split()[0]
+
+
+def verify_dump(game):
+    exe = game / "otomedius.exe"
+    if not exe.is_file():
+        die("no otomedius.exe in %s (the manifest extracts the dump there)" % game)
+    if not (game / "Data").is_dir():
+        die("no Data/ next to otomedius.exe in %s" % game)
+
+
+# ---------------------------------------------------------------- local mode
 
 def capstone_version():
     try:
@@ -183,52 +218,118 @@ def locate_game(input_path):
     return game_dir
 
 
+# ------------------------------------------------------------ shared build
+
+def build_rust(obj):
+    """Build the Rust runtime staticlib and return its path."""
+    cargo = shutil.which("cargo")
+    env = os.environ.copy()
+    if not cargo:
+        sdk_cargo = Path("/usr/lib/sdk/rust-stable/bin/cargo")
+        if not sdk_cargo.is_file():
+            die("cargo not found (install rust/cargo or use the Flatpak SDK)")
+        cargo = str(sdk_cargo)
+        env["PATH"] = str(sdk_cargo.parent) + os.pathsep + env.get("PATH", "")
+    target = obj / "rust-target"
+    env["CARGO_TARGET_DIR"] = str(target)
+    say("Building Rust modules (%s) ..." % RUST_MANIFEST)
+    run([cargo, "build", "--release", "--manifest-path", str(RUST_MANIFEST)], env=env)
+    lib = target / "release" / "libotomedius_rust.a"
+    if not lib.is_file():
+        die("cargo did not produce %s" % lib)
+    return lib
+
+
+def build(game, gen, obj, binary):
+    shutil.rmtree(obj, ignore_errors=True)
+    obj.mkdir(parents=True)
+    libs = pkg_config_flags("--libs", ["sdl3", "freetype2"])
+
+    gen_rs = gen.parent / "gen-rs"
+    say("Generating Rust game code -> %s ..." % gen_rs)
+    run([sys.executable, str(RECOMP), "--exe", str(game / "otomedius.exe"),
+         "--out", str(gen_rs), "--lang", "rust",
+         "--expect-sha256", expected_sha256()])
+    target = obj / "rust-gen-target"
+    # One cargo job keeps peak RSS low on small build machines.
+    cargo_env = {
+        **os.environ,
+        "CARGO_TARGET_DIR": str(target),
+        "CARGO_BUILD_JOBS": "1",
+    }
+    run(["cargo", "build", "--release", "--manifest-path", str(gen_rs / "Cargo.toml")],
+        env=cargo_env)
+    gen_lib = target / "release" / "libotomedius_gen.a"
+    if not gen_lib.is_file():
+        die("cargo did not produce %s" % gen_lib)
+
+    rust_lib = build_rust(obj)
+
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    say("Linking %s ..." % binary)
+    # Both static libraries are in one link group so their cross-references
+    # resolve in any order.  The system linker driver only links.
+    run(["cc", "-O2", "-o", str(binary), "-Wl,--start-group",
+         str(gen_lib), str(rust_lib), "-Wl,--end-group",
+         "-lm", "-lpthread", "-ldl", *libs])
+
+
 def main(argv):
     parser = argparse.ArgumentParser(
-        description="Build a local copy of the game for tests, outside the Flatpak."
+        description="Build the recompiled Otomedius game (test or production)."
     )
     parser.add_argument(
         "dump",
         nargs="*",
-        help="path to the dump (.zip/.rar/.7z or an extracted folder)",
+        help="local mode: path to the dump (.zip/.rar/.7z or an extracted folder)",
     )
+    parser.add_argument(
+        "--production",
+        action="store_true",
+        help="Flatpak manifest mode: data/, out/gen, out/obj, out/otomedius-recomp",
+    )
+    parser.add_argument("--game", type=Path, help="dump directory with otomedius.exe")
+    parser.add_argument("--gen", type=Path, help="generated code directory")
+    parser.add_argument("--obj", type=Path, help="object directory")
+    parser.add_argument("--bin", type=Path, help="output binary")
     args = parser.parse_args(argv)
 
     os.chdir(ROOT)
-    memguard.start_monitor("build_local")
-    input_path = " ".join(args.dump) if args.dump else os.environ.get("OTOMEDIUS_DIR", "")
 
-    check_toolchain()
-    game = locate_game(input_path)
-    if not (game / "otomedius.exe").is_file() or not (game / "Data").is_dir():
-        die("no otomedius.exe + Data/ in %s" % game)
+    if args.production:
+        game = (args.game or GAME).resolve()
+        gen = (args.gen or GEN).resolve()
+        obj = (args.obj or OBJ).resolve()
+        binary = (args.bin or BIN).resolve()
+        verify_dump(game)
+        build(game, gen, obj, binary)
+        say("Built %s" % binary)
+        return
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(BUILD),
-            "--game",
-            str(game),
-            "--gen",
-            str(GEN),
-            "--obj",
-            str(OBJ),
-            "--bin",
-            str(BIN),
-        ],
-        text=True,
-    )
-    if result.returncode != 0:
-        raise SystemExit(result.returncode)
+    import memguard
+
+    memguard.start_monitor("test_build")
+    try:
+        input_path = " ".join(args.dump) if args.dump else os.environ.get("OTOMEDIUS_DIR", "")
+        check_toolchain()
+        game = locate_game(input_path)
+        if not (game / "otomedius.exe").is_file() or not (game / "Data").is_dir():
+            die("no otomedius.exe + Data/ in %s" % game)
+
+        gen = (args.gen or DEV_GEN).resolve()
+        obj = (args.obj or DEV_OBJ).resolve()
+        binary = (args.bin or DEV_BIN).resolve()
+        build(game, gen, obj, binary)
+    finally:
+        memguard.stop_monitor()
 
     say("")
     say("Run it directly:")
-    memguard.stop_monitor()
-    say('  "%s" "%s"' % (BIN, game))
+    say('  "%s" "%s"' % (binary, game))
     say("Test it outside the Flatpak:")
     say(
         '  OTOMEDIUS_BIN="%s" OTOMEDIUS_DIR="%s" python3 agent_tools/verify_binary.py'
-        % (BIN, game)
+        % (binary, game)
     )
 
 
