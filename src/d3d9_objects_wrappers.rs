@@ -16,6 +16,7 @@ fwd!(buf_lock => crate::d3d9_objects::buf_lock);
 fwd!(buf_desc => crate::d3d9_objects::buf_desc);
 fwd!(surf_desc => crate::d3d9_objects::surf_desc);
 fwd!(surf_lock => crate::d3d9_objects::surf_lock);
+fwd!(surf_get_dc => crate::d3d9_objects::surf_get_dc);
 fwd!(shader_function => crate::d3d9_objects::shader_function);
 
 pub(crate) unsafe extern "C" fn obj_one() { crate::d3d9_objects::obj_one(); }

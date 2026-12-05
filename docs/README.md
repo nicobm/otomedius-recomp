@@ -107,10 +107,9 @@ layer, memory-safe):
 rust migration [███████████████████░]  99%*   generated functions, entry point, D3D9, SDL, fonts, kernel32, .x parser, renderer, runtime helpers and native modules ported
 ```
 The generated game code itself is 100% Rust and the verification gate passes with it;
-the remaining 1% is the large native modules (`d3d9_objects.c`, `x86rt.c`, ...).
-`d3d9_objects.c` has a WIP Rust draft behind
-the disabled `d3d9-objects` Cargo feature (`OTOMEDIUS_D3D9_OBJECTS=1`);
-do not enable it until the verification gate passes.
+the remaining 1% is the small C bridge (`rust_abi.c`) and the
+`x86rt.h` inline helpers that generated C still includes; every game, runtime
+and system-layer module is Rust.
 *Tracked by module, not by instruction count: a module counts when its C file is
 gone and the verification gate still passes. The 4 884 generated `fn_*` and their
 73 756-entry table already compile as Rust (`agent_tools/recomp.py --lang rust`);

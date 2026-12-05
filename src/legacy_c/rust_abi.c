@@ -15,6 +15,7 @@
 #include "font.h"
 
 #include <stdarg.h>
+#include <fenv.h>
 #include <sys/mman.h>
 #include <sys/time.h>
 #include <time.h>
@@ -28,12 +29,36 @@
 
 /* From entry_helpers.c; no public header yet. */
 int x86_thread_exit(void);
-extern volatile int x86_cpu_dead[];
-extern __thread int x86_cpu_idx;
+/* Definitions moved out of the old x86rt.c runtime.  They stay here in plain
+ * C because `MEM` is the shared guest base, `x86_game_dir` is read by the C
+ * runtime, and the rest are C TLS/globals that the generated code and this
+ * file read directly. */
+uint8_t *MEM;
+const char *x86_game_dir = ".";
+__thread int x86_cpu_idx = -1;
+const char *x86_import_name[64];
+volatile int x86_cpu_dead[64];
+__thread uint32_t x86_shadow[4096];
+__thread unsigned x86_shadow_sp;
 void x86_tls_set(uint32_t idx, uint32_t v);
 uint32_t x86_tls_get(uint32_t idx);
 
 int g_verbose = 1; /* OTOMEDIUS_LOG=0 silences everything */
+
+/* Thread-local CPU pointer owned by the Rust x86_cpu(). */
+static __thread cpu_t *oto_t_cpu;
+cpu_t *oto_tls_cpu_get(void) { return oto_t_cpu; }
+void oto_tls_cpu_set(cpu_t *c) { oto_t_cpu = c; }
+
+int oto_cpu_idx_get(void) { return x86_cpu_idx; }
+void oto_cpu_idx_set(int v) { x86_cpu_idx = v; }
+
+uint64_t oto_rdtsc_value(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 3000000000ull + (uint64_t)ts.tv_nsec * 3;
+}
 
 void log_printf(const char *fmt, ...)
 {
@@ -135,6 +160,13 @@ void oto_cpu_set_ebp(uint32_t v) { x86_cpu()->ebp = v; }
 void oto_cpu_set_ebx(uint32_t v) { x86_cpu()->ebx = v; }
 void oto_cpu_set_esi(uint32_t v) { x86_cpu()->esi = v; }
 void oto_cpu_set_edi(uint32_t v) { x86_cpu()->edi = v; }
+uint32_t oto_cpu_edx(void) { return x86_cpu()->edx; }
+uint16_t oto_cpu_cont(void) { return x86_cpu()->cont; }
+void oto_cpu_set_cont(uint16_t v) { x86_cpu()->cont = v; }
+uint32_t oto_cpu_entry_esp(void) { return x86_cpu()->entry_esp; }
+void oto_cpu_set_entry_esp(uint32_t v) { x86_cpu()->entry_esp = v; }
+uint8_t oto_cpu_esp_check(void) { return x86_cpu()->esp_check; }
+void oto_cpu_set_esp_check(uint8_t v) { x86_cpu()->esp_check = v; }
 
 extern unsigned render_presents(void);
 uint32_t oto_render_presents(void) { return render_presents(); }
@@ -715,4 +747,306 @@ int x86_thread_begin(uint32_t start, uint32_t param, uint32_t stack_top, uint32_
                 c->esp ? M32(c->esp) : 0);
     }
     return 0;
+}
+
+/* ------------------------------------------------------------------- x87
+ * The x87 register file is C `long double` (80-bit), so these entry points
+ * stay in C.  The Rust module (`src/x86rt.rs`) exports everything else. */
+#define FPU_C0 0x0100
+#define FPU_C1 0x0200
+#define FPU_C2 0x0400
+#define FPU_C3 0x4000
+
+long double x86_st_get(cpu_t *c, int i)
+{
+    return c->st[(c->top + i) & 7];
+}
+
+static void fpu_set_cc(cpu_t *c, uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3)
+{
+    c->fpu_cc = (uint16_t)((c0 ? FPU_C0 : 0) | (c1 ? FPU_C1 : 0) |
+                           (c2 ? FPU_C2 : 0) | (c3 ? FPU_C3 : 0));
+}
+
+void x86_fld(cpu_t *c, long double v)
+{
+    c->top = (c->top - 1) & 7;
+    c->st[c->top] = v;
+    c->tag[c->top] = 1;
+}
+
+void x86_fld_mem(cpu_t *c, uint32_t ea, int bits)
+{
+    if (bits == 32) x86_fld(c, (long double)MF32(ea));
+    else if (bits == 64) x86_fld(c, (long double)MF64(ea));
+    else x86_fld(c, *(long double *)(MEM + ea));
+}
+
+void x86_fld_const(cpu_t *c, int which)
+{
+    switch (which) {
+    case 0: x86_fld(c, 0.0L); break;
+    case 1: x86_fld(c, 1.0L); break;
+    case 2: x86_fld(c, 3.14159265358979323846264338327950288L); break;
+    case 3: x86_fld(c, 0.301029995663981195213738894724493027L); break;
+    case 4: x86_fld(c, 0.693147180559945309417232121458176568L); break;
+    default: x86_fld(c, 1.44269504088896340735992468100189214L); break;
+    }
+}
+
+void x86_fld_st(cpu_t *c, int i) { x86_fld(c, x86_st_get(c, i)); }
+
+void x86_fild(cpu_t *c, uint32_t ea, int bits)
+{
+    switch (bits) {
+    case 16: x86_fld(c, (long double)*(int16_t *)(MEM + ea)); break;
+    case 32: x86_fld(c, (long double)*(int32_t *)(MEM + ea)); break;
+    case 64: x86_fld(c, (long double)*(int64_t *)(MEM + ea)); break;
+    default: x86_fld(c, (long double)*(int32_t *)(MEM + ea)); break;
+    }
+}
+
+static long double fpu_pop(cpu_t *c)
+{
+    long double v = c->st[c->top];
+    c->st[c->top] = 0.0L;
+    c->tag[c->top] = 0;
+    c->top = (c->top + 1) & 7;
+    return v;
+}
+
+static long double fpu_round(long double v)
+{
+    long double r = nearbyintl(v);
+    return r;
+}
+
+void x86_fst_mem(cpu_t *c, uint32_t ea, int bits, int pop)
+{
+    long double v = c->st[c->top];
+    if (bits == 32) MF32(ea) = (float)v;
+    else if (bits == 64) MF64(ea) = (double)v;
+    else *(long double *)(MEM + ea) = v;
+    if (pop) fpu_pop(c);
+}
+
+void x86_fist_mem(cpu_t *c, uint32_t ea, int bits, int pop)
+{
+    long double v = fpu_round(c->st[c->top]);
+    long long iv = (long long)v;
+    if (bits == 16) *(int16_t *)(MEM + ea) = (int16_t)iv;
+    else if (bits == 32) *(int32_t *)(MEM + ea) = (int32_t)iv;
+    else *(int64_t *)(MEM + ea) = iv;
+    if (pop) fpu_pop(c);
+}
+
+void x86_fst_st(cpu_t *c, int i, int pop)
+{
+    /* FST/FSTP ST(i) copies the top *before* the pop, so a popping form leaves
+     * the copy at ST(i-1) in the new numbering.  Computing the destination
+     * after fpu_pop() wrote one slot too deep and kept the value that
+     * `fstp st(i)` is meant to discard (the game uses it 99 times). */
+    int slot = (c->top + i) & 7;
+    long double v = c->st[c->top];
+    c->st[slot] = v;
+    c->tag[slot] = 1;
+    if (pop)
+        fpu_pop(c);
+}
+
+void x86_fxch(cpu_t *c, int i)
+{
+    int j = (c->top + i) & 7;
+    long double v = c->st[c->top];
+    c->st[c->top] = c->st[j];
+    c->st[j] = v;
+}
+
+void x86_fchs(cpu_t *c) { c->st[c->top] = -c->st[c->top]; }
+void x86_fabs(cpu_t *c) { c->st[c->top] = fabsl(c->st[c->top]); }
+void x86_fsqrt(cpu_t *c) { c->st[c->top] = sqrtl(c->st[c->top]); }
+
+void x86_fpu_arith(cpu_t *c, int op, int a, int b, int rev, int pop)
+{
+    long double x = x86_st_get(c, a);
+    long double y = x86_st_get(c, b);
+    long double r;
+    if (rev) { long double t = x; x = y; y = t; }
+    switch (op) {
+    case 0: r = x + y; break;
+    case 1: r = x - y; break;
+    case 2: r = x * y; break;
+    default: r = (y == 0.0L) ? HUGE_VALL : x / y; break;
+    }
+    if (pop) {
+        /* Pop forms leave the result in the *destination* st(a) and then
+         * discard st(0).  Writing to st(b) (= st0) and popping lost the
+         * result of every `fmulp st(i)` / `faddp st(i)`. */
+        c->st[(c->top + a) & 7] = r;
+        c->tag[(c->top + a) & 7] = 1;
+        fpu_pop(c);
+    } else {
+        c->st[(c->top + a) & 7] = r;
+        c->tag[(c->top + a) & 7] = 1;
+    }
+}
+
+void x86_fpu_arith_mem(cpu_t *c, int op, uint32_t ea, int bits, int rev, int pop)
+{
+    long double x = c->st[c->top];
+    long double y;
+    if (bits == 32) y = (long double)MF32(ea);
+    else if (bits == 64) y = (long double)MF64(ea);
+    else if (bits == 16) y = (long double)*(int16_t *)(MEM + ea);
+    else if (bits == 80) y = *(long double *)(MEM + ea);
+    else y = (long double)*(int32_t *)(MEM + ea);
+    long double r;
+    if (rev) { long double t = x; x = y; y = t; }
+    switch (op) {
+    case 0: r = x + y; break;
+    case 1: r = x - y; break;
+    case 2: r = x * y; break;
+    default: r = (y == 0.0L) ? HUGE_VALL : x / y; break;
+    }
+    if (pop) fpu_pop(c);
+    c->st[c->top] = r;
+    c->tag[c->top] = 1;
+}
+
+void x86_fpu_cmp(cpu_t *c, int i, int pop2)
+{
+    long double a = c->st[c->top], b = x86_st_get(c, i);
+    int u = (a != a) || (b != b);
+    if (u) fpu_set_cc(c, 1, 0, 1, 1);
+    else if (a > b) fpu_set_cc(c, 0, 0, 0, 0);
+    else if (a < b) fpu_set_cc(c, 1, 0, 0, 0);
+    else fpu_set_cc(c, 0, 0, 0, 1);
+    if (pop2 >= 1) fpu_pop(c);
+    if (pop2 >= 2) fpu_pop(c);
+}
+
+void x86_fpu_cmp_mem(cpu_t *c, uint32_t ea, int bits, int pop)
+{
+    long double a = c->st[c->top];
+    long double b = bits == 32 ? (long double)MF32(ea) : (long double)MF64(ea);
+    if (a > b) fpu_set_cc(c, 0, 0, 0, 0);
+    else if (a < b) fpu_set_cc(c, 1, 0, 0, 0);
+    else fpu_set_cc(c, 0, 0, 0, 1);
+    if (pop) fpu_pop(c);
+}
+
+uint16_t x86_fpu_sw(cpu_t *c)
+{
+    return (uint16_t)(c->fpu_cc | ((c->top & 7) << 11) | (c->fpu_sw & 0x7F));
+}
+
+void x86_fldcw(cpu_t *c, uint16_t cw)
+{
+    c->fpu_cw = cw;
+    switch ((cw >> 10) & 3) {
+    case 0: fesetround(FE_TONEAREST); break;
+    case 1: fesetround(FE_DOWNWARD); break;
+    case 2: fesetround(FE_UPWARD); break;
+    default: fesetround(FE_TOWARDZERO); break;
+    }
+}
+
+void x86_fstenv(cpu_t *c, uint32_t ea)
+{
+    M32(ea) = c->fpu_cw;
+    M32(ea + 4) = x86_fpu_sw(c);
+    M32(ea + 8) = c->fpu_cc;
+    M32(ea + 12) = 0;
+    M32(ea + 16) = 0;
+}
+
+void x86_fldenv(cpu_t *c, uint32_t ea)
+{
+    x86_fldcw(c, (uint16_t)M32(ea));
+    c->fpu_cc = (uint16_t)(M32(ea + 8) & 0x4700);
+    c->fpu_sw = (uint16_t)(M32(ea + 4) & 0x7F);
+}
+
+void x86_fsave(cpu_t *c, uint32_t ea)
+{
+    x86_fstenv(c, ea);
+    for (int i = 0; i < 8; i++) {
+        long double *p = (long double *)(MEM + ea + 28 + i * 10);
+        *p = c->st[(c->top + i) & 7];
+    }
+}
+
+void x86_frstor(cpu_t *c, uint32_t ea)
+{
+    x86_fldenv(c, ea);
+    for (int i = 0; i < 8; i++) {
+        long double *p = (long double *)(MEM + ea + 28 + i * 10);
+        c->st[(c->top + i) & 7] = *p;
+        c->tag[(c->top + i) & 7] = 1;
+    }
+}
+
+void x86_fsin(cpu_t *c) { c->st[c->top] = sinl(c->st[c->top]); fpu_set_cc(c, 0, 0, 1, 0); }
+void x86_fcos(cpu_t *c) { c->st[c->top] = cosl(c->st[c->top]); fpu_set_cc(c, 0, 0, 1, 0); }
+
+void x86_fptan(cpu_t *c)
+{
+    long double t = tanl(c->st[c->top]);
+    x86_fld(c, t);
+    x86_fld(c, 1.0L);
+    fpu_set_cc(c, 0, 0, 1, 0);
+}
+
+void x86_fpatan(cpu_t *c)
+{
+    long double y = c->st[c->top];
+    long double x = x86_st_get(c, 1);
+    fpu_pop(c);
+    c->st[c->top] = atan2l(y, x);
+    fpu_set_cc(c, 0, 0, 1, 0);
+}
+
+void x86_fyl2x(cpu_t *c)
+{
+    long double y = c->st[c->top];
+    long double x = x86_st_get(c, 1);
+    fpu_pop(c);
+    c->st[c->top] = y * log2l(x);
+}
+
+void x86_f2xm1(cpu_t *c) { c->st[c->top] = powl(2.0L, c->st[c->top]) - 1.0L; }
+void x86_frndint(cpu_t *c) { c->st[c->top] = nearbyintl(c->st[c->top]); }
+
+void x86_fscale(cpu_t *c)
+{
+    long double s = x86_st_get(c, 1);
+    c->st[c->top] = ldexpl(c->st[c->top], (int)s);
+}
+
+void x86_fprem(cpu_t *c)
+{
+    long double a = c->st[c->top], b = x86_st_get(c, 1);
+    long double q = truncl(a / b);
+    long double r = a - q * b;
+    c->st[c->top] = r;
+    fpu_set_cc(c, 0, 0, 0, (fabsl(r) < fabsl(b) / 2) ? 1 : 0);
+}
+
+void x86_fxam(cpu_t *c)
+{
+    long double v = c->st[c->top];
+    uint32_t c3 = 0, c2 = 0, c0 = 0;
+    if (v == 0.0L) c3 = 1;
+    else if (v != v) { c3 = 1; c2 = 1; c0 = 1; }
+    else if (v < 0.0L) c0 = 1;
+    fpu_set_cc(c, c0, 0, c2, c3);
+}
+
+void x86_fxtract(cpu_t *c)
+{
+    long double v = c->st[c->top];
+    int e = 0;
+    long double m = frexpl(v, &e);
+    c->st[c->top] = (long double)e;
+    x86_fld(c, m);
 }

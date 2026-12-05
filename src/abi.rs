@@ -354,6 +354,16 @@ pub fn mem_set_u32(addr: u32, value: u32) {
     unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut u32, value) }
 }
 
+pub fn mem_u64(addr: u32) -> u64 {
+    // SAFETY: eight bytes inside the resident guest mapping.
+    unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const u64) }
+}
+
+pub fn mem_set_u64(addr: u32, value: u64) {
+    // SAFETY: eight bytes inside the resident guest mapping.
+    unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut u64, value) }
+}
+
 pub fn mem_set_f64(addr: u32, value: f64) {
     // SAFETY: eight bytes inside the resident guest mapping.
     unsafe { ptr::write_unaligned(oto_mem().add(addr as usize) as *mut f64, value) }
@@ -475,6 +485,32 @@ pub fn cpu_teb() -> u32 {
     // SAFETY: see `cpu_eip`.
     unsafe { oto_cpu_teb() }
 }
+
+/* ---------------------------------------------------------- CPU registers
+ * Field accessors for the dispatcher and diagnostics.  They never hold a Rust
+ * reference across a call into generated/native code, so re-entry through
+ * `x86_cpu()` stays sound. */
+unsafe extern "C" {
+    fn oto_cpu_edx() -> u32;
+    fn oto_cpu_cont() -> u16;
+    fn oto_cpu_set_cont(v: u16);
+    fn oto_cpu_entry_esp() -> u32;
+    fn oto_cpu_set_entry_esp(v: u32);
+    fn oto_cpu_esp_check() -> u8;
+    fn oto_cpu_set_esp_check(v: u8);
+    fn oto_cpu_idx_get() -> i32;
+    fn oto_cpu_idx_set(v: i32);
+}
+
+pub fn cpu_edx() -> u32 { unsafe { oto_cpu_edx() } }
+pub fn cpu_cont() -> u16 { unsafe { oto_cpu_cont() } }
+pub fn cpu_set_cont(v: u16) { unsafe { oto_cpu_set_cont(v) } }
+pub fn cpu_entry_esp() -> u32 { unsafe { oto_cpu_entry_esp() } }
+pub fn cpu_set_entry_esp(v: u32) { unsafe { oto_cpu_set_entry_esp(v) } }
+pub fn cpu_esp_check() -> u8 { unsafe { oto_cpu_esp_check() } }
+pub fn cpu_set_esp_check(v: u8) { unsafe { oto_cpu_set_esp_check(v) } }
+pub fn cpu_idx_get() -> i32 { unsafe { oto_cpu_idx_get() } }
+pub fn cpu_idx_set(v: i32) { unsafe { oto_cpu_idx_set(v) } }
 
 pub fn emu_alloc(size: u32) -> u32 {
     // SAFETY: the C allocator returns aligned guest memory.
@@ -690,15 +726,7 @@ pub fn framebuffer() -> Option<(u32, u32)> {
 }
 
 pub fn texture_argb(obj: u32) -> Option<(u32, u32, u32)> {
-    #[cfg(feature = "d3d9-objects")]
-    { crate::d3d9_objects::texture_argb(obj) }
-    #[cfg(not(feature = "d3d9-objects"))]
-    {
-        let mut w = 0u32;
-        let mut h = 0u32;
-        let ptr = unsafe { oto_texture_argb(obj, &mut w, &mut h) };
-        if ptr == 0 { None } else { Some((ptr, w, h)) }
-    }
+    crate::d3d9_objects::texture_argb(obj)
 }
 
 pub fn strdup_c(text: &CStr) -> *mut c_char { unsafe { oto_strdup_c(text.as_ptr()) } }

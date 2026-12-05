@@ -7,7 +7,7 @@ a per-thread `cpu_t`, memory is the original 32-bit address space (`MEM`), and
 control flow inside a function is a C `goto`.
 
 `call`, `ret`, indirect jumps and tail jumps leave the function and come back
-through the dispatcher in `x86rt.c`: it maps a 32-bit address to a
+through the dispatcher in `src/x86rt.rs`: it maps a 32-bit address to a
 (function, continuation) pair, so a return address is a first class entry
 point.  Native Win32 calls are inlined when the call target is an IAT slot.
 """

@@ -21,10 +21,11 @@ not "write the word safe everywhere". Concretely:
 - **Ownership before complexity.** Borrowing and references first; `Arc`,
   `Mutex` and channels only where the emulated threads actually need shared
   state.
-- **`unsafe` concentrated.** `src/abi.rs` is the only module that
-  may contain it. Every block documents the invariant it relies on (the 4 GiB
-  guest mapping is resident, the native import frame is live, etc.) and exposes
-  a safe wrapper. Modules that need no `unsafe` declare
+- **`unsafe` concentrated.** `src/abi.rs` is the main module that
+  may contain it; thin `src/*_wrappers.rs` modules may cast the C ABI pointers
+  their own exports receive. Every block documents the invariant it relies on
+  (the 4 GiB guest mapping is resident, the native import frame is live, etc.)
+  and exposes a safe wrapper. Modules that need no `unsafe` declare
   `#![forbid(unsafe_code)]` at the top; do not put that attribute on the whole
   crate while the bridge exists.
 - **Validate at the boundary.** Environment variables, card files and guest
@@ -57,8 +58,9 @@ Order: smallest/least entangled first, always delete the C file after verify.
    `imports.c` ✅, `avs.c` ✅, `movie.c` ✅, `win32_misc.c` ✅, `patches.c` ✅,
    `main.c` ✅, `dsound.c` ✅, `dshow.c` ✅, `xmodel.c` ✅, `font.c` ✅,
    `win32_kernel32.c` ✅, `d3d9.c` ✅, `platform_sdl.c` ✅, `render.c` ✅,
-   `entry_helpers.c` ✅, `d3dx9.c` ✅ (20 C files deleted; verify still passes,
-   300 imports bound).
+   `entry_helpers.c` ✅, `d3dx9.c` ✅, `x86rt.c` ✅, `d3d9_objects.c` ✅
+   (22 C files deleted; verify
+   still passes, 300 imports bound).
     `main()` now lives in `src/game_main.rs`; `entry_helpers.c` is now
    `src/entry_helpers.rs` for TLS bounds checks, game-directory lookup, tick
    and hinstance, while the signal/setjmp/ucontext shims stay in
@@ -85,11 +87,20 @@ Order: smallest/least entangled first, always delete the C file after verify.
    thunks, the `d3dx9_imports` table, the 79-method ID3DXEffect vtable, the
    DDS/TGA image path, the pak texture-name harvest and the HLE `.x` frame
    hierarchy are Rust, behind safe helpers in `src/abi.rs`.
-- **WIP:** `d3d9_objects.c` has a Rust draft in `src/d3d9_objects.rs` behind the
-  Cargo feature `d3d9-objects`. It is disabled because it regresses the verify
-  gate (a late `CreateTexture` arrives with garbage dimensions and exhausts the
-  bump allocator). Keep the C file until the feature passes; delete it then.
-2. `d3d9_objects.c`, `x86rt.c`
+   `x86rt.c` is now `src/x86rt.rs` + `src/x86rt_wrappers.rs`: CPU registry and
+   TLS dispatch, the dispatcher, ALU/flags helpers, mul/div, string ops,
+   cpuid/rdtsc, fs/gs, SSE2 and all trace/watch diagnostics are Rust. The x87
+   register file is C `long double`, so those entry points stay in
+   `src/legacy_c/rust_abi.c`; `MEM`, `x86_game_dir` and the C TLS/global arrays
+   also live there. `x86rt.h` stays because generated C code still includes its
+   inline helpers.
+   `d3d9_objects.c` is now `src/d3d9_objects.rs`: texture/surface/buffer/shader
+   objects in guest memory, DXT decode, LockRect and surface alias/copy. The
+   surface vtable keeps `GetContainer` in slot 11 and the exact 17-entry order,
+   and the texture cache tracks buffer capacity when recycling a slot.
+
+Only the C bridge (`src/legacy_c/rust_abi.c`) and the headers that generated C
+still includes remain. Every game, runtime and system-layer module is Rust.
 
 Each module gets a Rust file with the same exported symbol names while C
 callers remain. `RUST_PORTED_C` in `agent_tools/build_game.py` lists files excluded
@@ -123,9 +134,9 @@ one before switching the build over.
 
 ## Phase 3 — runtime and final switch
 
-- Port `src/legacy_c/x86rt.c` (dispatcher, x87 stack, SSE2, string ops) to
-  `src/x86rt.rs`; `GuestMem` replaces the raw `MEM` bridge and
-  bounds-checks guest addresses where the original game is known to be safe.
+- `src/legacy_c/x86rt.c` is ported (`src/x86rt.rs`); `GuestMem` can now replace
+  the raw `MEM` bridge and bounds-check guest addresses where the original game
+  is known to be safe.
 - Remove `src/legacy_c/rust_abi.c` and every remaining `.c` file, clear
   `RUST_PORTED_C`, and make `agent_tools/build_game.py` link only the Rust crate.
 - Keep `agent_tools/verify_binary.py` and the frame counters as the only oracle. No verify

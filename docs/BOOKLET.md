@@ -170,8 +170,8 @@ otomedius-recomp/
 │   ├── lib.rs, abi.rs, exports.rs, game_main.rs, d3dx9.rs,
 │   │   d3dx9_wrappers.rs, …      # all Rust game/runtime code
 │   └── legacy_c/                 # remaining C until each port passes the gate:
-│       d3d9.h, d3d9_objects.c,
-│       x86rt.c/.h,
+│       d3d9.h,
+│       x86rt.h,                  # still included by generated C inline helpers
 │       rust_abi.c, win32.h, font.h, movie.h, platform.h, xmodel.h
 ├── agent_tools/                  # internal agent tooling, not user commands
 │   ├── recomp.py, pe.py, xdis.py, emit.py, rust_emit.py
@@ -3993,3 +3993,53 @@ OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
 The feature and env switch were then removed, `d3dx9.c` deleted, and the plain
 default build plus the same gate re-run. `RUST_PORTED_C` now contains
 `d3dx9.c`. Neither `verify_binary.py` nor `memguard.py` was touched.
+
+## 36. x86 runtime ported to Rust (`src/x86rt.rs`)
+
+`src/legacy_c/x86rt.c` is gone; its 1 388 lines are now `src/x86rt.rs`
+(`#![forbid(unsafe_code)]`) plus `src/x86rt_wrappers.rs`. The module owns the
+per-thread `cpu_t` allocation and registry, the binary-search dispatcher, the
+stack/flags helpers, `mul`/`imul`/`div`/`idiv`, the string instructions,
+`sahf`/`lahf`, `cpuid`/`rdtsc`, the `fs:`/`gs:` accesses, the SSE2 integer/float
+helpers and the `OTOMEDIUS_WATCH`, `WATCHMEM`, `PEEKREGS`, `PEEKARGS`,
+`WATCHCHG`, `TRIPWIRE`, `COMDBG` and `BADTARGET=skip` diagnostics.
+
+The 111 out-of-line `x86_*` symbols keep their exact C names and signatures.
+The x87 register file is C `long double` (80-bit in 16-byte slots), so those
+entry points (and `x86_st_get`) remain in `src/legacy_c/rust_abi.c`; `MEM`,
+`x86_game_dir`, `x86_cpu_idx`, `x86_import_name`, `x86_cpu_dead`, `x86_shadow`
+and `x86_shadow_sp` also moved there in plain C. `x86rt.h` is kept because the
+generated C code still includes its inline ALU/flag/`x86_ret_from` helpers, and
+`rust_abi.c` still exports the `oto_x86_*` shims the generated Rust crate calls.
+
+### 36.1 Translated semantics kept
+
+- Dispatch order unchanged: `game_config_after_reset`, then `x86_patch_call`,
+  then `WATCHCHG`/watch/trace diagnostics, then the native-thunk check, then
+  the entry-table lookup. A zero target remains a hard bug.
+- `find_entry` is the same binary search over the immutable `x86_entries`
+  table; `esp_check` is still `cont == 0 && opcode != C3/C2`.
+- All documented x87 fixes stay in the C shims: `fstp st(i)` copies before the
+  pop (`slot=(top+i)&7`), pop arithmetic writes `st(a)` then pops `st(0)`, and
+  `fsave`/`frstor` use the 10-byte stride.
+- The dispatch ring, return log, `g_dispatch_count` and thread dump keep their
+  formats; the CPU state layout is the C `cpu_t` (sizeof 384, align 16).
+
+### 36.2 Verification
+
+A feature-gated draft (`OTOMEDIUS_X86RT_RUST=1`, since removed) was verified
+first:
+
+```
+cargo check --features x86rt-rust                                  # exit 0
+OTOMEDIUS_X86RT_RUST=1 python3 agent_tools/build_local.py <dump>   # exit 0
+OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
+  OTOMEDIUS_NOMOVIE=1 python3 agent_tools/verify_binary.py
+  verify-binary: PASS (state 5 reached, clean exit)
+OTOMEDIUS_NOMOVIE=1 python3 agent_tools/verify_binary.py
+  verify-binary: PASS (state 5 reached, clean exit, 4700 presents)
+```
+
+The feature and env switch were then removed, `x86rt.c` deleted, and the plain
+default build plus both gates re-run. `RUST_PORTED_C` now contains `x86rt.c`.
+Neither `verify_binary.py` nor `memguard.py` was touched.

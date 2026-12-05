@@ -16,4 +16,3 @@ codegen-units = 16
 panic = "abort"
 
 [features]
-d3d9-objects = []

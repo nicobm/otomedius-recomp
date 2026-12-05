@@ -34,7 +34,7 @@ the index, then §16 and the latest session §32). Repo:
   `rand() & 0xF000`, §4.17); long warning text.
 - Fixed and gated this session: `fstp st(i)` (§28.4) — the fast state gate
   passes and the build with it is the installed Flatpak.
-  `src/legacy_c/x86rt.c` only, no `rc_*.c` regeneration.
+  `src/x86rt.rs` (originally `src/legacy_c/x86rt.c`) only, no `rc_*.c` regeneration.
 - **New strategic target (user decision): recompile 100 % to Rust, memory-safe.**
   Migrate one self-contained module at a time behind `extern "C"`, keep
   `agent_tools/verify_binary.py` green, **delete the ported C file** once its Rust replacement
@@ -85,24 +85,25 @@ the index, then §16 and the latest session §32). Repo:
   stages and all diagnostics; guest-memory access stays in `abi.rs`), and
   `src/legacy_c/d3dx9.c` -> `src/d3dx9.rs` + `src/d3dx9_wrappers.rs` (35 import
   thunks, `d3dx9_imports`, math/DDS helpers, texture-name harvest, the
-  79-method ID3DXEffect vtable and the HLE `.x` frame hierarchy).
+  79-method ID3DXEffect vtable and the HLE `.x` frame hierarchy), and
+  `src/legacy_c/x86rt.c` -> `src/x86rt.rs` + `src/x86rt_wrappers.rs` (CPU
+  registry/TLS dispatch, dispatcher, ALU/flags, mul/div, strings, cpuid/rdtsc,
+  fs/gs, SSE2, trace/watch diagnostics; x87 stays in C shims in `rust_abi.c`
+  because it is `long double`).
   The variadic logger, mmap and CPU-register
   helpers remain in `src/legacy_c/rust_abi.c`. Ported C files are deleted in
   the same change; old commits are the reference.
 - Verified after the layout changes: plain `python3 agent_tools/build_local.py ...`
   plus `agent_tools/verify_binary.py` PASS (state 5, clean exit).
-- WIP: `src/d3d9_objects.rs` is a Rust draft behind the Cargo feature
-  `d3d9-objects`. Do not enable it or delete `src/legacy_c/d3d9_objects.c`
-  until the verification gate passes; currently a late `CreateTexture` gets garbage
-  dimensions and crashes the bump allocator.
 - Verified: `OTOMEDIUS_RUST_GAME=1 python3 agent_tools/build_local.py ...` plus
   `agent_tools/verify_binary.py` passes with all 4 884 functions running from Rust. The
   generated crate uses `opt-level = 1` and the C build is capped at four jobs
   to stay under the memguard threshold; do not weaken the guard.
 - Rust migration: `agent_tools/recomp.py --lang rust` emits a full Rust crate for the
   4 884 generated functions + 73 756-entry table and `cargo check` passes with
-  0 errors. Next: port the remaining `src/legacy_c/*.c` modules (dispatcher).
-  Twenty C modules have been deleted so far.
+  0 errors. The dispatcher/runtime (`x86rt.c`) is now Rust. Next: port the
+  remaining `src/legacy_c/d3d9_objects.c`.
+  Twenty-two C modules have been deleted so far.
 - Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled

@@ -17,9 +17,7 @@ mod d3d9;
 mod d3d9_wrappers;
 mod d3dx9;
 mod d3dx9_wrappers;
-#[cfg(feature = "d3d9-objects")]
 mod d3d9_objects;
-#[cfg(feature = "d3d9-objects")]
 mod d3d9_objects_wrappers;
 mod entry_helpers;
 mod dshow;
@@ -42,3 +40,5 @@ mod sandbox;
 mod user32;
 mod win32_misc;
 mod xmodel;
+mod x86rt;
+mod x86rt_wrappers;

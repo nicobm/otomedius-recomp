@@ -27,7 +27,7 @@ RECOMP = ROOT / "agent_tools" / "recomp.py"
 RUST_MANIFEST = ROOT / "src" / "Cargo.toml"
 # C files excluded from the C compile because a Rust module replaces them.
 # Entries are removed together with the C file once the verification gate passes.
-RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c", "dsound.c", "dshow.c", "xmodel.c", "font.c", "win32_kernel32.c", "d3d9.c", "platform_sdl.c", "render.c", "entry_helpers.c", "d3dx9.c"}
+RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c", "dsound.c", "dshow.c", "xmodel.c", "font.c", "win32_kernel32.c", "d3d9.c", "platform_sdl.c", "render.c", "entry_helpers.c", "d3dx9.c", "x86rt.c", "d3d9_objects.c"}
 
 
 def say(*parts):
@@ -109,8 +109,6 @@ def build_rust(obj):
     say("Building Rust modules (%s) ..." % RUST_MANIFEST)
     cmd = [cargo, "build", "--release", "--manifest-path", str(RUST_MANIFEST)]
     features = []
-    if os.environ.get("OTOMEDIUS_D3D9_OBJECTS") == "1":
-        features.append("d3d9-objects")
     if features:
         cmd += ["--features", ",".join(features)]
     run(cmd, env=env)
@@ -147,7 +145,6 @@ def compile_sources(sources, what, cflags, jobs, obj):
 def build(game, gen, obj, binary):
     memguard.start_monitor("build_game")
     rust_game = os.environ.get("OTOMEDIUS_RUST_GAME") == "1"
-    rust_objects = os.environ.get("OTOMEDIUS_D3D9_OBJECTS") == "1"
     # Cap parallel C compilers: more jobs push this VM into swap and memguard
     # (correctly) aborts. Four jobs is still fast and keeps RSS predictable.
     jobs = min(os.cpu_count() or 4, 4)
@@ -163,8 +160,6 @@ def build(game, gen, obj, binary):
     libs = pkg_config_flags("--libs", ["sdl3", "freetype2"])
 
     excluded = set(RUST_PORTED_C)
-    if rust_objects:
-        excluded.add("d3d9_objects.c")
     legacy_sources = [
         path for path in sorted((ROOT / "src" / "legacy_c").rglob("*.c"))
         if path.name not in excluded

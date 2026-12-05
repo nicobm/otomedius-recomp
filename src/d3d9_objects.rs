@@ -21,7 +21,7 @@ const TF_R8G8B8: i32 = 9;
 const TF_X8R8G8B8: i32 = 10;
 const TF_X1R5G5B5: i32 = 11;
 
-struct CacheEntry { obj: u32, w: u32, h: u32, addr: u32, pixels: Vec<u32> }
+struct CacheEntry { obj: u32, w: u32, h: u32, addr: u32, cap: u32 }
 static CACHE: OnceLock<Mutex<Vec<CacheEntry>>> = OnceLock::new();
 static NEXT: Mutex<u32> = Mutex::new(0);
 
@@ -42,13 +42,17 @@ fn cache_slot(obj: u32, w: u32, h: u32, decode: impl FnOnce() -> Vec<u32>) -> u3
         value as usize
     };
     // Reuse the slot's guest buffer; allocating a new one per texture would
-    // exhaust the bump allocator in a long attract sequence.
+    // exhaust the bump allocator in a long attract sequence.  Only reuse it
+    // when it is large enough for this texture.
+    let need = (w as u64 * h as u64 * 4 + 64) as u32;
     let addr = if entries.len() < 64 {
-        abi::emu_alloc((w as u64 * h as u64 * 4 + 64) as u32)
-    } else {
+        abi::emu_alloc(need)
+    } else if entries[slot].cap >= need {
         entries[slot].addr
+    } else {
+        abi::emu_alloc(need)
     };
-    let entry = CacheEntry { obj, w, h, addr, pixels: pixels.clone() };
+    let entry = CacheEntry { obj, w, h, addr, cap: need };
     let mut bytes = Vec::with_capacity(pixels.len() * 4);
     for pixel in pixels { bytes.extend_from_slice(&pixel.to_le_bytes()); }
     abi::mem_write(addr, &bytes);
@@ -65,13 +69,6 @@ pub(crate) fn texture_create(w: u32, h: u32, levels: u32, usage: u32, format: u3
     t.w = w; t.h = h;
     t.levels = if levels != 0 { levels } else { 1 };
     t.usage = usage; t.format = format; t.pool = pool;
-    // Some late boot calls arrive with garbage dimensions; the original bump
-    // allocator would run past the 4 GiB mapping. Clamp to a safe 1x1 object.
-    let (w, h) = if w == 0 || h == 0 || w > 8192 || h > 8192 {
-        abi::log(&format!("d3d9: suspicious texture {w}x{h}, using 1280x1024"));
-        (1280, 1024)
-    } else { (w, h) };
-    t.w = w; t.h = h;
     let bytes = w.wrapping_mul(h).wrapping_mul(4).wrapping_add(64);
     t.data = abi::emu_alloc(bytes);
     t.data_size = w.wrapping_mul(h).wrapping_mul(4);
@@ -424,23 +421,20 @@ fn texture_methods() -> &'static [Method; 22] {
      ok(2), ok(1), ok(1), m(w::tex_level_desc,3), m(w::tex_surface_level,3),
      m(w::tex_lock_rect,5), ok(2), ok(2)])
 }
-fn buffer_methods() -> &'static [Method; 24] {
-    static V: OnceLock<[Method; 24]> = OnceLock::new();
+fn buffer_methods() -> &'static [Method; 14] {
+    static V: OnceLock<[Method; 14]> = OnceLock::new();
     V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2), ok(2),
-     ok(1), ok(1), ok(1), m(w::buf_lock,5), ok(1), m(w::buf_desc,2),
-     ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2)])
+     ok(1), ok(1), ok(1), m(w::buf_lock,5), ok(1), m(w::buf_desc,2)])
 }
-fn surface_methods() -> &'static [Method; 24] {
-    static V: OnceLock<[Method; 24]> = OnceLock::new();
+fn surface_methods() -> &'static [Method; 17] {
+    static V: OnceLock<[Method; 17]> = OnceLock::new();
     V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2), ok(2),
-     m(w::obj_one,1), ok(1), ok(3), m(w::surf_desc,2), m(w::surf_lock,4), ok(1),
-     ok(2), ok(2), ok(3), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2)])
+     ok(1), ok(1), m(w::obj_one,1), ok(3), m(w::surf_desc,2), m(w::surf_lock,4),
+     ok(1), m(w::surf_get_dc,2), ok(2)])
 }
-fn shader_methods() -> &'static [Method; 24] {
-    static V: OnceLock<[Method; 24]> = OnceLock::new();
-    V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), m(w::shader_function,3),
-     ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2),
-     ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2)])
+fn shader_methods() -> &'static [Method; 5] {
+    static V: OnceLock<[Method; 5]> = OnceLock::new();
+    V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), m(w::shader_function,3)])
 }
 
 pub(crate) fn obj_ok() { abi::ret32(0); }
@@ -453,6 +447,7 @@ pub(crate) fn buf_lock() { buffer_lock(); }
 pub(crate) fn buf_desc() { buffer_get_desc(); }
 pub(crate) fn surf_desc() { surface_get_desc(); }
 pub(crate) fn surf_lock() { surface_lock_rect(); }
+pub(crate) fn surf_get_dc() { abi::ret32(0xDC00_0002); }
 pub(crate) fn shader_function() { shader_get_function(); }
 
 pub(crate) fn surface_pixels(obj: u32) -> u32 { abi::read_surface(obj).data }
