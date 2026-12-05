@@ -24,8 +24,8 @@ GAME = ROOT / "data"
 GEN = ROOT / "out" / "gen"
 OBJ = ROOT / "out" / "obj"
 BIN = ROOT / "out" / "otomedius-recomp"
-SHA256_FILE = ROOT / "build" / "exe.sha256"
-RECOMP = ROOT / "build" / "recomp.py"
+SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
+RECOMP = ROOT / "agent_tools" / "recomp.py"
 RUST_MANIFEST = ROOT / "src" / "Cargo.toml"
 
 

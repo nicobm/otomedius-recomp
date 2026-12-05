@@ -31,9 +31,9 @@ DEV = OUT / "dev"
 GEN = DEV / "gen"
 OBJ = DEV / "obj"
 BIN = DEV / "otomedius-recomp"
-SHA256_FILE = ROOT / "build" / "exe.sha256"
-FIND_GAME = ROOT / "build" / "find_game.py"
-BUILD = ROOT / "build" / "build_game.py"
+SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
+FIND_GAME = ROOT / "agent_tools" / "find_game.py"
+BUILD = ROOT / "agent_tools" / "build_game.py"
 
 HINTS = (
     ("dnf", "sudo dnf group install \"Development Tools\" && sudo dnf install pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone"),

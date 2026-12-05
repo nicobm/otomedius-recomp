@@ -7,13 +7,33 @@ dump.
 
 **The project is 100 % Rust.** Every game, runtime and system-layer module is
 Rust source under `src/`; the generated game code is also Rust and is the only
-build path. `build/` is the production build pipeline used by `build.py`.
-`agent_tools/` is **only for the AI agent**. The one build entry point we care
-about there is `agent_tools/build_local.py`: it compiles on the host and
-deliberately **avoids flatpak-builder**. `agent_tools/verify_binary.py` and
-`agent_tools/memguard.py` support that local build. The player-facing
-`build.py` is a wrapper around flatpak-builder (inside toolbox/distrobox) and
-is not used for agent iteration.
+build path. All tooling lives in `agent_tools/`: the recompiler, PE/x86 decoder, Rust
+emitter, dump finder, compile/install orchestration, and the AI-only local
+build. `build.py` is the player-facing wrapper around flatpak-builder (inside
+toolbox/distrobox) and may use `agent_tools/`; the tools never call `build.py`.
+For agent iteration use `agent_tools/build_local.py`, which compiles on the
+host and deliberately avoids flatpak-builder.
+
+## Repository layout
+
+Exact locations and what belongs in each one:
+
+| Path | What goes here |
+|---|---|
+| `build.py` | The only player-facing packaging entry point. Runs `flatpak-builder` (inside toolbox/distrobox), prepares the dump and installs the app. It may call `agent_tools/`; no tool calls it back. |
+| `flatpak/` | Flatpak packaging assets only: `io.github.nicobm.OtomediusRecomp.yml`, `.desktop`, `.metainfo.xml`, `.svg`, and the generated `wheels/` directory (ignored by git). |
+| `src/` | All game, runtime and system-layer Rust: `Cargo.toml`, `lib.rs`, `abi.rs`, `x87.rs`, `exports.rs`, `game_main.rs`, the functional modules and their `*_wrappers.rs` files. No C files and no `legacy_c/`. |
+| `agent_tools/` | Internal toolchain. Recompiler and code generation: `recomp.py`, `pe.py`, `xdis.py`, `x86_ir.py`, `rust_emit.py`, `seeds.txt`, `exe.sha256`. Production build helpers: `find_game.py`, `build_game.py`, `install_app.py`. AI-only: `build_local.py`, `verify_binary.py`, `memguard.py`. |
+| `docs/` | `README.md` (public description and build guide), `AGENTS.md` (this file: rules and layout), `HANDOVER_PROMPT.md` (current state, architecture, constraints). |
+| `LICENSE.md` | MIT license text. |
+
+Generated and ignored, never committed: `out/`, `build-dir/`, `repo/`,
+`game.zip`, `data/`, `.flatpak-builder/`, `flatpak/wheels/`, `src/target/`,
+`__pycache__/` and Python bytecode.
+
+There is no `build/`, `native/` or root `recomp/` directory. `agent_tools/` is
+the single toolchain location; a new build script belongs there, while a new
+player-facing command belongs in `build.py`.
 
 ## Source of truth
 
@@ -113,7 +133,7 @@ working tree. Delegate conservatively:
 - Parallelise only read-only groundwork and implementations that own disjoint
   files (one module per subagent, with its own `src/<module>.rs` and
   `src/<module>_wrappers.rs`).
-- Serialise every edit to shared files: `build/build_game.py`,
+- Serialise every edit to shared files: `agent_tools/build_game.py`,
   `src/Cargo.toml`, `src/abi.rs`, `src/exports.rs`, `src/lib.rs` and the docs.
   The main agent reviews and integrates one report before another subagent
   touches those files.
