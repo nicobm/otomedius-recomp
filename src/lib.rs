@@ -25,6 +25,8 @@ mod font;
 mod font_wrappers;
 mod exports;
 mod game_main;
+mod kernel32;
+mod kernel32_wrappers;
 mod imports;
 mod memory;
 mod movie;

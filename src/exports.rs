@@ -17,6 +17,7 @@ use crate::d3d9_objects;
 use crate::dshow;
 use crate::dsound;
 use crate::game_main;
+use crate::kernel32;
 use crate::imports;
 use crate::memory;
 use crate::movie;
@@ -782,3 +783,22 @@ pub extern "C" fn font_glyph_bitmap(handle: u32, ch: u32, format: u32, gm: u32,
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn font_dump() {}
+
+/* -------------------------------------------------------------- kernel32 */
+#[unsafe(no_mangle)]
+pub extern "C" fn win_game_dir() -> *const std::ffi::c_char { kernel32::game_dir_ptr() }
+#[unsafe(no_mangle)]
+pub extern "C" fn win_set_game_dir(path: *const std::ffi::c_char) {
+    if path.is_null() { return; }
+    kernel32::set_game_dir_c(abi::host_cstr(path));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn win_host_path(path: *const std::ffi::c_char) -> *mut std::ffi::c_char {
+    if path.is_null() { return std::ptr::null_mut(); }
+    let translated = kernel32::host_path(abi::host_cstr(path)).unwrap_or_default();
+    let Ok(text) = std::ffi::CString::new(translated) else {
+        return std::ptr::null_mut();
+    };
+    abi::strdup_c(&text)
+}

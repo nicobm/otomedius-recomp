@@ -71,7 +71,10 @@ the index, then §16 and the latest session §32). Repo:
   `src/dshow.rs` (DirectShow COM filter graph and movie texture tick), and
   `src/legacy_c/xmodel.c` -> `src/xmodel.rs` (binary `.x` frame-tree parser), and
   `src/legacy_c/font.c` -> `src/font.rs` (FreeType GDI font/glyph backend; raw
-  FreeType calls stay in shims in `src/legacy_c/rust_abi.c`).
+  FreeType calls stay in shims in `src/legacy_c/rust_abi.c`), and
+  `src/legacy_c/win32_kernel32.c` -> `src/kernel32.rs` +
+  `src/kernel32_wrappers.rs` (all 107 kernel32 imports; C shims in `rust_abi.c`
+  for threads/TLS/iconv/clocks).
   The variadic logger, mmap and CPU-register
   helpers remain in `src/legacy_c/rust_abi.c`. Ported C files are deleted in
   the same change; old commits are the reference.
@@ -88,7 +91,7 @@ the index, then §16 and the latest session §32). Repo:
 - Rust migration: `agent_tools/recomp.py --lang rust` emits a full Rust crate for the
   4 884 generated functions + 73 756-entry table and `cargo check` passes with
   0 errors. Next: port the remaining `src/legacy_c/*.c` modules (dispatcher,
-  renderer, D3D9, kernel32/SDL). Fourteen C modules have been deleted so far.
+  renderer, D3D9 and SDL). Fifteen C modules have been deleted so far.
 - Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled

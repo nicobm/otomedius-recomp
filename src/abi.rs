@@ -245,8 +245,17 @@ unsafe extern "C" {
     fn oto_render_framebuffer_guest() -> u32;
     fn oto_render_framebuffer(w: *mut i32, h: *mut i32) -> *const u8;
     fn oto_texture_argb(obj: u32, w: *mut u32, h: *mut u32) -> u32;
-    fn oto_win_host_path(path: *const c_char) -> *mut c_char;
-    fn oto_free(p: *mut c_void);
+    fn oto_strdup_c(text: *const c_char) -> *mut c_char;
+    fn oto_thread_begin(start: u32, param: u32, stack_top: u32, teb: u32);
+    fn oto_thread_exit();
+    fn oto_tls_set(idx: u32, v: u32);
+    fn oto_tls_get(idx: u32) -> u32;
+    fn oto_clock_ms() -> u64;
+    fn oto_clock_us() -> u64;
+    fn oto_filetime() -> u64;
+    fn oto_thread_id() -> u32;
+    fn oto_iconv(from: *const c_char, to: *const c_char, src: *const u8,
+                 srclen: usize, dst: *mut u8, dstlen: usize) -> isize;
     fn oto_com_create_named(name: *const c_char, methods: *const Method,
                             count: i32, extra: u32) -> u32;
     fn oto_install_fault_handler();
@@ -326,6 +335,7 @@ pub fn mem_u32(addr: u32) -> u32 {
     // allowed on x86-64.
     unsafe { ptr::read_unaligned(oto_mem().add(addr as usize) as *const u32) }
 }
+
 
 pub fn mem_set_u8(addr: u32, value: u8) {
     // SAFETY: one byte inside the resident guest mapping.
@@ -680,16 +690,53 @@ pub fn texture_argb(obj: u32) -> Option<(u32, u32, u32)> {
     }
 }
 
-pub fn win_host_path(path: &str) -> Option<String> {
-    let Ok(text) = CString::new(path) else { return None };
-    // SAFETY: the C layer returns a malloc'd string that we free below.
-    unsafe {
-        let p = oto_win_host_path(text.as_ptr());
-        if p.is_null() { return None; }
-        let result = CStr::from_ptr(p).to_string_lossy().into_owned();
-        oto_free(p as *mut c_void);
-        Some(result)
+pub fn strdup_c(text: &CStr) -> *mut c_char { unsafe { oto_strdup_c(text.as_ptr()) } }
+
+pub fn clock_ms() -> u64 { unsafe { oto_clock_ms() } }
+pub fn clock_us() -> u64 { unsafe { oto_clock_us() } }
+pub fn filetime() -> u64 { unsafe { oto_filetime() } }
+pub fn thread_id() -> u32 { unsafe { oto_thread_id() } }
+
+pub fn thread_begin(start: u32, param: u32, stack_top: u32, teb: u32) {
+    unsafe { oto_thread_begin(start, param, stack_top, teb) }
+}
+pub fn thread_exit() { unsafe { oto_thread_exit() } }
+pub fn tls_set(idx: u32, v: u32) { unsafe { oto_tls_set(idx, v) } }
+pub fn tls_get(idx: u32) -> u32 { unsafe { oto_tls_get(idx) } }
+
+/// Convert between codepages using libc iconv. `from`/`to` are iconv names.
+/// Returns bytes written into `dst`, or -1 on failure.
+pub fn iconv(from: &str, to: &str, src: &[u8], dst: &mut [u8]) -> isize {
+    let Ok(a) = CString::new(from) else { return -1 };
+    let Ok(b) = CString::new(to) else { return -1 };
+    unsafe { oto_iconv(a.as_ptr(), b.as_ptr(), src.as_ptr(), src.len(),
+                       dst.as_mut_ptr(), dst.len()) }
+}
+
+pub fn guest_bytes(addr: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = addr;
+    loop {
+        let b = mem_u8(at);
+        if b == 0 { break; }
+        out.push(b);
+        at = at.wrapping_add(1);
     }
+    out
+}
+
+pub fn guest_slice(addr: u32, len: usize) -> &'static [u8] {
+    // SAFETY: the guest mapping is resident and the caller bounds the range.
+    unsafe { std::slice::from_raw_parts(guest_ptr(addr), len) }
+}
+
+pub fn guest_mut_slice(addr: u32, len: usize) -> &'static mut [u8] {
+    // SAFETY: the guest mapping is resident and the caller bounds the range.
+    unsafe { std::slice::from_raw_parts_mut(guest_ptr(addr) as *mut u8, len) }
+}
+
+pub fn win_host_path(path: &str) -> Option<String> {
+    crate::kernel32::host_path(path)
 }
 
 

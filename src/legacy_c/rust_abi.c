@@ -16,6 +16,14 @@
 
 #include <stdarg.h>
 #include <sys/mman.h>
+#include <sys/time.h>
+#include <time.h>
+#include <pthread.h>
+
+/* From entry_helpers.c; no public header yet. */
+int x86_thread_exit(void);
+void x86_tls_set(uint32_t idx, uint32_t v);
+uint32_t x86_tls_get(uint32_t idx);
 
 int g_verbose = 1; /* OTOMEDIUS_LOG=0 silences everything */
 
@@ -134,8 +142,6 @@ const uint8_t *oto_render_framebuffer(int *w, int *h) { return render_framebuffe
 uint32_t oto_texture_argb(uint32_t obj, uint32_t *w, uint32_t *h) {
     return (uint32_t)(uintptr_t)texture_argb(obj, w, h);
 }
-char *oto_win_host_path(const char *path) { return win_host_path(path); }
-void oto_free(void *p) { free(p); }
 
 uint32_t oto_com_create_named(const char *name, const method_t *methods, int count, uint32_t extra)
 {
@@ -189,6 +195,7 @@ void x86_pinsrw_raw(cpu_t *c, int r, int idx, uint64_t v) { x86_pinsrw(c, r, idx
 
 /* --------------------------------------------------------------- FreeType
  * Plain-C view of FT_Face used by the Rust font module. */
+#include <iconv.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
@@ -270,3 +277,57 @@ int oto_ft_decompose(uint64_t h, oto_move_cb mv, oto_line_cb ln,
     funcs.conic_to = cn; funcs.cubic_to = cb;
     return FT_Outline_Decompose(&((FT_Face)(uintptr_t)h)->glyph->outline, &funcs, user) == 0;
 }
+
+
+/* ----------------------------------------------------------- kernel32 bridge
+ * Emulated-thread, TLS and codepage helpers from entry_helpers.c / libc. */
+void oto_thread_begin(uint32_t start, uint32_t param, uint32_t stack_top, uint32_t teb)
+{
+    x86_thread_begin(start, param, stack_top, teb);
+}
+void oto_thread_exit(void) { x86_thread_exit(); }
+void oto_tls_set(uint32_t idx, uint32_t v) { x86_tls_set(idx, v); }
+uint32_t oto_tls_get(uint32_t idx) { return x86_tls_get(idx); }
+
+/* Convert srclen bytes from `src` into `dst`; return the number of bytes
+ * written, or -1 when iconv cannot open or complete the conversion. */
+ptrdiff_t oto_iconv(const char *from, const char *to, const char *src,
+                    size_t srclen, char *dst, size_t dstlen)
+{
+    iconv_t cd = iconv_open(to, from);
+    char *in = (char *)src, *out = dst;
+    size_t inleft = srclen, outleft = dstlen;
+    size_t r;
+    if (cd == (iconv_t)-1) return -1;
+    (void)iconv(cd, &in, &inleft, &out, &outleft);
+    iconv_close(cd);
+    /* Match the C kernel32 code: a partial conversion still counts. */
+    return (ptrdiff_t)(dstlen - outleft);
+    (void)r;
+}
+
+
+uint64_t oto_clock_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+}
+uint64_t oto_clock_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
+}
+uint64_t oto_filetime(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return ((uint64_t)tv.tv_sec + 11644473600ull) * 10000000ull +
+           (uint64_t)tv.tv_usec * 10ull;
+}
+uint32_t oto_thread_id(void) { return (uint32_t)(uintptr_t)pthread_self(); }
+
+
+/* Owned copy for C callers that free() the result themselves. */
+char *oto_strdup_c(const char *s) { return strdup(s ? s : ""); }
