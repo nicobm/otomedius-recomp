@@ -392,6 +392,16 @@ void x86_trace_dump(void)
 void x86_bad_target(uint32_t addr)
 {
     cpu_t *c = x86_cpu();
+    if (getenv("OTOMEDIUS_COMDBG"))
+        {
+            uint32_t dev = M32(0x5e1f20u);
+            uint32_t vt = dev ? M32(dev) : 0;
+            fprintf(stderr, "[badtarget] addr=%08x eax=%08x ecx=%08x dev=%08x vt=%08x "
+                    "m30=%08x m48=%08x m5c=%08x\n",
+                    addr, c->eax, c->ecx, dev, vt,
+                    vt ? M32(vt + 0x30u) : 0, vt ? M32(vt + 0x48u) : 0,
+                    vt ? M32(vt + 0x5cu) : 0);
+        }
 
     /* Diagnostic: OTOMEDIUS_BADTARGET=skip turns an unknown target into a
      * no-op that "returns" to the caller, so one run can reveal *every*

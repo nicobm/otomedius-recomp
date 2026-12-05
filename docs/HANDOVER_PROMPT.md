@@ -19,7 +19,7 @@ the index, then §16 and the latest session §32). Repo:
   invents a function at `0x41756E` from an ASCII dword in `.rdata`. Use it to
   skip the ~60 s intro in short runs. Translation is 4 879 functions /
   379 363 instructions / 95.16 %.
-- `tools/smoke.py` (dummy audio) on the local build and on the installed
+- `agent_tools/verify_binary.py` (dummy audio) on the local build and on the installed
   Flatpak: **PASS** 4700 presents (`DEMO state=5`, `mask220=00000000`); the
   no-render gate also passes after the §33 recompiler change.
 - **Reaches Stage 01** (§29): with `OTOMEDIUS_EMPTY_ROOT=1` and the cabinet
@@ -34,52 +34,61 @@ the index, then §16 and the latest session §32). Repo:
   `rand() & 0xF000`, §4.17); long warning text.
 - Fixed and gated this session: `fstp st(i)` (§28.4) — the fast state gate
   passes and the build with it is the installed Flatpak.
-  `tools/legacy_c/x86rt.c` only, no `rc_*.c` regeneration.
+  `src/legacy_c/x86rt.c` only, no `rc_*.c` regeneration.
 - **New strategic target (user decision): recompile 100 % to Rust, memory-safe.**
   Migrate one self-contained module at a time behind `extern "C"`, keep
-  `tools/smoke.py` green, **delete the ported C file** once its Rust replacement
+  `agent_tools/verify_binary.py` green, **delete the ported C file** once its Rust replacement
   passes. Final tree: no C source; Python only for build/tooling/tests
-  (`tools/build_game.py` stays Python). `README.md` and `AGENTS.md` state this;
-  Rust lives in root-level `src/` with a root `Cargo.toml`, linked as a
-  `staticlib` by `tools/build_game.py`.
-- Current session added `0x41E790` to `tools/seeds.txt`: the start → card-entry
+  (`agent_tools/build_game.py` stays Python). `README.md` and `AGENTS.md` state this;
+  Rust lives in root-level `src/` with a `src/Cargo.toml`, linked as a
+  `staticlib` by `agent_tools/build_game.py`.
+- Current session added `0x41E790` to `agent_tools/seeds.txt`: the start → card-entry
   path used to abort with "no recompiled code at 0041e790" before `CEntranceMan`
   (the mode-select menu) could be created. Verify whether the menu now opens.
-- Root `recomp/` is gone: `exe.sha256` and `seeds.txt` now live in `tools/`;
+- Root `recomp/` is gone: `exe.sha256` and `seeds.txt` now live in `agent_tools/`;
   generated code goes to `out/gen`. The Flatpak manifest now runs the game
   binary directly; sandbox setup moved to `src/sandbox.rs` and no launcher
   exists (`flatpak/otomedius-recomp-launch.py` and `src/bin/launcher.rs` deleted).
+  The remaining C sources live in `src/legacy_c/` beside the Rust modules (not in
+  `agent_tools/`); the Rust manifest is `src/Cargo.toml`, the Flatpak manifest is
+  `flatpak/io.github.nicobm.OtomediusRecomp.yml`, the license is `LICENSE.md`, and
+  the unused `VERSION` file was removed.
 - Ported and deleted: `native/card.c` -> `src/card.rs`, and
-  `tools/legacy_c/memory.c` -> `src/memory.rs` (guest address space + PE loader),
-  and `tools/legacy_c/win32_user32.c` -> `src/user32.rs` (window/message queue
-  and the user32 import table), and `tools/legacy_c/config.c` -> `src/config.rs`
-  (ini table + async loader ring), and `tools/legacy_c/imports.c` -> `src/imports.rs`
+  `src/legacy_c/memory.c` -> `src/memory.rs` (guest address space + PE loader),
+  and `src/legacy_c/win32_user32.c` -> `src/user32.rs` (window/message queue
+  and the user32 import table), and `src/legacy_c/config.c` -> `src/config.rs`
+  (ini table + async loader ring), and `src/legacy_c/imports.c` -> `src/imports.rs`
   (IAT binding + native thunks; 300 imports bound, 0 missing), and
-  `tools/legacy_c/avs.c` -> `src/avs.rs` (I/O board, touch panel, coins, BMS),
-  and `tools/legacy_c/movie.c` -> `src/movie.rs` (ffmpeg reader threads),
-  and `tools/legacy_c/win32_misc.c` -> `src/win32_misc.rs` (gdi32/ole/winmm/imm32),
-  and `tools/legacy_c/patches.c` -> `src/patches.rs` (call-site patches and boot
-  debug traces), and `tools/legacy_c/main.c` -> `src/game_main.rs` (entry point;
+  `src/legacy_c/avs.c` -> `src/avs.rs` (I/O board, touch panel, coins, BMS),
+  and `src/legacy_c/movie.c` -> `src/movie.rs` (ffmpeg reader threads),
+  and `src/legacy_c/win32_misc.c` -> `src/win32_misc.rs` (gdi32/ole/winmm/imm32),
+  and `src/legacy_c/patches.c` -> `src/patches.rs` (call-site patches and boot
+  debug traces), and `src/legacy_c/main.c` -> `src/game_main.rs` (entry point;
   `main` is exported from the Rust staticlib). C helpers that need setjmp /
-  ucontext / signals remain in `tools/legacy_c/entry_helpers.c`.
-  Also ported: `tools/legacy_c/dsound.c` -> `src/dsound.rs` (DirectSound COM
-  objects and the 48 kHz mixer thread), and `tools/legacy_c/dshow.c` ->
-  `src/dshow.rs` (DirectShow COM filter graph and movie texture tick).
+  ucontext / signals remain in `src/legacy_c/entry_helpers.c`.
+  Also ported: `src/legacy_c/dsound.c` -> `src/dsound.rs` (DirectSound COM
+  objects and the 48 kHz mixer thread), `src/legacy_c/dshow.c` ->
+  `src/dshow.rs` (DirectShow COM filter graph and movie texture tick), and
+  `src/legacy_c/xmodel.c` -> `src/xmodel.rs` (binary `.x` frame-tree parser), and
+  `src/legacy_c/font.c` -> `src/font.rs` (FreeType GDI font/glyph backend; raw
+  FreeType calls stay in shims in `src/legacy_c/rust_abi.c`).
   The variadic logger, mmap and CPU-register
-  helpers remain in `tools/legacy_c/rust_abi.c`. Ported C files are deleted in
+  helpers remain in `src/legacy_c/rust_abi.c`. Ported C files are deleted in
   the same change; old commits are the reference.
+- Verified after the layout changes: plain `python3 agent_tools/build_local.py ...`
+  plus `agent_tools/verify_binary.py` PASS (state 5, clean exit).
 - WIP: `src/d3d9_objects.rs` is a Rust draft behind the Cargo feature
-  `d3d9-objects`. Do not enable it or delete `tools/legacy_c/d3d9_objects.c`
-  until the smoke gate passes; currently a late `CreateTexture` gets garbage
+  `d3d9-objects`. Do not enable it or delete `src/legacy_c/d3d9_objects.c`
+  until the verification gate passes; currently a late `CreateTexture` gets garbage
   dimensions and crashes the bump allocator.
-- Verified: `OTOMEDIUS_RUST_GAME=1 python3 tools/build_local.py ...` plus
-  `tools/smoke.py` passes with all 4 884 functions running from Rust. The
+- Verified: `OTOMEDIUS_RUST_GAME=1 python3 agent_tools/build_local.py ...` plus
+  `agent_tools/verify_binary.py` passes with all 4 884 functions running from Rust. The
   generated crate uses `opt-level = 1` and the C build is capped at four jobs
   to stay under the memguard threshold; do not weaken the guard.
-- Rust migration: `tools/recomp.py --lang rust` emits a full Rust crate for the
+- Rust migration: `agent_tools/recomp.py --lang rust` emits a full Rust crate for the
   4 884 generated functions + 73 756-entry table and `cargo check` passes with
-  0 errors. Next: link it against the runtime and port `tools/legacy_c/*.c`
-  into `src/`; the C ported so far is only `card.c` (already deleted).
+  0 errors. Next: port the remaining `src/legacy_c/*.c` modules (dispatcher,
+  renderer, D3D9, kernel32/SDL). Fourteen C modules have been deleted so far.
 - Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled
@@ -92,11 +101,11 @@ the index, then §16 and the latest session §32). Repo:
 Development loop, outside the sandbox:
 
 ```sh
-python3 tools/build_local.py ["/path/to/dump"]   # -> out/dev/otomedius-recomp
-python3 tools/smoke.py                           # runs that binary
+python3 agent_tools/build_local.py ["/path/to/dump"]   # -> out/dev/otomedius-recomp
+python3 agent_tools/verify_binary.py                           # runs that binary
 ```
 
-`tools/build_local.py` stages the dump and extracted files in RAM
+`agent_tools/build_local.py` stages the dump and extracted files in RAM
 (`/dev/shm/otomedius-recomp`, symlinked as `out/game`) and only falls back to
 disk if tmpfs is full; do not change this. It finds the dump, checks the
 host `cc`/pkg-config/SDL3/FreeType/capstone and rebuilds the whole tree (~5k
@@ -111,12 +120,12 @@ flatpak run io.github.nicobm.OtomediusRecomp
 
 It checks the dump hash, installs the runtime/SDK when missing, downloads the
 pinned capstone wheel into `flatpak/wheels/`, compiles inside the SDK (the
-manifest calls `tools/build_game.py` + `tools/install_app.py`) and installs
+manifest calls `agent_tools/build_game.py` + `agent_tools/install_app.py`) and installs
 through the local `otomedius-local` remote. `python3 build.py --deps`
 reports the host packages. The optional package check is
-`OTOMEDIUS_SMOKE_TARGET=flatpak python3 tools/smoke.py`.
+`OTOMEDIUS_VERIFY_TARGET=flatpak python3 agent_tools/verify_binary.py`.
 
-Always `SDL_AUDIODRIVER=dummy` (the smoke sets it), one short hypothesis per
+Always `SDL_AUDIODRIVER=dummy` (the verify sets it), one short hypothesis per
 run; grep the log.
 
 ## Rules
@@ -124,13 +133,13 @@ run; grep the log.
 - Use REA/Ghidra first for original semantics; otherwise `grep` the recompiled
   `rc_*.c`. No guessing from logs.
 - English for code, comments, docs and commits; Spanish with the user.
-- Surgical diffs, no full rebuilds or smoke runs without a hypothesis.
+- Surgical diffs, no full rebuilds or verify runs without a hypothesis.
 - No images or full logs in context. Build/test output goes to a **tmpfs**
   path (`/tmp` or `/dev/shm`) and is deleted after use; never write logs into
   the repository. Report exit code, size and at most ~5 grepped lines.
-  Intermediate runs use `OTOMEDIUS_SMOKE_FRAMES=1200` or the no-render state
+  Intermediate runs use `OTOMEDIUS_VERIFY_FRAMES=1200` or the no-render state
   gate `OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
-  OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tools/smoke.py`; the full 4700 only
+  OTOMEDIUS_QUIT_STATE_HOLD=100 python3 agent_tools/verify_binary.py`; the full 4700 only
   when closing. Every huge log printed once is re-sent on every later turn.
 - The user commits and pushes manually; agents do not.
 

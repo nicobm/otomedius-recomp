@@ -1,5 +1,5 @@
 //! Textures, vertex/index buffers, surfaces and shaders: Rust translation of
-//! `tools/legacy_c/d3d9_objects.c`. Objects live in guest memory with the
+//! `src/legacy_c/d3d9_objects.c`. Objects live in guest memory with the
 //! original layout; decoded texture pixels are cached in a Rust-side table and
 //! exposed back as guest addresses.
 
@@ -76,9 +76,6 @@ pub(crate) fn texture_create(w: u32, h: u32, levels: u32, usage: u32, format: u3
     t.data = abi::emu_alloc(bytes);
     t.data_size = w.wrapping_mul(h).wrapping_mul(4);
     abi::write_texture(obj, &t);
-    let vt = abi::mem_u32(obj);
-    abi::log(&format!("d3d9: texture {obj:08x} vt {vt:08x} m18 {:08x}",
-                      abi::mem_u32(vt.wrapping_add(0x48))));
     obj
 }
 
@@ -427,20 +424,23 @@ fn texture_methods() -> &'static [Method; 22] {
      ok(2), ok(1), ok(1), m(w::tex_level_desc,3), m(w::tex_surface_level,3),
      m(w::tex_lock_rect,5), ok(2), ok(2)])
 }
-fn buffer_methods() -> &'static [Method; 14] {
-    static V: OnceLock<[Method; 14]> = OnceLock::new();
+fn buffer_methods() -> &'static [Method; 24] {
+    static V: OnceLock<[Method; 24]> = OnceLock::new();
     V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2), ok(2),
-     ok(1), ok(1), ok(1), m(w::buf_lock,5), ok(1), m(w::buf_desc,2)])
+     ok(1), ok(1), ok(1), m(w::buf_lock,5), ok(1), m(w::buf_desc,2),
+     ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2)])
 }
-fn surface_methods() -> &'static [Method; 17] {
-    static V: OnceLock<[Method; 17]> = OnceLock::new();
+fn surface_methods() -> &'static [Method; 24] {
+    static V: OnceLock<[Method; 24]> = OnceLock::new();
     V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2), ok(2),
      m(w::obj_one,1), ok(1), ok(3), m(w::surf_desc,2), m(w::surf_lock,4), ok(1),
-     ok(2), ok(2), ok(3)])
+     ok(2), ok(2), ok(3), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2)])
 }
-fn shader_methods() -> &'static [Method; 5] {
-    static V: OnceLock<[Method; 5]> = OnceLock::new();
-    V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), m(w::shader_function,3)])
+fn shader_methods() -> &'static [Method; 24] {
+    static V: OnceLock<[Method; 24]> = OnceLock::new();
+    V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), m(w::shader_function,3),
+     ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2),
+     ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2), ok(2)])
 }
 
 pub(crate) fn obj_ok() { abi::ret32(0); }

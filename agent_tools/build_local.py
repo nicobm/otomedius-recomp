@@ -3,12 +3,12 @@
 
 This is a development helper, not the project build: the release artifact is
 still the Flatpak (`python3 build.py`).  It compiles the same sources
-with the host toolchain into `out/dev/`, so `tools/smoke.py` can run the
+with the host toolchain into `out/dev/`, so `agent_tools/verify_binary.py` can run the
 binary directly without reinstalling the app.
 
-    python3 tools/build_local.py ["/path/to/dump"]
+    python3 agent_tools/build_local.py ["/path/to/dump"]
     OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
-        python3 tools/smoke.py
+        python3 agent_tools/verify_binary.py
 
 The host needs `cc`, `pkg-config`, the SDL3 and FreeType development files and
 the capstone Python module; the script prints the package-manager command when
@@ -31,9 +31,9 @@ DEV = OUT / "dev"
 GEN = DEV / "gen"
 OBJ = DEV / "obj"
 BIN = DEV / "otomedius-recomp"
-SHA256_FILE = ROOT / "tools" / "exe.sha256"
-FIND_GAME = ROOT / "tools" / "find_game.py"
-BUILD = ROOT / "tools" / "build_game.py"
+SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
+FIND_GAME = ROOT / "agent_tools" / "find_game.py"
+BUILD = ROOT / "agent_tools" / "build_game.py"
 
 HINTS = (
     ("dnf", "sudo dnf install gcc pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone"),
@@ -119,7 +119,7 @@ def check_toolchain():
 
 
 def link_game_dir(target):
-    """Expose the tmpfs-staged game as out/game for smoke.py and the app."""
+    """Expose the tmpfs-staged game as out/game for verify_binary.py and the app."""
     OUT.mkdir(parents=True, exist_ok=True)
     link = OUT / "game"
     if link.is_symlink() and link.resolve() == target:
@@ -227,7 +227,7 @@ def main(argv):
     say('  "%s" "%s"' % (BIN, game))
     say("Test it outside the Flatpak:")
     say(
-        '  OTOMEDIUS_BIN="%s" OTOMEDIUS_DIR="%s" python3 tools/smoke.py'
+        '  OTOMEDIUS_BIN="%s" OTOMEDIUS_DIR="%s" python3 agent_tools/verify_binary.py'
         % (BIN, game)
     )
 

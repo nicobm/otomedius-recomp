@@ -1,9 +1,9 @@
 //! Deliberate deviations from the original binary: Rust translation of
-//! `tools/legacy_c/patches.c`.
+//! `src/legacy_c/patches.c`.
 //!
 //! `x86_patch_call` is consulted before entering a function. Returning 1 means
 //! the call was emulated and the dispatcher should continue at the fake return
-//! address. Debug traces keep the smoke gate's expected lines.
+//! address. Debug traces keep the verification gate's expected lines.
 
 #![forbid(unsafe_code)]
 
@@ -132,6 +132,21 @@ fn bootdbg(addr: u32) {
 
 pub(crate) fn x86_patch_call(addr: u32) -> i32 {
     bootdbg(addr);
+
+    // CPlayer02::Init waits for the .x animation interface. Without .x parsing
+    // the field is NULL; install the empty COM object so the scene advances.
+    if addr == 0x004e_cbf3 {
+        let this = abi::cpu_esi();
+        let a = if this != 0 { abi::mem_u32(this.wrapping_add(0x94)) } else { 0 };
+        let b = if a != 0 { abi::mem_u32(a.wrapping_add(8)) } else { 0 };
+        if b != 0 && abi::mem_u32(b.wrapping_add(0x150)) == 0 {
+            abi::mem_set_u32(b.wrapping_add(0x150), abi::fake_model_iface());
+            static FIRED: AtomicBool = AtomicBool::new(false);
+            if once(&FIRED) {
+                abi::log("config: no .x animation for this scene, using an empty motion object");
+            }
+        }
+    }
 
     match addr {
         0x439bb0 | 0x40e150 => return 0,

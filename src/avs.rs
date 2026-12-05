@@ -1,4 +1,4 @@
-//! Konami AVS replacement: Rust translation of `tools/legacy_c/avs.c`.
+//! Konami AVS replacement: Rust translation of `src/legacy_c/avs.c`.
 //!
 //! Implements the cabinet I/O board, touch panel and the offline BMS service.
 //! All mutable state is in atomics; guest memory and the host input device are

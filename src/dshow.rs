@@ -1,5 +1,5 @@
 //! Just enough DirectShow for the opening movie: Rust translation of
-//! `tools/legacy_c/dshow.c`. Every interface is a real COM object with the
+//! `src/legacy_c/dshow.c`. Every interface is a real COM object with the
 //! original vtable layout.
 
 #![forbid(unsafe_code)]

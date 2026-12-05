@@ -453,7 +453,7 @@ pub unsafe fn mem_set_f64(a: u32, v: f64) { ptr::write_unaligned(MEM.add(a as us
 """
 
 
-def write_all(prog, funcs, out, chunk=120, header="tools/legacy_c/x86rt.h"):
+def write_all(prog, funcs, out, chunk=120, header="src/legacy_c/x86rt.h"):
     os.makedirs(out, exist_ok=True)
     protos = parse_protos(header)
     # The header has inline bodies and a few repeated declarations; keep the

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Otomedius static recompiler driver.
 
-    python3 tools/recomp.py --exe /path/to/otomedius.exe --out build/gen
+    python3 agent_tools/recomp.py --exe /path/to/otomedius.exe --out build/gen
 
 Reads the original PE, discovers every function, translates the x86 code and
 writes the files the runtime links against.  `--lang c` (default) emits C for
@@ -45,9 +45,9 @@ def main(argv=None):
     ap.add_argument("--seed", action="append", default=[], metavar="ADDR",
                     help="extra entry point (hex), repeatable; needed for "
                          "functions only reached through a computed pointer")
-    ap.add_argument("--seeds-file", default="tools/seeds.txt",
+    ap.add_argument("--seeds-file", default="agent_tools/seeds.txt",
                     help="file with one extra entry point per line "
-                         "(default: tools/seeds.txt, '#' comments allowed)")
+                         "(default: agent_tools/seeds.txt, '#' comments allowed)")
     ap.add_argument("--lang", choices=("c", "rust"), default="c",
                     help="target language for the generated functions "
                          "(default: c; rust is the phase-2 backend)")

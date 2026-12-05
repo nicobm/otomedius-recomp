@@ -1,7 +1,7 @@
 //! Thin, documented compatibility layer to the C runtime.
 //!
 //! Everything `unsafe` in the Rust port lives here.  The C side exports a
-//! handful of helpers from `tools/legacy_c/rust_abi.c`; game modules call the
+//! handful of helpers from `src/legacy_c/rust_abi.c`; game modules call the
 //! safe wrappers below and never touch raw pointers themselves.
 //!
 //! The emulated address space is a reserved 4 GiB mapping whose base pointer is
@@ -91,6 +91,31 @@ pub struct SurfaceObj {
 pub struct ShaderObj {
     pub vt: u32, pub refcount: u32, pub code: u32, pub pixel: i32,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FtMetrics {
+    pub height: i64, pub ascender: i64, pub descender: i64, pub max_advance: i64,
+    pub adv_x: i64, pub bearing_x: i64, pub bearing_y: i64,
+    pub width: i64, pub glyph_height: i64,
+    pub bitmap_left: i32, pub bitmap_top: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FtBitmap {
+    pub width: u32, pub rows: u32, pub pitch: u32, pub pixel_mode: i32,
+    pub buffer: *const u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FtVector { pub x: i64, pub y: i64 }
+
+pub type FtMove = Option<unsafe extern "C" fn(*const FtVector, *mut c_void) -> i32>;
+pub type FtLine = Option<unsafe extern "C" fn(*const FtVector, *mut c_void) -> i32>;
+pub type FtConic = Option<unsafe extern "C" fn(*const FtVector, *const FtVector, *mut c_void) -> i32>;
+pub type FtCubic = Option<unsafe extern "C" fn(*const FtVector, *const FtVector, *const FtVector, *mut c_void) -> i32>;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -191,6 +216,19 @@ unsafe extern "C" {
                               buf: u32, size: *mut u32) -> i32;
     fn oto_font_glyph_bitmap(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
                              buf: u32, size: *mut u32) -> i32;
+    fn oto_ft_init() -> i32;
+    fn oto_ft_done();
+    fn oto_ft_face_file(path: *const c_char) -> u64;
+    fn oto_ft_face_mem(data: *const u8, size: i64) -> u64;
+    fn oto_ft_done_face(h: u64);
+    fn oto_ft_set_px(h: u64, px: u32) -> i32;
+    fn oto_ft_char_index(h: u64, ch: u32) -> u32;
+    fn oto_ft_load(h: u64, gi: u32, flags: i32) -> i32;
+    fn oto_ft_load_char(h: u64, ch: u32, flags: i32) -> i32;
+    fn oto_ft_metrics(h: u64, out: *mut FtMetrics);
+    fn oto_ft_bitmap(h: u64, out: *mut FtBitmap);
+    fn oto_ft_decompose(h: u64, mv: FtMove, ln: FtLine, cn: FtConic,
+                        cb: FtCubic, user: *mut c_void) -> i32;
     fn oto_cpu_ebp() -> u32;
     fn oto_cpu_ecx() -> u32;
     fn oto_cpu_ebx() -> u32;
@@ -437,6 +475,11 @@ pub fn host_slice<'a>(p: *const u8, len: usize) -> &'a [u8] {
     unsafe { std::slice::from_raw_parts(p, len) }
 }
 
+pub fn ptr_offset<T>(p: *const T, n: usize) -> *const T {
+    // SAFETY: caller bounds-checks the offset against its allocation.
+    unsafe { p.add(n) }
+}
+
 pub fn guest_ptr(addr: u32) -> *const u8 {
     // SAFETY: the 4 GiB guest mapping is resident.
     unsafe { oto_mem().add(addr as usize) }
@@ -534,6 +577,35 @@ pub fn font_abc_widths(handle: u32, first: u32, last: u32, abc: u32) -> bool {
     unsafe { oto_font_abc_widths(handle, first, last, abc) != 0 }
 }
 
+pub fn ft_init() -> bool { unsafe { oto_ft_init() != 0 } }
+pub fn ft_done() { unsafe { oto_ft_done() } }
+pub fn ft_face_file(path: &str) -> u64 {
+    let Ok(text) = CString::new(path) else { return 0 };
+    unsafe { oto_ft_face_file(text.as_ptr()) }
+}
+pub fn ft_face_mem(data: &[u8]) -> u64 {
+    unsafe { oto_ft_face_mem(data.as_ptr(), data.len() as i64) }
+}
+pub fn ft_done_face(h: u64) { unsafe { oto_ft_done_face(h) } }
+pub fn ft_set_px(h: u64, px: u32) -> bool { unsafe { oto_ft_set_px(h, px) != 0 } }
+pub fn ft_char_index(h: u64, ch: u32) -> u32 { unsafe { oto_ft_char_index(h, ch) } }
+pub fn ft_load(h: u64, gi: u32, flags: i32) -> bool { unsafe { oto_ft_load(h, gi, flags) != 0 } }
+pub fn ft_load_char(h: u64, ch: u32, flags: i32) -> bool { unsafe { oto_ft_load_char(h, ch, flags) != 0 } }
+pub fn ft_metrics(h: u64) -> FtMetrics {
+    let mut out = FtMetrics::default();
+    unsafe { oto_ft_metrics(h, &mut out) };
+    out
+}
+pub fn ft_bitmap(h: u64) -> FtBitmap {
+    let mut out = FtBitmap::default();
+    unsafe { oto_ft_bitmap(h, &mut out) };
+    out
+}
+pub unsafe fn ft_decompose(h: u64, mv: FtMove, ln: FtLine, cn: FtConic,
+                           cb: FtCubic, user: *mut c_void) -> bool {
+    unsafe { oto_ft_decompose(h, mv, ln, cn, cb, user) != 0 }
+}
+
 pub fn font_glyph_outline(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
                           buf: u32, size: &mut u32) -> i32 {
     unsafe { oto_font_glyph_outline(h, ch, fmt, gm, cb, buf, size) }
@@ -624,7 +696,13 @@ pub fn win_host_path(path: &str) -> Option<String> {
 pub fn com_create_named(name: &str, methods: &[Method], extra: u32) -> u32 {
     let Ok(text) = CString::new(name) else { return 0 };
     // SAFETY: `methods` lives for the call; the C side copies the vtable.
-    unsafe { oto_com_create_named(text.as_ptr(), methods.as_ptr(), methods.len() as i32, extra) }
+    let obj = unsafe { oto_com_create_named(text.as_ptr(), methods.as_ptr(), methods.len() as i32, extra) };
+    if std::env::var_os("OTOMEDIUS_COMDBG").is_some() {
+        let vt = unsafe { ptr::read_unaligned(oto_mem().add(obj as usize) as *const u32) };
+        let m18 = unsafe { ptr::read_unaligned(oto_mem().add(vt.wrapping_add(0x48) as usize) as *const u32) };
+        log(&format!("com: {name} obj={obj:08x} vt={vt:08x} m18={m18:08x}"));
+    }
+    obj
 }
 
 /// Read a DirectSound buffer object from guest memory.

@@ -186,3 +186,87 @@ uint32_t oto_x86_sub(cpu_t *c, uint32_t a, uint32_t b, int size) { return x86_su
 void oto_x86_test(cpu_t *c, uint32_t a, uint32_t b, int size) { x86_test(c, a, b, size); }
 uint32_t oto_x86_xor(cpu_t *c, uint32_t a, uint32_t b, int size) { return x86_xor(c, a, b, size); }
 void x86_pinsrw_raw(cpu_t *c, int r, int idx, uint64_t v) { x86_pinsrw(c, r, idx, v); }
+
+/* --------------------------------------------------------------- FreeType
+ * Plain-C view of FT_Face used by the Rust font module. */
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+
+static FT_Library g_ft_lib;
+
+typedef struct {
+    long height, ascender, descender, max_advance;
+    long adv_x;
+    long bearing_x, bearing_y, width, glyph_height;
+    int bitmap_left, bitmap_top;
+} oto_ft_metrics_t;
+
+typedef struct {
+    unsigned width, rows, pitch;
+    int pixel_mode;
+    const uint8_t *buffer;
+} oto_ft_bitmap_t;
+
+typedef int (*oto_move_cb)(const FT_Vector *, void *);
+typedef int (*oto_line_cb)(const FT_Vector *, void *);
+typedef int (*oto_conic_cb)(const FT_Vector *, const FT_Vector *, void *);
+typedef int (*oto_cubic_cb)(const FT_Vector *, const FT_Vector *, const FT_Vector *, void *);
+
+int oto_ft_init(void) { return FT_Init_FreeType(&g_ft_lib) == 0; }
+void oto_ft_done(void) { if (g_ft_lib) { FT_Done_FreeType(g_ft_lib); g_ft_lib = NULL; } }
+
+uint64_t oto_ft_face_file(const char *path)
+{
+    FT_Face face = NULL;
+    if (FT_New_Face(g_ft_lib, path, 0, &face) != 0) return 0;
+    return (uint64_t)(uintptr_t)face;
+}
+
+uint64_t oto_ft_face_mem(const void *data, long size)
+{
+    FT_Face face = NULL;
+    if (FT_New_Memory_Face(g_ft_lib, (const FT_Byte *)data, size, 0, &face) != 0) return 0;
+    return (uint64_t)(uintptr_t)face;
+}
+
+void oto_ft_done_face(uint64_t h) { if (h) FT_Done_Face((FT_Face)(uintptr_t)h); }
+int oto_ft_set_px(uint64_t h, unsigned px) { return FT_Set_Pixel_Sizes((FT_Face)(uintptr_t)h, 0, px) == 0; }
+unsigned oto_ft_char_index(uint64_t h, unsigned ch) { return FT_Get_Char_Index((FT_Face)(uintptr_t)h, ch); }
+int oto_ft_load(uint64_t h, unsigned gi, int flags) { return FT_Load_Glyph((FT_Face)(uintptr_t)h, gi, flags) == 0; }
+int oto_ft_load_char(uint64_t h, unsigned ch, int flags) { return FT_Load_Char((FT_Face)(uintptr_t)h, ch, flags) == 0; }
+
+void oto_ft_metrics(uint64_t h, oto_ft_metrics_t *out)
+{
+    FT_Face face = (FT_Face)(uintptr_t)h;
+    FT_Size_Metrics *m = &face->size->metrics;
+    FT_GlyphSlot g = face->glyph;
+    out->height = m->height; out->ascender = m->ascender;
+    out->descender = m->descender; out->max_advance = m->max_advance;
+    out->adv_x = g->advance.x;
+    out->bearing_x = g->metrics.horiBearingX;
+    out->bearing_y = g->metrics.horiBearingY;
+    out->width = g->metrics.width;
+    out->glyph_height = g->metrics.height;
+    out->bitmap_left = g->bitmap_left;
+    out->bitmap_top = g->bitmap_top;
+}
+
+void oto_ft_bitmap(uint64_t h, oto_ft_bitmap_t *out)
+{
+    FT_Bitmap *bm = &((FT_Face)(uintptr_t)h)->glyph->bitmap;
+    out->width = bm->width; out->rows = bm->rows;
+    out->pitch = (unsigned)bm->pitch;
+    out->pixel_mode = bm->pixel_mode;
+    out->buffer = bm->buffer;
+}
+
+int oto_ft_decompose(uint64_t h, oto_move_cb mv, oto_line_cb ln,
+                     oto_conic_cb cn, oto_cubic_cb cb, void *user)
+{
+    FT_Outline_Funcs funcs;
+    memset(&funcs, 0, sizeof funcs);
+    funcs.move_to = mv; funcs.line_to = ln;
+    funcs.conic_to = cn; funcs.cubic_to = cb;
+    return FT_Outline_Decompose(&((FT_Face)(uintptr_t)h)->glyph->outline, &funcs, user) == 0;
+}

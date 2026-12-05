@@ -1,8 +1,8 @@
 //! Program entry point: Rust translation of `main()` from
-//! `tools/legacy_c/main.c`.
+//! `src/legacy_c/main.c`.
 //!
 //! The C-only helpers (signal handlers, setjmp-based thread exit, TLS, tick)
-//! live in `tools/legacy_c/entry_helpers.c` and are reached through
+//! live in `src/legacy_c/entry_helpers.c` and are reached through
 //! `crate::abi` until the runtime itself is ported.
 
 #![forbid(unsafe_code)]

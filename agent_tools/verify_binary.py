@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""smoke.py - headless, silent end-to-end smoke test of the recompiled game.
+"""verify_binary.py - headless, silent end-to-end verification test of the recompiled game.
 
-Runs the **local test build** by default (`tools/build_local.py` ->
+Runs the **local test build** by default (`agent_tools/build_local.py` ->
 `out/dev/otomedius-recomp` with the dump in `out/game`).  Set
-`OTOMEDIUS_SMOKE_TARGET=flatpak` to test the installed app instead; that is
+`OTOMEDIUS_VERIFY_TARGET=flatpak` to test the installed app instead; that is
 only for validating the packaged artifact, not the development loop.
 
 It boots the game with the software renderer and SDL's dummy audio driver,
@@ -27,30 +27,30 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = os.environ.get("OTOMEDIUS_FLATPAK_APP", "io.github.nicobm.OtomediusRecomp")
-TARGET = os.environ.get("OTOMEDIUS_SMOKE_TARGET", "local").strip().lower()
+TARGET = os.environ.get("OTOMEDIUS_VERIFY_TARGET", "local").strip().lower()
 FLATPAK = shutil.which("flatpak")
 BIN = os.environ.get("OTOMEDIUS_BIN")
 DIR = os.environ.get("OTOMEDIUS_DIR")
-TMP = Path(os.environ.get("OTOMEDIUS_SMOKE_TMP", "/tmp/opencode"))
-LOG = Path(os.environ.get("OTOMEDIUS_SMOKE_LOG", TMP / "otomedius-smoke.log"))
-FRAMES = os.environ.get("OTOMEDIUS_SMOKE_FRAMES", "4700")
-LIMIT = int(os.environ.get("OTOMEDIUS_SMOKE_TIMEOUT", "900"))
+TMP = Path(os.environ.get("OTOMEDIUS_VERIFY_TMP", "/tmp/opencode"))
+LOG = Path(os.environ.get("OTOMEDIUS_VERIFY_LOG", TMP / "otomedius-verify.log"))
+FRAMES = os.environ.get("OTOMEDIUS_VERIFY_FRAMES", "4700")
+LIMIT = int(os.environ.get("OTOMEDIUS_VERIFY_TIMEOUT", "900"))
 # A state-based run (OTOMEDIUS_QUIT_STATE) must not also stop at a frame count.
 STATE_STOP = bool(os.environ.get("OTOMEDIUS_QUIT_STATE"))
-SMOKE_ONLY = {
+VERIFY_ONLY = {
     "OTOMEDIUS_BIN",
     "OTOMEDIUS_DIR",
     "OTOMEDIUS_FLATPAK_APP",
-    "OTOMEDIUS_SMOKE_FRAMES",
-    "OTOMEDIUS_SMOKE_LOG",
-    "OTOMEDIUS_SMOKE_TARGET",
-    "OTOMEDIUS_SMOKE_TMP",
-    "OTOMEDIUS_SMOKE_TIMEOUT",
+    "OTOMEDIUS_VERIFY_FRAMES",
+    "OTOMEDIUS_VERIFY_LOG",
+    "OTOMEDIUS_VERIFY_TARGET",
+    "OTOMEDIUS_VERIFY_TMP",
+    "OTOMEDIUS_VERIFY_TIMEOUT",
 }
 
 
 def fail(message):
-    print("smoke: FAIL: %s" % message, file=sys.stderr)
+    print("verify-binary: FAIL: %s" % message, file=sys.stderr)
     raise SystemExit(1)
 
 
@@ -69,9 +69,9 @@ def local_target():
     binary = Path(BIN).expanduser().resolve() if BIN else ROOT / "out" / "dev" / "otomedius-recomp"
     directory = Path(DIR).expanduser().resolve() if DIR else ROOT / "out" / "game"
     if not (binary.is_file() and os.access(binary, os.X_OK)):
-        fail("no executable at %s (run: python3 tools/build_local.py, or set OTOMEDIUS_BIN)" % binary)
+        fail("no executable at %s (run: python3 agent_tools/build_local.py, or set OTOMEDIUS_BIN)" % binary)
     if not (directory / "otomedius.exe").is_file():
-        fail("no otomedius.exe in %s (set OTOMEDIUS_DIR, or pass a dump to tools/build_local.py)" % directory)
+        fail("no otomedius.exe in %s (set OTOMEDIUS_DIR, or pass a dump to agent_tools/build_local.py)" % directory)
 
     env = dict(os.environ)
     env["SDL_VIDEODRIVER"] = "offscreen"
@@ -87,7 +87,7 @@ def passthrough_env():
     return [
         "--env=%s=%s" % (name, value)
         for name, value in sorted(os.environ.items())
-        if name.startswith("OTOMEDIUS_") and name not in SMOKE_ONLY
+        if name.startswith("OTOMEDIUS_") and name not in VERIFY_ONLY
     ]
 
 
@@ -118,7 +118,7 @@ def main():
     elif TARGET == "flatpak":
         command, directory, env, label = flatpak_target()
     else:
-        fail("OTOMEDIUS_SMOKE_TARGET must be 'local' or 'flatpak', not %r" % TARGET)
+        fail("OTOMEDIUS_VERIFY_TARGET must be 'local' or 'flatpak', not %r" % TARGET)
 
     try:
         TMP.mkdir(parents=True, exist_ok=True)
@@ -126,7 +126,7 @@ def main():
         raise SystemExit(1)
 
     print(
-        "smoke: running %s %s (log: %s)"
+        "verify-binary: running %s %s (log: %s)"
         % (
             label,
             "until game state %s" % os.environ["OTOMEDIUS_QUIT_STATE"]
@@ -182,7 +182,7 @@ def main():
     if grep("imports: too many native thunks", text):
         fail("native thunk table exhausted")
 
-    print("smoke: PASS (state 5 reached, clean exit)")
+    print("verify-binary: PASS (state 5 reached, clean exit)")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 //! Game ini loader and async-loader ring setup: Rust translation of
-//! `tools/legacy_c/config.c`.
+//! `src/legacy_c/config.c`.
 //!
 //! The key/type/target table lives in the guest image at 0x5BE328, so the keys
 //! and widths always match the executable being translated.

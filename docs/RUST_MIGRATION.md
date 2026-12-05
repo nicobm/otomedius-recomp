@@ -1,8 +1,9 @@
 # Rust migration plan
 
 Target: **100 % Rust, memory-safe**. Final tree has no C source; Python remains
-only for the recompiler, build scripts and tests. A ported C file is deleted
-once its Rust replacement passes `tools/smoke.py`.
+only for the internal agent tooling (`agent_tools/`) and packaging (`build.py`).
+A ported C file is deleted from `src/legacy_c/` in the same change once its Rust
+replacement passes `agent_tools/verify_binary.py`.
 
 ## Safety and architecture rules
 
@@ -39,49 +40,50 @@ keep the proof surface small.
 - Flatpak packaging (`build.py`) installs `org.freedesktop.Sdk.Extension.rust-stable//26.08`
   from flathub in the **system** installation, via a GNOME polkit dialog
   (`pkexec`) if the remote is disabled; never from the user installation.
-- Root `Cargo.toml` declares `src/` as a `staticlib` crate linked by
-  `tools/build_game.py`. **`src/` contains only Rust**: no `.c` files, ever.
-  The old `native/` directory is gone; C sources not yet ported live only in
-  the temporary `tools/legacy_c/` staging area and are deleted as their Rust
-  replacements land in `src/`.
-- `tools/legacy_c/rust_abi.c` exports five helpers (`arg32`, `ret32`, `MEM`, game dir,
+- `src/Cargo.toml` declares the Rust `staticlib` built by
+  `agent_tools/build_game.py`. `src/` contains all Rust modules plus the
+  temporary `src/legacy_c/` C sources; the old `native/` and root `recomp/`
+  directories are gone. Ported C files are deleted from `src/legacy_c/`.
+- `src/legacy_c/rust_abi.c` exports five helpers (`arg32`, `ret32`, `MEM`, game dir,
   logger). All Rust `unsafe` lives in `src/abi.rs`.
-- First ported module: `tools/legacy_c/card.c` → `src/card.rs` (deleted afterwards), same
+- First ported module: `src/legacy_c/card.c` → `src/card.rs` (deleted afterwards), same
   status codes and 0x6B8-byte record layout).
 
 ## Phase 1 — port the system layer, one file at a time
 
-Order: smallest/least entangled first, always delete the C file after smoke.
+Order: smallest/least entangled first, always delete the C file after verify.
 
 1. `card.c` ✅, `memory.c` ✅, `win32_user32.c` ✅, `config.c` ✅,
    `imports.c` ✅, `avs.c` ✅, `movie.c` ✅, `win32_misc.c` ✅, `patches.c` ✅,
-   `main.c` ✅, `dsound.c` ✅, `dshow.c` ✅ (C files deleted; smoke still passes,
-   300 imports bound).
-   `main()` now lives in `src/game_main.rs`; signal handlers, setjmp-based
-   thread exit and TLS stay temporarily in `tools/legacy_c/entry_helpers.c`.
+   `main.c` ✅, `dsound.c` ✅, `dshow.c` ✅, `xmodel.c` ✅, `font.c` ✅
+    (14 C files deleted; verify still passes, 300 imports bound).
+    `main()` now lives in `src/game_main.rs`; signal handlers, setjmp-based
+   thread exit and TLS stay temporarily in `src/legacy_c/entry_helpers.c`.
+   `font.c` is now `src/font.rs`; the raw FreeType calls live in shims in
+   `src/legacy_c/rust_abi.c` behind `src/abi.rs`.
 - **WIP:** `d3d9_objects.c` has a Rust draft in `src/d3d9_objects.rs` behind the
-  Cargo feature `d3d9-objects`. It is disabled because it regresses the smoke
+  Cargo feature `d3d9-objects`. It is disabled because it regresses the verify
   gate (a late `CreateTexture` arrives with garbage dimensions and exhausts the
   bump allocator). Keep the C file until the feature passes; delete it then.
-2. `d3d9*.c`, `d3dx9.c`, `render.c`, `xmodel.c`, `font.c`, `win32_kernel32.c`
+2. `d3d9*.c`, `d3dx9.c`, `render.c`, `win32_kernel32.c`, `platform_sdl.c`, `x86rt.c`
 
 Each module gets a Rust file with the same exported symbol names while C
-callers remain. `RUST_PORTED_C` in `tools/build_game.py` lists files excluded
+callers remain. `RUST_PORTED_C` in `agent_tools/build_game.py` lists files excluded
 from the C compile; remove an entry when the C file is deleted.
 
 ## Phase 2 — Rust backend for the generated functions (done)
 
-`python3 tools/recomp.py --lang rust --out <dir>` emits a complete Rust crate
+`python3 agent_tools/recomp.py --lang rust --out <dir>` emits a complete Rust crate
 for the 4 884 functions and the 73 756-entry dispatch table. `cargo check` on
 that crate passes with **0 errors**, and `OTOMEDIUS_RUST_GAME=1
-python3 tools/build_local.py` plus `tools/smoke.py` passes with the whole game
+python3 agent_tools/build_local.py` plus `agent_tools/verify_binary.py` passes with the whole game
 running from those Rust functions. The generated crate builds at `opt-level=1`
 to keep peak RAM below the memguard limit. The IR cache (`out/ir-cache.pkl`) makes
 emitter iterations take ~28 s instead of ~95 s.
 
 Do **not** hand-transcribe 4 884 functions. The recompiler already has a
 language-independent IR (`xdis.Program`, `emit.Func`/`Block`). Add
-`tools/rust_emit.py`:
+`agent_tools/rust_emit.py`:
 
 - Same blocks and continuation ids as the C emitter.
 - A function becomes a `loop { match block { n => { ...; block = m; continue; } } }`;
@@ -92,15 +94,15 @@ language-independent IR (`xdis.Program`, `emit.Func`/`Block`). Add
   `Emitter.translate` (or a shared IR plus two renderers), not as regex over C.
 - The address table becomes a Rust `static` array of `(addr, fn, cont)`.
 
-Goal: a `out/gen-rs/` crate that compiles with the same smoke gate as the C
+Goal: a `out/gen-rs/` crate that compiles with the same verification gate as the C
 one before switching the build over.
 
 ## Phase 3 — runtime and final switch
 
-- Port `tools/legacy_c/x86rt.c` (dispatcher, x87 stack, SSE2, string ops) to
+- Port `src/legacy_c/x86rt.c` (dispatcher, x87 stack, SSE2, string ops) to
   `src/x86rt.rs`; `GuestMem` replaces the raw `MEM` bridge and
   bounds-checks guest addresses where the original game is known to be safe.
-- Remove `tools/legacy_c/rust_abi.c` and every remaining `.c` file, clear
-  `RUST_PORTED_C`, and make `tools/build_game.py` link only the Rust crate.
-- Keep `tools/smoke.py` and the frame counters as the only oracle. No smoke
+- Remove `src/legacy_c/rust_abi.c` and every remaining `.c` file, clear
+  `RUST_PORTED_C`, and make `agent_tools/build_game.py` link only the Rust crate.
+- Keep `agent_tools/verify_binary.py` and the frame counters as the only oracle. No verify
   weakening, ever.

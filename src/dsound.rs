@@ -1,4 +1,4 @@
-//! DirectSound 8 replacement: Rust translation of `tools/legacy_c/dsound.c`.
+//! DirectSound 8 replacement: Rust translation of `src/legacy_c/dsound.c`.
 //!
 //! COM objects and their sample buffers live in guest memory; the mixing thread
 //! converts playing voices into a 48 kHz stereo S16 stream for the platform

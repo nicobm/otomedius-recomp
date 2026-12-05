@@ -52,12 +52,12 @@ purpose. **Do not read it end to end.**
 | 27 | Session 2026-12-01: intro without WMV3 | skip movie; optional decoder |
 | 28 | Session 2026-12-01: boot status and the x87 stack | `fstp st(i)` fix; post-attract raster |
 | 29 | Session 2026-12-01: Stage 01 | stage loads; `.x` parser fixed; 11 fps |
-| 30 | Session 2026-12-01: Python tooling, Flatpak only | `build.py`, `tools/build_game.py`, `tools/install_app.py`, `tools/smoke.py` |
-| 31 | Session 2026-12-01: local test build | `tools/build_local.py`; smoke runs the Flatpak or a local binary |
-| 32 | Session 2026-12-01: Flatpak = players only | local build+smoke is the loop; Flatpak is packaging |
+| 30 | Session 2026-12-01: Python tooling, Flatpak only | `build.py`, `agent_tools/build_game.py`, `agent_tools/install_app.py`, `agent_tools/verify_binary.py` |
+| 31 | Session 2026-12-01: local test build | `agent_tools/build_local.py`; verify runs the Flatpak or a local binary |
+| 32 | Session 2026-12-01: Flatpak = players only | local build+verify is the loop; Flatpak is packaging |
 | 33 | Session 2026-12-01: movie-skip crash | mid-instruction `.rdata` pointer; `NOMOVIE=1` now works |
 
-> §15 describes the old distributed build farm. It is **obsolete**: `tools/farm.py`
+> §15 describes the old distributed build farm. It is **obsolete**: `agent_tools/farm.py`
 > was removed and all builds are local (Flatpak, or a local toolchain).
 
 ---
@@ -78,14 +78,14 @@ purpose. **Do not read it end to end.**
 | Link line | `cc -O2 -o out/otomedius-recomp out/obj/*.o -lm -lpthread $(pkg-config --libs sdl3)` |
 
 There is **no CMake and no MSVC**: the Flatpak build is the manifest plus
-`tools/build_game.py`, which runs inside the SDK (§1.3). Earlier agent builds
+`agent_tools/build_game.py`, which runs inside the SDK (§1.3). Earlier agent builds
 used zig or the host `cc` (§1.2, historical); that path was removed in §31.
 
 ### 1.2 Local (agent) build, no Flatpak — historical
 
 > **Removed in §31.** The Flatpak is now packaging for players
 > (`python3 build.py`); the development loop is the local build
-> (`python3 tools/build_local.py` + `python3 tools/smoke.py`, §31–§32). The
+> (`python3 agent_tools/build_local.py` + `python3 agent_tools/verify_binary.py`, §31–§32). The
 > zig/`.work` recipe below is kept for reference; the paths and helper scripts
 > are gone.
 
@@ -110,8 +110,8 @@ used zig or the host `cc` (§1.2, historical); that path was removed in §31.
 # rebuild everything
 sh /tmp/opencode/build.sh avs.c config.c patches.c …   # natives + link
 sh /tmp/opencode/gen_build.sh                          # 85 generated files
-# regenerate the C from the exe (seeds are read from tools/seeds.txt)
-PYTHONPATH=../.work/pylib python3 tools/recomp.py \
+# regenerate the C from the exe (seeds are read from agent_tools/seeds.txt)
+PYTHONPATH=../.work/pylib python3 agent_tools/recomp.py \
     --exe ../.work/oto/otomedius.exe --out ../.work/gen --chunk 60
 # run headless
 cd ../.work/oto && ../obj/otomedius-recomp .
@@ -131,28 +131,28 @@ the toolbox recipe; elsewhere it prints `dnf`/`apt`/`pacman`/`zypper`/`apk`/
 `xbps` hints when they are missing):
 
 1. Finds the dump (argument or XDG Downloads/Documents; `.zip`/`.rar`/`.7z`
-   or extracted folder) with `tools/find_game.py`, checks the SHA-256 of
-   `otomedius.exe` against `tools/exe.sha256`, requires `Data/` next to it and
+   or extracted folder) with `agent_tools/find_game.py`, checks the SHA-256 of
+   `otomedius.exe` against `agent_tools/exe.sha256`, requires `Data/` next to it and
    writes the normalized `game.zip`. An existing matching `game.zip` is
    reused.
 2. Installs runtime + SDK 26.08 (user remotes first, then system, then Flathub).
 3. Downloads the capstone wheel (sha256-checked).
 4. `flatpak-builder --user --force-clean --disable-rofiles-fuse --repo=repo
-   build-dir io.github.nicobm.OtomediusRecomp.yml`, then installs from the
+   build-dir flatpak/io.github.nicobm.OtomediusRecomp.yml`, then installs from the
    `otomedius-local` remote (left disabled).
 
 Manifest module `otomedius-recomp`: the `build-commands` are plain Python
-calls, so the manifest contains no shell. `tools/build_game.py` recompiles
+calls, so the manifest contains no shell. `agent_tools/build_game.py` recompiles
 `data/otomedius.exe` into `out/gen`, compiles `native/` and the generated
 `rc_*.c` in parallel (one `cc` per file through a thread pool) and links
-`out/otomedius-recomp`; `tools/install_app.py` copies the binary,
-the game data, the desktop/metainfo/icon and the VERSION/hash files into
+`out/otomedius-recomp`; `agent_tools/install_app.py` copies the binary,
+the game data, the desktop/metainfo/icon and the hash file into
 `/app`. The same builder takes `--game/--gen/--obj/--bin` for
-`tools/build_local.py`, the fast test build outside the sandbox (§31):
+`agent_tools/build_local.py`, the fast test build outside the sandbox (§31):
 
 ```
-python3 tools/build_game.py
-python3 tools/install_app.py
+python3 agent_tools/build_game.py
+python3 agent_tools/install_app.py
 ```
 
 Game data → `/app/share/otomedius-recomp/game/`; `src/sandbox.rs` copies it once to
@@ -163,43 +163,24 @@ Game data → `/app/share/otomedius-recomp/game/`; `src/sandbox.rs` copies it on
 
 ```
 otomedius-recomp/
-├── README.md  LICENSE (MIT © 2026 nicobm)  VERSION (0.1.0)
+├── README.md  LICENSE.md (MIT © 2026 nicobm)
 ├── build.py                      # packaging for players: flatpak-builder + install
-├── tools/build_game.py                   # sandbox build: recompile, compile, link
-├── tools/install_app.py                  # sandbox install: /app tree, no shell
-├── tools/find_game.py                    # dump search + SHA-256 check + normalized game.zip
-├── io.github.nicobm.OtomediusRecomp.yml # Flatpak manifest (python-capstone, sdl3, otomedius-recomp)
-├── flatpak/                              # .desktop, .svg, .metainfo.xml, wheels/
-├── native/                               # the Linux system layer (27 files, ~17k lines)
-│   ├── main.c            boot, fault handler, watchdog, x86_thread_begin, ExitThread longjmp
-│   ├── memory.c          MEM mmap, PE image load, TEB/PEB setup
-│   ├── imports.c         PE import binding, native thunks, x86_native_call/tail/invoke
-│   ├── patches.c         address overrides (ChkSum bypass, loader guard, finalise skip)
-│   ├── config.c          oto.ini loader (game's own variable table) + loader-ring init
-│   ├── x86rt.h/.c        cpu_t, dispatcher, watch/watchmem/watchchg hooks, ALU/x87/SSE2
-│   ├── win32.h           shared helpers (ARG32, RET32, log_printf…)
-│   ├── win32_kernel32.c  files, heaps, vm, threads, TLS, code pages (iconv), time, mappings
-│   ├── win32_user32.c    window + message queue
-│   ├── win32_misc.c      gdi32 (incl. GetGlyphOutlineA), ole32/oleaut32/shlwapi/imm32, winmm
-│   ├── d3d9.h/.c         IDirect3D9 (17 methods) + IDirect3DDevice9 (119), D3DCAPS9
-│   ├── d3d9_objects.c    texture(22)/surface(17)/buffer(14)/shader(5) + LockRect + DXT decode
-│   ├── d3dx9.c           maths, DDS header parse, .x hierarchy load, D3DX stubs
-│   ├── xmodel.c/.h       per-model `.x` store + hierarchy containers (12 models)
-│   ├── dsound.c          IDirectSound8(12) + IDirectSoundBuffer8(24) + mixer thread
-│   ├── dshow.c           fake DirectShow graph (drives the game's own TextureRenderer filter)
-│   ├── movie.c/.h        ffmpeg decoder for the WMV3 intro (video + WMAv2 audio)
-│   ├── card.c            virtual e-Amusement card (`OTOMEDIUS_CARD`, files under card/)
-│   ├── avs.c             Konami libacio/libbms/libtouchpanel replacement (+ touch input)
-│   ├── render.c          software rasteriser, frame stats, PPM dump, renderer self-test
-│   ├── font.c / font.h   FreeType GDI backend (metrics, ABC, GGO_NATIVE outlines)
-│   └── platform.h/_sdl.c SDL3 window, events, input, framebuffer upload, audio stream
-├── tools/         pe.py (own PE parser), xdis.py (discovery), emit.py (x86→C), recomp.py
-├── tools/exe.sha256     c55796ad1f2d6ea9bd0fb0d33ed6b6eb6463d0e3ad8f2e1d7c4608ca9dfcf112
-├── tools/seeds.txt      NEW: 7 manual entry points the discovery misses
-├── tools/build_local.py  fast test build outside the Flatpak -> out/dev/
-├── tools/smoke.py        headless gate (local build by default; Flatpak opt-in)
-├── tests/platform_null.c (headless C stub, to be ported) headless backend
-└── docs/BOOKLET.md      this file
+├── src/
+│   ├── Cargo.toml                # Rust staticlib manifest
+│   ├── lib.rs, abi.rs, exports.rs, game_main.rs, …  # all Rust game/runtime code
+│   └── legacy_c/                 # remaining C until each port passes the gate:
+│       d3d9.c/.h, d3d9_objects.c, d3dx9.c, render.c,
+│       win32_kernel32.c, platform_sdl.c, x86rt.c/.h,
+│       entry_helpers.c, rust_abi.c, win32.h, font.h, movie.h, platform.h, xmodel.h
+├── agent_tools/                  # internal agent tooling, not user commands
+│   ├── recomp.py, pe.py, xdis.py, emit.py, rust_emit.py
+│   ├── build_game.py, install_app.py, build_local.py, verify_binary.py
+│   ├── memguard.py, find_game.py
+│   └── exe.sha256, seeds.txt
+├── flatpak/                      # manifest, desktop, metainfo, icon, wheels
+├── tests/platform_null.c         # headless C stub, to be ported
+├── out/                          # local build (dev/, gen/, game symlink)
+└── docs/BOOKLET.md               this file
 ```
 
 ### 1.5 Diagnostic switches (all implemented, keep them)
@@ -253,7 +234,7 @@ OTOMEDIUS_DRAWDBG=n              # print every 2D draw of present n (fvf, tex, r
 OTOMEDIUS_VERTDBG=1              # dump the first draw of every 120th frame (vertices+UV)
 OTOMEDIUS_TEST_QUAD=1|2          # 1 = full-screen quad test, 2 = texture preview
 OTOMEDIUS_TEST_TEX=0xADDR        # texture object to preview with TEST_QUAD=2
-OTOMEDIUS_TEST_3D=1              # XYZ-pipeline smoke test (first 600 presents)
+OTOMEDIUS_TEST_3D=1              # XYZ-pipeline verification test (first 600 presents)
 OTOMEDIUS_SHIP_OVERLAY=1         # draw the HLE ship in the centre over the frame
 OTOMEDIUS_SHIP_CENTER=0          # keep the ship where its model puts it (no centring)
 OTOMEDIUS_TEXTURES=1             # real LockRect + surface sharing (now the default)
@@ -425,9 +406,9 @@ gdi32 imports (relevant to the active blocker): `CreateFontA`,
 
 ## 3. Funciones Recompiladas y Subsystems Resueltos
 
-### 3.1 Recompiler (`tools/recomp`, own implementation, capstone-based)
+### 3.1 Recompiler (`agent_tools/recomp`, own implementation, capstone-based)
 
-* `recomp.py --exe X --out out/gen [--chunk 60] [--expect-sha256 H] [--seed ADDR] [--seeds-file tools/seeds.txt]`
+* `recomp.py --exe X --out out/gen [--chunk 60] [--expect-sha256 H] [--seed ADDR] [--seeds-file agent_tools/seeds.txt]`
 * Discovery order: entry+exports+data-pointer seeds → fixpoint over call targets →
   immediate code pointers → **prologue heuristic last** → fixpoint of branch
   targets / call-return sites → **adoption** of data words pointing to unowned
@@ -445,7 +426,7 @@ gdi32 imports (relevant to the active blocker): `CreateFontA`,
 * Unhandled mnemonics (unreachable so far): `int3`(59), `in`(14), `out`(7),
   `les`(6), `aaa`(5), `hlt`(4), `jecxz`(2), `aam`(2), `lcall`(2),
   `cmpltpd`(2), `cmpeqsd`(2), `int`(1).
-* `tools/seeds.txt` holds the 7 entry points that only appear through computed
+* `agent_tools/seeds.txt` holds the 7 entry points that only appear through computed
   pointers: `419700 40f4d0 40f570 40f5c0 40f5f0 419730 419740`. Without them the
   game dies with `no recompiled code at …` while loading `Once.pak`.
   A blanket "seed after every `int3` run" heuristic was tried (coverage 97.0 %)
@@ -581,7 +562,7 @@ Dispatcher extras added this session: `x86_watch_hit`, `x86_peek_dump`,
 * **x87 correction** – the recompiler emitted every `fxch st(i)` as
   `x86_fxch(cpu, 0)` (capstone gives two operands, `(st(0), st(i))`) and
   `x86_fpu_arith` wrote pop results to `st(b)=st(0)` instead of the
-  destination `st(a)`.  Fixed in `tools/recomp/emit.py` and `native/x86rt.c`,
+  destination `st(a)`.  Fixed in `agent_tools/recomp/emit.py` and `native/x86rt.c`,
   then all 85 `rc_*.c` were regenerated.  The 2D setup at `0x401000` now
   yields `[0x5DB454]=640.0`, `[0x5DB458]=512.0`, `[0x5DB45C]=1.0`.
 
@@ -734,7 +715,7 @@ and the call goes through NULL. `x86_patch_call()` returns 1 (skip) when
   `cpu->eip = ret`.
 * **Vtable argument counts:** `STDMETHOD(Name)(THIS)` ⇒ **1**;
   `STDMETHOD(Name)(THIS_ args…)` ⇒ **args + 1**.
-* `--seed` / `tools/seeds.txt` for entry points reachable only through computed
+* `--seed` / `agent_tools/seeds.txt` for entry points reachable only through computed
   pointers (7 today).
 * `OTOMEDIUS_BADTARGET=skip` turns an unknown target into a no-op that "returns",
   so one run reports **every** missing function (`[missing] <addr> (caller <addr>)`).
@@ -1358,7 +1339,7 @@ con `exit=0` y sin crash, con y sin vídeo.
 # build local (headless) y SDL
 sh /tmp/opencode/build.sh <ficheros.c...>
 # regenerar (84 ficheros con --chunk 60)
-PYTHONPATH=../.work/pylib python3 tools/recomp/recomp.py --exe ../.work/oto/otomedius.exe --out ../.work/gen --chunk 60
+PYTHONPATH=../.work/pylib python3 agent_tools/recomp/recomp.py --exe ../.work/oto/otomedius.exe --out ../.work/gen --chunk 60
 sh /tmp/opencode/gen_build.sh
 
 # bezel + fullscreen (OpenGL, sin ventana)
@@ -1753,7 +1734,7 @@ estática de Otomedius, Flatpak + SDL3). Lee docs/BOOKLET.md entero; manda §9.
 No hagas commits ni push sin pedirlo; nunca escribas tokens en archivos.
 Herramientas persistentes: .work/tools/{build.sh,xd.py,ppm2png.py}
 (sh .work/tools/build.sh <archivo.c>; gen: PYTHONPATH=../.work/pylib python3
-tools/recomp/recomp.py --exe ../.work/oto/otomedius.exe --out ../.work/gen --chunk 60;
+agent_tools/recomp/recomp.py --exe ../.work/oto/otomedius.exe --out ../.work/gen --chunk 60;
 run: cd ../.work/oto && ../obj/otomedius-recomp .). Ghidra MCP activo con
 /otomedius.exe (tools["ghidra-mcp"].force_decompile({address})).
 
@@ -2036,7 +2017,7 @@ sin crashes, sin `no recompiled code`, sin agotar thunks. Frame 6000:
   localizó el solape MapView/heap (`100062ac = eb82d33c tras 0041af5c`, el
   `MapViewOfFile` del `.xwb`).
 
-**`tests/smoke.sh`** (nuevo)
+**`tests/verify.sh`** (nuevo)
 - Test de humo reproducible: offscreen + `SDL_AUDIODRIVER=dummy`, 4700
   presentes, exige exit 0, ausencia de `no recompiled code`, `DEMO state=5`,
   `CGameMan ctor returned … mask220=00000000` y que no se agote la tabla de
@@ -2050,7 +2031,7 @@ sh ../.work/tools/build.sh patches.c d3dx9.c d3d9.c d3d9_objects.c \
    win32_kernel32.c win32_misc.c font.c render.c x86rt.c
 
 # test de humo (recomendado)
-OTOMEDIUS_SMOKE_LOG=/tmp/opencode/smoke.log sh tests/smoke.sh
+OTOMEDIUS_VERIFY_LOG=/tmp/opencode/verify.log python3 agent_tools/verify_binary.py
 
 # corrida manual con dumps
 cd ../.work/oto
@@ -2132,7 +2113,7 @@ M native/font.c            fuentes en memoria; OTOMEDIUS_SYSFONT
 M native/patches.c         0x4ECBF3 workaround; BOOTDBG/MALLOCDBG acotado
 M native/render.c          render_set_effect_matrix; OTOMEDIUS_TEXDUMP
 M native/x86rt.c           OTOMEDIUS_TRIPWIRE
-A tests/smoke.sh           test de humo headless
+A tests/verify.sh           test de humo headless
 M docs/BOOKLET.md         esta sección
 M docs/HANDOVER_PROMPT.md  prompt de la sesión siguiente
 ```
@@ -2260,7 +2241,7 @@ M docs/HANDOVER_PROMPT.md  prompt de la sesión siguiente
   solapándose y queda pendiente.
 - Corridas headless con audio dummy hasta 4400/4530 presentes: sin
   `no recompiled code`, `DEMO state=5` y `CGameMan ctor returned …
-  mask220=00000000`. El smoke formal de 4700 presentes **no se rerunneó** en
+  mask220=00000000`. El verify formal de 4700 presentes **no se rerunneó** en
   esta sesión por tiempo/CPU; queda como verificación pendiente para la
   próxima (el script tarda ~8–10 min con `BOOTDBG`).
 
@@ -2304,7 +2285,7 @@ R docs/HANDOVER.md         renombrado a docs/BOOKLET.md
 > **Esta sección manda sobre §1–§12.** El modelo del jugador ya no es una nave
 > sintética: se parsea el `.x` binario del pak, se construye la jerarquía real
 > de 58 frames con el allocator del juego y se dibujan las 6 mallas (7.998
-> caras). El smoke de 4700 **pasa** (antes colgaba en el present 4532). Lo que
+> caras). El verify de 4700 **pasa** (antes colgaba en el present 4532). Lo que
 > queda es la *visibilidad* del modelo: el juego lo dibuja y acto seguido hace
 > `Clear(TARGET)` antes del HUD, así que hace falta localizar la pasada de
 > escena (ver §13.8).
@@ -2378,7 +2359,7 @@ que los ~80 `.x` no-player seguían construyendo 5 frames + contenedor cada
 uno. El attract cambiaba de stage en el 4532 (`CPlayer02::Init`, `0x4ECBF3`),
 volvía a cargar modelos y la máquina se quedaba girando sin avanzar (13 min
 de CPU, sin escribir en el log). Con el `return` explícito (y el parser real
-solo para el `.x` del jugador) el smoke de 4700 termina limpio.
+solo para el `.x` del jugador) el verify de 4700 termina limpio.
 
 ### 13.5 Back buffer y render targets
 
@@ -2408,7 +2389,7 @@ solo para el `.x` del jugador) el smoke de 4700 termina limpio.
 
 ### 13.6 Estado verificado
 
-- `tests/smoke.sh` (4700 presentes, audio dummy): **PASS**, `DEMO state=5`,
+- `tests/verify.sh` (4700 presentes, audio dummy): **PASS**, `DEMO state=5`,
   `CGameMan ctor … mask220=00000000`, sin `no recompiled code`.
 - En proceso: `xmodel: 23 templates`, `58 frames, 6 meshes, 7375 verts,
   7998 faces`; el draw del contenedor se llama 6 veces por frame
@@ -2493,7 +2474,7 @@ M docs/HANDOVER_PROMPT.md  prompt de la sesión siguiente
 > **Esta sección manda sobre §1–§13.** El bloqueo de §13.8.1 está resuelto: el
 > modelo del jugador se dibuja en el back buffer, con la cámara y la luz de la
 > escena, **y con sus texturas**. En el camino aparecieron tres bugs que
-> afectaban a toda la capa gráfica. El smoke de 4700 sigue pasando.
+> afectaban a toda la capa gráfica. El verify de 4700 sigue pasando.
 
 ### 14.1 Por qué no se veía: cuatro causas
 
@@ -2593,7 +2574,7 @@ M docs/HANDOVER_PROMPT.md prompt de la sesión siguiente
 
 ### 14.6 Estado verificado
 
-- `tests/smoke.sh` (4700 presentes, audio dummy): **PASS**, `DEMO state=5`,
+- `tests/verify.sh` (4700 presentes, audio dummy): **PASS**, `DEMO state=5`,
   `CGameMan ctor … mask220=00000000`, sin `no recompiled code`.
 - `render: frame 4320 … model=6/7998 … clip=0 zout=0 px=… px_model=…`: las
   caras entran en el z range y escriben píxeles.
@@ -2662,10 +2643,10 @@ desarrollan con varios LLMs usados a través de **OpenCode** como agente de cód
 
 | Dónde | Qué |
 |---|---|
-| `tools/farm.py` (nuevo) | cliente **TD1** de la granja: `status`, `scan`, `sync`, `run --kit/--sync/--collect/--stream`. Sin `podman`, sin IPs en el código |
+| `agent_tools/farm.py` (nuevo) | cliente **TD1** de la granja: `status`, `scan`, `sync`, `run --kit/--sync/--collect/--stream`. Sin `podman`, sin IPs en el código |
 | `README.md` | sección **Build farm (`build-grid`)**: arquitectura, canal del agente, receta de reproducibilidad y resultados medidos |
 | `AGENTS.md` §6 | reglas duras de la granja (quién hace qué, kits, reproducibilidad, un solo escritor por árbol de objetos) |
-| fuera del repo | granja `build-grid` v3 en `~/Proyectos/build-grid`: script único, master que **sale** a los workers y que además **escucha TD1 él mismo** (`role=master+worker`, añadido en `d473346`), imagen **Arch** con zig 0.17.1 + gcc + distcc, API HTTP opcional (`tools/farmd.py`) |
+| fuera del repo | granja `build-grid` v3 en `~/Proyectos/build-grid`: script único, master que **sale** a los workers y que además **escucha TD1 él mismo** (`role=master+worker`, añadido en `d473346`), imagen **Arch** con zig 0.17.1 + gcc + distcc, API HTTP opcional (`agent_tools/farmd.py`) |
 | `../.work/farm-kit` | kit de prueba (3 `rc_*.c` + `x86rt.h` + `build.sh`) |
 | `../.work/farm-build` | kit del build completo (50 MB: `native/` + `gen/` + headers SDL3/FreeType + `build-farm.sh`) |
 
@@ -2679,7 +2660,7 @@ a los workers (`socat TCP4-LISTEN:47824`), así que su CLI —que hace
 
 Lo que sí es alcanzable: el **volumen del master** (secreto HMAC + lista de
 workers en `.config/slaves{,.cache}`) y el **protocolo TD1** de los workers.
-`tools/farm.py` hace exactamente lo que hace el master, sin podman.
+`agent_tools/farm.py` hace exactamente lo que hace el master, sin podman.
 
 ### 15.3 Protocolo TD1: lo que hubo que reconstruir
 
@@ -2739,14 +2720,14 @@ Build completo (105 objetos = 85 `rc_*.c` + 20 `native/*.c`) repartido entre
 | resultado | 105 objetos | **los mismos 105, byte a byte** |
 
 El reparto se hace explícito: una lista por nodo (`shard-master.txt`,
-`shard-115.txt`, …) y `tools/farm.py run --hosts <addr> -- 'sh build-farm.sh
+`shard-115.txt`, …) y `agent_tools/farm.py run --hosts <addr> -- 'sh build-farm.sh
 shard-X.txt'`. Los shards se dimensionan por costo estimado (los `rc_*.c` pesan
 ~5× más que los `native/*.c`), no por cantidad de ficheros. Con 36 slots la
 pared baja de 32 s a ~14 s de compilación.
 
 - `sha256` de los 105 objetos: **idéntico** al build local.
 - Link local con los objetos de la granja → **binario idéntico**
-  (`sha256 fb256033…`, 53 785 008 B, `cmp` limpio) y **el smoke de 4700 pasa**.
+  (`sha256 fb256033…`, 53 785 008 B, `cmp` limpio) y **el verify de 4700 pasa**.
 - Costo actual: los 81 MB de `.o` vuelven como `tar.gz`+base64 dentro del stdout
   del job (el cliente los decodifica). Funciona, pero es el cuello de botella;
   lo próximo es un endpoint de artefactos en la granja.
@@ -2755,13 +2736,13 @@ pared baja de 32 s a ~14 s de compilación.
 
 | Fichero | Cambio |
 |---|---|
-| `tools/farm.py` | **nuevo**: cliente TD1 (status/scan/sync/run), tar determinístico, `HAVE`/`NEED`, reintento por `missing kit`, placeholders, `--collect`, `--stream`; el master entra como nodo en `127.0.0.1` (excluible con `--no-master`) y la ausencia de caché no se cancela porque el master responda |
-| `README.md` | sección *Build farm* reescrita para v3 + fila de `tools/farm.py` en *Layout* |
+| `agent_tools/farm.py` | **nuevo**: cliente TD1 (status/scan/sync/run), tar determinístico, `HAVE`/`NEED`, reintento por `missing kit`, placeholders, `--collect`, `--stream`; el master entra como nodo en `127.0.0.1` (excluible con `--no-master`) y la ausencia de caché no se cancela porque el master responda |
+| `README.md` | sección *Build farm* reescrita para v3 + fila de `agent_tools/farm.py` en *Layout* |
 | `AGENTS.md` | §6 reescrito (granja v3, reglas y criterio de aceptación) |
 | `docs/BOOKLET.md` | esta §15 |
 | `docs/HANDOVER_PROMPT.md` | reescrito para la sesión siguiente (incluye el workflow de granja) |
 
-Sin cambios en `native/` ni en `tools/recomp/`: el port no se tocó en esta
+Sin cambios en `native/` ni en `agent_tools/recomp/`: el port no se tocó en esta
 sesión.
 
 ### 15.7 Bloqueos y próximos pasos
@@ -2771,7 +2752,7 @@ sesión.
    `REPLAY RAND ERROR`, texto largo.
 2. **Granja**: devolver artefactos fuera del stdout (endpoint o socket aparte),
    sumar el tercer slave y —si se quiere independencia del secreto— usar el
-   `serve` HTTP (`tools/farmd.py`) en vez de TD1 directo.
+   `serve` HTTP (`agent_tools/farmd.py`) en vez de TD1 directo.
 3. **Regla nueva**: los objetos de la granja se linkean desde
    `.work/farm-out`, nunca se descomprimen sobre `.work/obj` (un solo escritor
    por árbol).
@@ -2823,7 +2804,7 @@ llega ahí es **3**. El stub escribía 2 → el juego se quedaba en 4; ahora esc
 
 ### 16.4 Arreglo en el cliente de la granja
 
-`tools/farm.py run --quiet --collect` perdía los objetos: el `continue` de
+`agent_tools/farm.py run --quiet --collect` perdía los objetos: el `continue` de
 `--quiet` saltaba antes de `save_bundle`. Ahora `--collect` corre siempre y
 `--quiet` sólo calla la salida. Verificado con el build completo de 105 objetos
 en los 4 nodos.
@@ -2834,7 +2815,7 @@ en los 4 nodos.
 |---|---|
 | `native/avs.c` | `bms_ea3_get_status_wait` real (escribe `*status=3`, `*sub=0`, `OTOMEDIUS_NETDBG`); registrado en `avs_imports` en lugar de `bms_ok` |
 | `native/render.c` | `drawdbg` añade `caller=%08x` |
-| `tools/farm.py` | `--quiet` ya no se come `--collect` |
+| `agent_tools/farm.py` | `--quiet` ya no se come `--collect` |
 | `AGENTS.md` | project rules added: role, method and critical rules; build-farm rule |
 | `README.md`, `docs/HANDOVER_PROMPT.md` | estado: cartel de red resuelto; §3.1 con la tabla |
 
@@ -2842,7 +2823,7 @@ en los 4 nodos.
 
 - El banner desaparece y el attract sigue: dump de frame en el mismo punto
   (`OTOMEDIUS_DUMP_FB`) sin el rojo, y `[0x5de160]` llega a 5 y se queda.
-- `tests/smoke.sh` (4700 presentes, audio dummy): **PASS**, exit 0, `DEMO
+- `tests/verify.sh` (4700 presentes, audio dummy): **PASS**, exit 0, `DEMO
   state=5`, `CGameMan ctor ... mask220=00000000`.
 - Binario enlazado con los cambios en `native/avs.c` y `native/render.c`.
 
@@ -2955,12 +2936,12 @@ failed.
 
 ### 19.4 Verification (local build, GCC 16 + SDL3 3.4.20)
 
-* With `oto.ini` present: `tests/smoke.sh` **PASS** (4700 presents, dummy
+* With `oto.ini` present: `tests/verify.sh` **PASS** (4700 presents, dummy
   audio, exit 0, `DEMO state=5`, `mask220=00000000`).
 * With `oto.ini` removed (the clean-dump case): short run
   (`OTOMEDIUS_QUIT_AT=600`) exits 0, logs the alias line, no `1086`, no
   `no recompiled code`.
-* Full smoke without `oto.ini`: PASS (same checks).
+* Full verify without `oto.ini`: PASS (same checks).
 
 ### 19.5 Files
 
@@ -3001,7 +2982,7 @@ hierarchy for the player's `.x` (the `p02_*` names); every other model returned
 
 ### 20.2 Verified (native GCC 16.2.1, SDL3 3.4.20)
 
-- `tests/smoke.sh` (4700 presents, dummy audio): **PASS**, exit 0,
+- `tests/verify.sh` (4700 presents, dummy audio): **PASS**, exit 0,
   `DEMO state=5`, `mask220=00000000`, no `no recompiled code`.
 - **12 models parsed** in one attract run: the player plus 11 extras
   (2–8 frames, 1–2 meshes, 250–724 vertices each).
@@ -3071,7 +3052,7 @@ Atomic users prepare a toolbox themselves and run the script inside it.
   picked OpenGL as intended.
 - The offscreen driver has no Vulkan; on bare metal the same code requests
   `vulkan` and falls back only if the driver is missing.
-- `tests/smoke.sh` (4700 presents): **PASS**, exit 0, `DEMO state=5`,
+- `tests/verify.sh` (4700 presents): **PASS**, exit 0, `DEMO state=5`,
   `mask220=00000000`, with `platform: opengl renderer (requested opengl, VM)`
   in this Boxes VM.
 
@@ -3079,7 +3060,7 @@ Atomic users prepare a toolbox themselves and run the script inside it.
 
 | File | Change |
 |---|---|
-| `io.github.nicobm.OtomediusRecomp.yml` | removed `--socket=fallback-x11` |
+| `flatpak/io.github.nicobm.OtomediusRecomp.yml` | removed `--socket=fallback-x11` |
 | `flatpak/otomedius-recomp-launch` | `SDL_VIDEODRIVER=wayland` |
 | `native/platform_sdl.c` | VM detection + Vulkan/OpenGL selection + fallback |
 | `build-game-flatpak.sh` | removed Toolbx automation and host installs |
@@ -3118,7 +3099,7 @@ source on older releases.
   generated files compiled, `out/otomedius-recomp` (12 MB) linked, `rc=0`.
 - The linked binary boots offscreen for 120 presents (exit 0) and reports
   `platform: opengl renderer (requested opengl, VM)`.
-- The same sources passed the full 4700-present smoke in §21; the Flatpak
+- The same sources passed the full 4700-present verify in §21; the Flatpak
   build itself was not run this session because it is optional and much slower
   than the native loop.
 
@@ -3138,7 +3119,7 @@ source on older releases.
 
 ### 23.1 Fast state gate
 
-The full smoke renders 4700 presents in software at 1280x1024 and takes 3-4
+The full verify renders 4700 presents in software at 1280x1024 and takes 3-4
 minutes on this Boxes VM. Two switches make intermediate checks cheap:
 
 - `OTOMEDIUS_NORENDER=1` skips the rasteriser, the clear and the presentation;
@@ -3150,7 +3131,7 @@ minutes on this Boxes VM. Two switches make intermediate checks cheap:
   stopping by game state fixes that.
 
 Measured here: 4150 presents in **40 s** and 9000 presents in **72 s**, against
-~3-4 min for the rendered smoke. The ~60 s intro movie is wall-clock and still
+~3-4 min for the rendered verify. The ~60 s intro movie is wall-clock and still
 runs. `OTOMEDIUS_NOMOVIE=1` is **not** a shortcut: `AddSourceFilter` fails and
 the game raises an unhandled exception at `0x417584`, so the boot dies.
 
@@ -3214,7 +3195,7 @@ removed to keep the machine clean).
 
 ### 23.5 Verified
 
-- Full rendered smoke (4700 presents): **PASS**, exit 0, `DEMO state=5`,
+- Full rendered verify (4700 presents): **PASS**, exit 0, `DEMO state=5`,
   `mask220=00000000`, no `no recompiled code`.
 - No-render gates: 4150 presents in 40 s and 9000 in 72 s, exit 0.
 
@@ -3235,7 +3216,7 @@ removed to keep the machine clean).
 
 ### 24.1 Static pass (REA + the recompiled code)
 
-The xrefs answered it without more smokes:
+The xrefs answered it without more verifys:
 
 - `0x415CE0` (node-array builder) is called from `0x414BB8`/`0x414CCF` in the
   `.x` loader with `ebx` = node count.
@@ -3272,7 +3253,7 @@ is the intended behaviour for an unsupported file.
 
 The fix is behind `OTOMEDIUS_EMPTY_ROOT=1` for now: enabling it removes the
 heap corruption but exposes a hang in the attract transition (below), so the
-default keeps the old path and the smoke gate green.
+default keeps the old path and the verification gate green.
 
 The defensive pieces from §23 are kept: the `FreeLocal` header guard (skips a
 block whose header fails the same alignment check FreeLocal uses) and the
@@ -3284,15 +3265,15 @@ BOOTDBG `BAD FreeLocal`/last-free diagnostics.
   `DEMO state=5`): **0 FreeLocal errors, 0 MallocLocal errors, mask220 only
   `00000000`** (it used to reach `0xFFFFFFFF`), and the attract state machine
   cycles (`5 -> 0 -> 1 -> 2 -> 3 -> 4 -> 5`).
-- Full rendered smoke with the flag: hangs around present 4200 in the scene
+- Full rendered verify with the flag: hangs around present 4200 in the scene
   managers (`0x47xxxx` dispatch loop), so the flag stays opt-in.
-- Full rendered smoke with the default: **PASS** (old path; state 5 reached,
+- Full rendered verify with the default: **PASS** (old path; state 5 reached,
   the heap teardown errors remain).
 
 ### 24.5 New blocker: the next scene's pak load
 
 With the heap healthy the attract transition no longer gets suspended: the
-rendered smoke (no input) spins in the scene managers around `0x47xxxx` and
+rendered verify (no input) spins in the scene managers around `0x47xxxx` and
 never reaches present 4700. With `AUTOCOIN/AUTOSTART` the cycle completes and
 the next scene load logs:
 
@@ -3321,7 +3302,7 @@ models/empty roots, possibly the updated dump's pak layout.
 
 ### 25.1 The 2314 was a heap-arena limit
 
-With `OTOMEDIUS_EMPTY_ROOT=1` the heap errors disappear, but the rendered smoke
+With `OTOMEDIUS_EMPTY_ROOT=1` the heap errors disappear, but the rendered verify
 spins at ~4200. With `AUTOCOIN/AUTOSTART` the attract cycles and the next load
 logged:
 
@@ -3355,7 +3336,7 @@ prints the size and block name (`kernel32`/`BOOTDBG`).
 
 ### 25.3 The transition slowdown is rasteriser-bound
 
-The rendered smoke with `OTOMEDIUS_EMPTY_ROOT=1` still stops at present 4200
+The rendered verify with `OTOMEDIUS_EMPTY_ROOT=1` still stops at present 4200
 with `DEMO state=5` and no error message; the 900 s timeout dump shows the
 normal manager chain (`FUN_00475EC0` at `0x475EC0`, `FUN_00477EA0` at
 `0x477EA0`, `FUN_00474C60`, `FUN_00464E80`). It is **not** a deadlock and not a
@@ -3371,10 +3352,10 @@ long run. The next step is to catch that draw with
 or add a flat/fullscreen fast path.
 
 The default path (empty root off) still has the heap teardown errors that
-suspend the managers, and it keeps the smoke green:
+suspend the managers, and it keeps the verify green:
 
-- full rendered smoke, default: **PASS**.
-- full rendered smoke, `OTOMEDIUS_EMPTY_ROOT=1`: hangs at 4200 (documented).
+- full rendered verify, default: **PASS**.
+- full rendered verify, `OTOMEDIUS_EMPTY_ROOT=1`: hangs at 4200 (documented).
 
 Next session: walk the `0x475EC0`/`0x477EA0` loop (what it waits for: a job
 list entry, a manager flag or an async load) and only then turn the empty-root
@@ -3560,7 +3541,7 @@ game, no render) fails before the fix and passes after it.  `native/x86rt.c`
 changed, so `rc_*.c` do **not** need regenerating (only `x86rt.h` would force
 that); recompile `x86rt.o` and relink.
 
-**Pending:** the fast state gate and the closing 4700-present smoke on an idle
+**Pending:** the fast state gate and the closing 4700-present verify on an idle
 machine, since this changes x87 math the game executes 99 times.
 
 ---
@@ -3694,26 +3675,26 @@ Freedesktop SDK.
 | `build-game-native.sh` (host `cc`, dependency report, sudo installs) | **removed** |
 | `build-game-flatpak.sh` (POSIX sh) | `build.py` |
 | launcher scripts | Rust `src/sandbox.rs` + manifest env |
-| `tests/smoke.sh` | `tests/smoke.py` |
-| manifest `build-commands` (`mkdir`/`install -D`/`cp -a`, `find ... \| xargs ... sh -c`, `$(cat ...)`) | `python3 tools/build_game.py` + `python3 tools/install_app.py` |
+| shell script (historical) | `agent_tools/verify_binary.py` |
+| manifest `build-commands` (`mkdir`/`install -D`/`cp -a`, `find ... \| xargs ... sh -c`, `$(cat ...)`) | `python3 agent_tools/build_game.py` + `python3 agent_tools/install_app.py` |
 
 * `build.py` is the host entry point: dump search and SHA-256 check
-  through `tools/find_game.py`, runtime + SDK 26.08, capstone wheel
+  through `agent_tools/find_game.py`, runtime + SDK 26.08, capstone wheel
   downloaded with `urllib` (no `curl`/`wget`), `flatpak-builder`, then install
   through the local `otomedius-local` remote. `--deps` reports only `flatpak`,
   `flatpak-builder` and `python3`; the host `ffmpeg` prompt is gone because the
   intro is decoded by the runtime's `codecs-extra` extension.
-* `tools/build_game.py` runs inside the sandbox: `recomp.py`, one `cc` per
+* `agent_tools/build_game.py` runs inside the sandbox: `recomp.py`, one `cc` per
   file in a thread pool, link. It never searches for the dump, prompts or
   installs packages.
-* `tools/install_app.py` stages `/app` (binary, launcher, game data,
-  desktop/icon/metainfo, `VERSION`, `exe.sha256`), replacing `mkdir -p`,
+* `agent_tools/install_app.py` stages `/app` (binary, launcher, game data,
+  desktop/icon/metainfo, `exe.sha256`), replacing `mkdir -p`,
   `install -D` and `cp -a`.
 * There is no launcher. `SDL_VIDEODRIVER` defaults to `wayland` with
   `setdefault`, so `flatpak run --env=SDL_VIDEODRIVER=offscreen` still works
   for headless runs. The app command and the desktop `Exec` are now
   the manifest.
-* `tests/smoke.py` drives the **installed** app: `flatpak run` with
+* `tests/verify_binary.py` drives the **installed** app: `flatpak run` with
   `--die-with-parent` and `--env=...`, the same checks and PASS/FAIL text as
   the old shell script, and a timeout mapped to exit code 124.
 * `native/font.c` (`fc-match`) and `native/movie.c` (`ffmpeg -decoders`) used
@@ -3730,14 +3711,14 @@ python3 build.py            # rc 0
   native/ 21 files + generated rc_*.c compiled, linked
   installed app/io.github.nicobm.OtomediusRecomp/x86_64/master (20.1 MB)
 
-python3 tests/smoke.py              # 4700 presents, dummy audio, offscreen
-  smoke: PASS (state 5 reached, clean exit)
+python3 tests/verify_binary.py              # 4700 presents, dummy audio, offscreen
+  verify-binary: PASS (state 5 reached, clean exit)
   DEMO state=5, CGameMan ctor ... mask220=00000000
 ```
 
-The last two edits (the `popen` removal and `tools/install_app.py` with the
+The last two edits (the `popen` removal and `agent_tools/install_app.py` with the
 new `build-commands`) were compile-checked only: the full rebuild after them
-was stopped on request, so re-run `build.py` and the full smoke before
+was stopped on request, so re-run `build.py` and the full verify before
 treating them as gated.
 
 ### 30.3 Leftovers
@@ -3746,7 +3727,7 @@ No `.sh` file remains in the tree and no build command is shell. Moving
 `SDL_VIDEODRIVER`/`OTOMEDIUS_*` into the sandbox is done with
 `flatpak run --env`. `flatpak-builder` still evaluates each `build-commands`
 entry with `sh -c` internally, but every entry is now a plain
-`python3 tools/....py`.
+`python3 agent_tools/....py`.
 
 ---
 
@@ -3756,26 +3737,26 @@ entry with `sh -c` internally, but every entry is now a plain
 
 The Flatpak is the release artifact, but testing only the **installed** app
 made the loop expensive: every hypothesis needed a `flatpak-builder` run and a
-reinstall before `tests/smoke.py` could say anything. The user asked for a
+reinstall before `tests/verify_binary.py` could say anything. The user asked for a
 Python way to test the game outside the sandbox.
 
 ### 31.2 What
 
-* `tools/build_game.py` now takes `--game/--gen/--obj/--bin`; the defaults are
+* `agent_tools/build_game.py` now takes `--game/--gen/--obj/--bin`; the defaults are
   the sandbox layout, so the manifest still runs it without arguments. It wipes
   the generated directory before regenerating, so a stale `rc_*.c` from a
   different chunk count cannot be linked.
 * `tests/build_local.py` (new, **test helper only**) resolves the dump
-  (`out/game`, a path argument or `tools/find_game.py` + extraction), checks the
+  (`out/game`, a path argument or `agent_tools/find_game.py` + extraction), checks the
   host test toolchain (`cc`, pkg-config, SDL3/FreeType headers, capstone) and
   builds `out/dev/otomedius-recomp` through the same builder.
-* `tests/smoke.py` has two targets with the same checks and messages: the
+* `tests/verify_binary.py` has two targets with the same checks and messages: the
   installed Flatpak by default, and a local binary when `OTOMEDIUS_BIN` and
   `OTOMEDIUS_DIR` are set. A local run sets `SDL_AUDIODRIVER`/`SDL_VIDEODRIVER`
   in the environment; the Flatpak run passes them with `flatpak run --env`.
   The other `OTOMEDIUS_*` switches are forwarded too, so the cheap no-render
   gate is one command (`OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5
-  OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tests/smoke.py`); the frame cap is not
+  OTOMEDIUS_QUIT_STATE_HOLD=100 python3 tests/verify_binary.py`); the frame cap is not
   set when the run stops by game state.
 * The release build is unchanged: `python3 build.py`. `out/dev/` is
   inside the ignored `out/`.
@@ -3788,11 +3769,11 @@ python3 tests/build_local.py        # rc 0, 1m43s, 12 cores
   [recomp] 5022 functions, 42 C files
   native/ 21 files + generated rc_*.c compiled, linked out/dev/otomedius-recomp
 
-OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game python3 tests/smoke.py
-  smoke: PASS (state 5 reached, clean exit), local binary, 4700 presents
+OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game python3 tests/verify_binary.py
+  verify-binary: PASS (state 5 reached, clean exit), local binary, 4700 presents
 
-python3 tests/smoke.py             # installed Flatpak, same run
-  smoke: PASS (state 5 reached, clean exit), DEMO state=5, mask220=00000000
+python3 tests/verify_binary.py             # installed Flatpak, same run
+  verify-binary: PASS (state 5 reached, clean exit), DEMO state=5, mask220=00000000
 ```
 
 Both targets reach `DEMO state=5` with a clean exit; the local binary and the
@@ -3814,27 +3795,27 @@ leaves the Flatpak as an optional packaging check.
 
 The Flatpak exists for a user who wants to play: `python3 build.py`
 packages the app and installs it. It is **not** the development or test loop.
-Iteration and the smoke gate run a local binary built with the host toolchain.
+Iteration and the verification gate run a local binary built with the host toolchain.
 
 ### 32.2 What changed
 
-* `tests/smoke.py` now defaults to the local build
+* `tests/verify_binary.py` now defaults to the local build
   (`out/dev/otomedius-recomp` + `out/game`, both produced by
   `tests/build_local.py`). The installed app is tested only on purpose, with
-  `OTOMEDIUS_SMOKE_TARGET=flatpak`.
-* The smoke forwards the caller's `OTOMEDIUS_*` switches (environment for the
+  `OTOMEDIUS_VERIFY_TARGET=flatpak`.
+* The verify forwards the caller's `OTOMEDIUS_*` switches (environment for the
   local target, `flatpak run --env` for the Flatpak), and a run stopped by
   `OTOMEDIUS_QUIT_STATE` no longer gets a frame cap. The cheap gate is:
 
   ```sh
   OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
-    python3 tests/smoke.py
+    python3 tests/verify_binary.py
   ```
 
 * README, AGENTS.md and the handover were
-  reoriented: local build + smoke for development, `build.py` for
+  reoriented: local build + verify for development, `build.py` for
   players (and only when validating a package). §31.4's "the closing gate is
-  the installed Flatpak" is superseded: the gate is the local smoke; the
+  the installed Flatpak" is superseded: the gate is the local verify; the
   packaged app is an optional packaging check.
 * §30/§31 already document the Python-only tooling and the local build; nothing
   in the tree is shell.
@@ -3843,12 +3824,12 @@ Iteration and the smoke gate run a local binary built with the host toolchain.
 
 ```
 python3 tests/build_local.py     # rc 0, 5022 functions, 42 C files, linked
-python3 tests/smoke.py           # local binary: PASS 4700 presents
+python3 tests/verify_binary.py           # local binary: PASS 4700 presents
   DEMO state=5, CGameMan ctor ... mask220=00000000
 
 OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
-  OTOMEDIUS_SMOKE_TIMEOUT=240 python3 tests/smoke.py
-  smoke: PASS (state 5 reached, clean exit), 1m05, no rasterisation
+  OTOMEDIUS_VERIFY_TIMEOUT=240 python3 tests/verify_binary.py
+  verify-binary: PASS (state 5 reached, clean exit), 1m05, no rasterisation
 ```
 
 The packaged app (built before this decision) also ran the gate; from now on it
@@ -3883,9 +3864,9 @@ success epilogue; the `esp` cleanup then tripped the canary.
 
 ### 33.3 Fix
 
-`tools/recomp/xdis.py` now remembers which seeds come from data words (weak)
+`agent_tools/recomp/xdis.py` now remembers which seeds come from data words (weak)
 and, after discovery, reports the weak entries that sit **inside another
-function's instruction** (`overlapping_weak`). `tools/recomp/recomp.py` re-runs
+function's instruction** (`overlapping_weak`). `agent_tools/recomp/recomp.py` re-runs
 discovery without them (up to six passes) and prints `dropped N mid-instruction
 data pointer(s)`; a direct call clears the weak mark, so a real function is
 never dropped by this rule.
@@ -3908,8 +3889,8 @@ OTOMEDIUS_NOMOVIE=1 OTOMEDIUS_QUIT_AT=600   # local build, offscreen/dummy
   rc 0, no "unhandled exception", boot continues
 
 OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
-  python3 tests/smoke.py
-  smoke: PASS (state 5 reached, clean exit), 1m03
+  python3 tests/verify_binary.py
+  verify-binary: PASS (state 5 reached, clean exit), 1m03
 ```
 
 ### 33.5 Follow-up

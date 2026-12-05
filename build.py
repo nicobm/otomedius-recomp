@@ -15,7 +15,7 @@ inside a toolbox/container you prepared yourself.
 
 With no path it searches the XDG Downloads and Documents folders.  The dump
 may be a .zip, .rar, .7z or an extracted folder: the script looks inside it
-for otomedius.exe, checks its SHA-256 against tools/exe.sha256 and writes a
+for otomedius.exe, checks its SHA-256 against agent_tools/exe.sha256 and writes a
 normalized game.zip for the manifest.  A path with spaces may be passed
 unquoted: the words are joined again.
 
@@ -25,8 +25,8 @@ not needed to play, so it is not installed by default.
 
 The manifest uses this directory as its source tree and a generic game.zip
 for the game data: the repository never hardcodes the name of a particular
-dump, and no source snapshot is needed.  tools/find_game.py does the
-searching, hash check and zip normalization.  tools/build_game.py does the
+dump, and no source snapshot is needed.  agent_tools/find_game.py does the
+searching, hash check and zip normalization.  agent_tools/build_game.py does the
 translation and the compile/link inside the sandbox.  The Freedesktop Platform
 and SDK 26.08 are installed automatically if they are missing, and the Python
 build dependency is downloaded into flatpak/wheels/ on the first run; the
@@ -52,7 +52,7 @@ ROOT = Path(__file__).resolve().parent
 APP_ID = "io.github.nicobm.OtomediusRecomp"
 DEBUG_ID = APP_ID + ".Debug"
 LOCAL_REMOTE = "otomedius-local"
-MANIFEST = APP_ID + ".yml"
+MANIFEST = "flatpak/" + APP_ID + ".yml"
 RUNTIME_REF = "org.freedesktop.Platform//26.08"
 SDK_REF = "org.freedesktop.Sdk//26.08"
 RUST_SDK_REF = "org.freedesktop.Sdk.Extension.rust-stable//26.08"
@@ -335,9 +335,9 @@ def stale_origins():
 def game_zip(dump):
     command = [
         sys.executable,
-        str(ROOT / "tools" / "find_game.py"),
+        str(ROOT / "agent_tools" / "find_game.py"),
         "--sha256-file",
-        str(ROOT / "tools" / "exe.sha256"),
+        str(ROOT / "agent_tools" / "exe.sha256"),
         "--output",
         str(ROOT / "game.zip"),
     ]

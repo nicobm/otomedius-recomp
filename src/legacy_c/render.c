@@ -90,7 +90,7 @@ static unsigned g_last_model_draws;
 
 /* OTOMEDIUS_NORENDER=1: run the game and its draw submission without touching
  * the software framebuffer or presenting.  It is for fast logic/state tests;
- * pixels stay empty, so the closing smoke keeps rendering. */
+ * pixels stay empty, so the closing verification keeps rendering. */
 static int norender(void)
 {
     static int v = -1;
@@ -1519,7 +1519,7 @@ static void movie_draw_tick(void)
     }
 }
 
-/* Renderer smoke test for the XYZ pipeline: OTOMEDIUS_TEST_3D=1 draws a
+/* Renderer check for the XYZ pipeline: OTOMEDIUS_TEST_3D=1 draws a
  * rotating cube with FVF XYZ|DIFFUSE through the same transform/raster path
  * the game's 3D draws use.  It proves W*V*P, /w, viewport and the z-buffer
  * without waiting for the .x model loader. */
@@ -1641,7 +1641,7 @@ void render_present(void)
     movie_manager_tick();
     dshow_movie_tick();
     konami_logo_tick();
-    /* Renderer smoke test: OTOMEDIUS_TEST_QUAD=1 draws a full-screen quad with
+    /* Renderer check: OTOMEDIUS_TEST_QUAD=1 draws a full-screen quad with
      * the currently bound texture, through the same software path the game
      * uses.  It proves texture decode + raster + blend work without waiting for
      * the game to submit something visible. */

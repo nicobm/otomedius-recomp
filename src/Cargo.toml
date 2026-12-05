@@ -6,7 +6,7 @@ description = "Rust translation of the Otomedius game, runtime and system layer"
 
 [lib]
 name = "otomedius_rust"
-path = "src/lib.rs"
+path = "lib.rs"
 crate-type = ["staticlib"]
 
 [profile.release]

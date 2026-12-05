@@ -10,17 +10,17 @@ emits and type-checks every generated function; see
 [`docs/RUST_MIGRATION.md`](RUST_MIGRATION.md). No Wine, no emulator, no JIT,
 no interpreter, no TeknoParrot.
 
-Development builds are **local** (`python3 tools/build_local.py`, host
+Development builds are **local** (`python3 agent_tools/build_local.py`, host
 toolchain); the **Flatpak** (`python3 build.py`) is the packaged build
 for people who just want to play. See [Testing](#testing-headless-silent).
 
-A build-time memory guard (`tools/memguard.py`) watches RAM and `/dev/shm`:
+A build-time memory guard (`agent_tools/memguard.py`) watches RAM and `/dev/shm`:
 it warns (plus a GNOME notification) at 20% free and aborts at 5%, and it also
 warns on any new swap and aborts above 128 MB. An agent seeing
 `MEMGUARD: ABORT` must stop immediately.
 
 Local builds stage the dump and all extracted game files in RAM:
-`/dev/shm/otomedius-recomp`, exposed to the smoke test as the `out/game`
+`/dev/shm/otomedius-recomp`, exposed to the verification test as the `out/game`
 symlink. Only a full `/dev/shm` falls back to disk. Override with
 `OTOMEDIUS_STAGE=<path>` or `OTOMEDIUS_STAGE=0` when explicitly requested.
 
@@ -34,19 +34,19 @@ sudo dnf install -y gcc pkgconf-pkg-config SDL3-devel freetype-devel python3-cap
 fallback at `/usr/lib/sdk/rust-stable/bin`.
 
 Repository layout: all program code is Rust under root-level `src/`; Python is
-limited to `tools/` and `build.py`; `flatpak/` holds packaging;
+limited to `agent_tools/` and `build.py`; `flatpak/` holds packaging;
 **all Markdown documentation lives in root-level `docs/`**, including
 `docs/AGENTS.md`, `docs/BOOKLET.md` and this file.
 
 > **Direction: the recompilation will be 100 % Rust and memory-safe.** The
 > final tree contains **no C source**: game, runtime and system layer are Rust;
 > Python is only for the recompiler/build tooling and the test scripts. The
-> current translation is C (`rc_*.c` plus `tools/legacy_c/*.c`) while it is replaced
+> current translation is C (`rc_*.c` plus `src/legacy_c/*.c`) while it is replaced
 > module by module. All Rust code goes into the root-level `src/`, declared by
-> the root `Cargo.toml` as a `staticlib` crate with
+> `src/Cargo.toml` as a `staticlib` crate with
 > `extern "C"` entry points while C callers remain, safe Rust by default, and
 > `unsafe` confined to a thin, documented compatibility layer. Every step must
-> leave `tools/smoke.py` green, and **the ported C file is deleted** once its
+> leave `agent_tools/verify_binary.py` green, and **the ported C file is deleted** once its
 > Rust replacement passes. The Flatpak SDK provides Rust at
 > `/usr/lib/sdk/rust-stable/bin` when the host has no `rustc`. The step-by-step
 > plan is in [`docs/RUST_MIGRATION.md`](RUST_MIGRATION.md).
@@ -76,8 +76,6 @@ What "static" means here, precisely:
 > with, endorsed by or supported by Konami. Do not open issues asking where to
 > find the game.
 
-Version: see [`VERSION`](../VERSION).
-
 ## Working on this repo
 
 The rules live in [`docs/AGENTS.md`](AGENTS.md), the cumulative engineering log
@@ -106,15 +104,17 @@ Rust migration (in progress; target 100 % of the translation and the system
 layer, memory-safe):
 
 ```
-rust migration [███████████████████░]  97%*   generated functions, entry point and all small native modules ported
+rust migration [███████████████████░]  99%*   generated functions, entry point, fonts, .x parser and native modules ported
 ```
-The generated game code itself is 100% Rust and the smoke gate passes with it;
-the remaining 3% is the large native modules (`render.c`, `d3d9*.c`,
-`win32_kernel32.c`, `x86rt.c`, ...).
+The generated game code itself is 100% Rust and the verification gate passes with it;
+the remaining 1% is the large native modules (`render.c`, `d3d9*.c`,
+`win32_kernel32.c`, `platform_sdl.c`, `x86rt.c`, ...). `d3d9_objects.c` has a WIP Rust draft
+behind the disabled `d3d9-objects` Cargo feature (`OTOMEDIUS_D3D9_OBJECTS=1`);
+do not enable it until the verification gate passes.
 *Tracked by module, not by instruction count: a module counts when its C file is
-gone and the smoke gate still passes. The 4 884 generated `fn_*` and their
-73 756-entry table already compile as Rust (`tools/recomp.py --lang rust`);
-the missing 40 % is the runtime and the remaining `tools/legacy_c/*.c` modules.
+gone and the verification gate still passes. The 4 884 generated `fn_*` and their
+73 756-entry table already compile as Rust (`agent_tools/recomp.py --lang rust`);
+the remaining work is the runtime and the other `src/legacy_c/*.c` modules.
 
 Runtime (estimate: 16 of 22 checklist items):
 
@@ -172,7 +172,7 @@ sandbox build tree: 1 291 777 / 1 357 495 bytes); everything else is a
 hand-maintained checklist. A milestone can move inside without changing the
 count: the `count=0` heap overflow and `Title.bin` are fixed, but "Start
 gameplay" stays unchecked until the 4200 transition loop is solved. A local
-build (`tools/build_local.py`) takes about a minute; the Flatpak packages the
+build (`agent_tools/build_local.py`) takes about a minute; the Flatpak packages the
 same tree inside the SDK. The remaining ~4 % of translation is mostly unhandled
 mnemonics in CRT/debug code, so the remaining work is runtime/HLE, not more
 decoding.
@@ -192,8 +192,8 @@ decoding.
 | `d3d9`/`d3dx9` objects, math, DDS textures | interfaces verified against `d3d9.h`; textures decode by pixel format (DXT1/3/5, RGB24, R5G6B5, A1R5G5B5, A4R4G4B4) and upload works; `ID3DXEffect` is a working stub (packages that compile HLSL effects now finish loading) |
 | `dsound` (device, buffers, lock/play) | working; voices are mixed to SDL3 (volume/pan/rate/loop) |
 | `dshow` (opening movie: graph, filter, pin) | interfaces working; the WMV3 intro is decoded with the runtime's ffmpeg and uploaded into the game's own video texture |
-| Fonts / text | working: `GGO_GRAY8_BITMAP`/`GGO_BITMAP` implemented; `AddFontMemResourceEx` registers the game's own fonts (DFGothic/DFMincho/DFPOP…) and `SysFont.dds`/`gradius_font.dds` load through a real `D3DXCreateTextureFromFileExA` |
-| Renderer (2D, sprites, playfield) | 2D path working (signed-area fix in `draw_tri`); the game runs its main loop, creates a 1280×1024 device and draws every frame (`BeginScene`/`EndScene`/`Present`); the attract HUD is visible; the 3D XYZ pipeline (`W*V*P`, `/w`, viewport, z-buffer, perspective-correct UVs, `DrawPrimitive`/`DrawIndexedPrimitive`) works; the **real `.x` parser** (`tools/legacy_c/xmodel.c`) builds the player's 58-frame hierarchy and the renderer draws all six textured meshes (7 998 faces) with the scene's own camera and light. DXT1/3/5 colour-block interpolation was fixed (per-channel, no more colour speckles) |
+| Fonts / text | working: `GGO_GRAY8_BITMAP`/`GGO_BITMAP` implemented; the backend is now Rust (`src/font.rs`); `AddFontMemResourceEx` registers the game's own fonts (DFGothic/DFMincho/DFPOP…) and `SysFont.dds`/`gradius_font.dds` load through a real `D3DXCreateTextureFromFileExA` |
+| Renderer (2D, sprites, playfield) | 2D path working (signed-area fix in `draw_tri`); the game runs its main loop, creates a 1280×1024 device and draws every frame (`BeginScene`/`EndScene`/`Present`); the attract HUD is visible; the 3D XYZ pipeline (`W*V*P`, `/w`, viewport, z-buffer, perspective-correct UVs, `DrawPrimitive`/`DrawIndexedPrimitive`) works; the **real `.x` parser** (`src/xmodel.rs`) builds the player's 58-frame hierarchy and the renderer draws all six textured meshes (7 998 faces) with the scene's own camera and light. DXT1/3/5 colour-block interpolation was fixed (per-channel, no more colour speckles) |
 | Audio | `dsound` voices are mixed to SDL3 (volume/pan/rate/loop); the intro movie track (WMAv2) plays cleanly through the same stream |
 
 Today the recompiled game boots completely: the MSVC CRT runs, the window is
@@ -310,7 +310,7 @@ To **play** (packaged build):
 To **develop and test** (local build):
 
 - `cc`, `pkg-config`, the SDL3 and FreeType development files and the capstone
-  Python module. `python3 tools/build_local.py` prints the package command for
+  Python module. `python3 agent_tools/build_local.py` prints the package command for
   your distribution when something is missing.
 - The same dump; the local build finds it or extracts it to `out/game`.
 
@@ -358,7 +358,7 @@ flatpak install -y --system flathub \
 
 With no argument the script searches the XDG Downloads and Documents folders
 for a dump, checks `otomedius.exe` against
-[`tools/exe.sha256`](../tools/exe.sha256) and writes the normalized `game.zip`
+[`agent_tools/exe.sha256`](../agent_tools/exe.sha256) and writes the normalized `game.zip`
 the manifest expects. You can also pass the dump explicitly (archive or
 extracted folder); spaces are fine without quotes because the script joins the
 words again, but quote shell metacharacters such as the parentheses and
@@ -385,7 +385,7 @@ The game binary copies the data to its writable directory on first start via
 To validate the packaged artifact instead of the local binary:
 
 ```sh
-OTOMEDIUS_SMOKE_TARGET=flatpak python3 tools/smoke.py
+OTOMEDIUS_VERIFY_TARGET=flatpak python3 agent_tools/verify_binary.py
 ```
 
 If an older install left `flatpak update` complaining about an
@@ -403,13 +403,13 @@ rm -rf ~/.var/app/io.github.nicobm.OtomediusRecomp repo/
 The development loop builds and tests **locally**, with the host toolchain:
 
 ```sh
-python3 tools/build_local.py     # compile -> out/dev/otomedius-recomp
-python3 tools/smoke.py           # run that binary with the dump in out/game
+python3 agent_tools/build_local.py     # compile -> out/dev/otomedius-recomp
+python3 agent_tools/verify_binary.py           # run that binary with the dump in out/game
 ```
 
-`tools/build_local.py` finds or extracts the dump (same `tools/find_game.py`
+`agent_tools/build_local.py` finds or extracts the dump (same `agent_tools/find_game.py`
 path as the Flatpak), checks `cc`/pkg-config/SDL3/FreeType/capstone and builds
-`out/dev/`. [`tools/smoke.py`](../tools/smoke.py) boots the local binary with the
+`out/dev/`. [`agent_tools/verify_binary.py`](../agent_tools/verify_binary.py) boots the local binary with the
 software renderer and SDL's **dummy audio driver**, stops after a fixed number
 of presents and checks: clean exit, no dispatch outside the recompiled code,
 `CDemoPlayMan` reaching state 5, `CGameMan` leaving `mask220 = 0`, and the
@@ -418,10 +418,10 @@ native-thunk table not being exhausted.
 The same test can check the packaged app (only when validating the Flatpak):
 
 ```sh
-OTOMEDIUS_SMOKE_TARGET=flatpak python3 tools/smoke.py
+OTOMEDIUS_VERIFY_TARGET=flatpak python3 agent_tools/verify_binary.py
 ```
 
-`OTOMEDIUS_SMOKE_LOG` moves the log, `OTOMEDIUS_SMOKE_FRAMES` shortens the run,
+`OTOMEDIUS_VERIFY_LOG` moves the log, `OTOMEDIUS_VERIFY_FRAMES` shortens the run,
 `OTOMEDIUS_BIN`/`OTOMEDIUS_DIR` point at another local binary/dump, and
 `OTOMEDIUS_FLATPAK_APP` selects another app id for the Flatpak target.
 `OTOMEDIUS_*` variables are forwarded (environment locally, `flatpak run --env`
@@ -429,7 +429,7 @@ for the Flatpak), so the cheap no-render state gate is one command:
 
 ```sh
 OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
-  python3 tools/smoke.py
+  python3 agent_tools/verify_binary.py
 ```
 
 The script always sets `SDL_AUDIODRIVER=dummy`, so tests are quiet (including
@@ -472,7 +472,7 @@ AZERTY, QWERTZ and other layouts.
  otomedius.exe ──tools.py──▶ out/gen/rc_*.c   (one C function
        │                                        │                 per x86 function)
        │                                        │
-       └── tools/legacy_c/ (kernel32, user32, d3d9, d3dx9, AVS) ──cc in the SDK──▶ out/otomedius-recomp
+       └── src/legacy_c/ (kernel32, d3d9, d3dx9, AVS, renderer, SDL) ──cc──▶ out/otomedius-recomp
                 SDL3 presentation: Vulkan on bare metal, OpenGL/virgl in a Boxes VM
                  └─ build.py ──▶ installed Flatpak (sandbox)
 ```
@@ -496,18 +496,21 @@ AZERTY, QWERTZ and other layouts.
 
 | Path | Content |
 |---|---|
-| `tools/` | PE reader, x86 discovery/decoder, C emitter, driver |
-| `tools/legacy_c/` | native Linux system layer (runtime, Win32, Konami AVS, D3D9) |
-| `tools/exe.sha256` | hash of the executable the port is validated against |
+| `src/` | all Rust game/runtime modules (`lib.rs`, `abi.rs`, `exports.rs`, …) |
+| `src/Cargo.toml` | Rust `staticlib` manifest, linked by `build_game.py` |
+| `src/legacy_c/` | C sources not yet ported (runtime, Win32, Konami AVS, D3D9) |
+| `agent_tools/` | internal agent tooling: PE reader, x86 discovery/decoder, C/Rust emitters, driver |
+| `agent_tools/exe.sha256` | hash of the executable the port is validated against |
 | `build.py` | packaging for players: dump check, runtime/SDK, capstone wheel, `flatpak-builder`, install |
-| `tools/build_game.py`, `tools/install_app.py` | sandbox build (recompile, compile, link) and `/app` staging, all Python |
-| `flatpak/`, `*.yml` | manifest (points straight at the game binary), desktop/metainfo/icon |
-| `tools/` | local test build (`build_local.py`), headless backend and the smoke test |
+| `agent_tools/build_game.py`, `agent_tools/install_app.py` | sandbox build (recompile, compile, link) and `/app` staging, all Python |
+| `flatpak/` | Flatpak manifest (`io.github.nicobm.OtomediusRecomp.yml`), desktop/metainfo/icon |
+| `agent_tools/build_local.py`, `agent_tools/verify_binary.py` | local test build and the verification gate |
+| `LICENSE.md` | MIT license |
 
 ## Environment variables
 
 The game runs inside the Flatpak sandbox: pass the variables through
-`flatpak run --env=NAME=value io.github.nicobm.OtomediusRecomp` (the smoke
+`flatpak run --env=NAME=value io.github.nicobm.OtomediusRecomp` (the verify
 test does exactly that).
 
 | Variable | Effect |
@@ -574,7 +577,7 @@ test does exactly that).
 
 ## License
 
-MIT for the code in this repository (see [`LICENSE`](../LICENSE), © 2026 nicobm).
+MIT for the code in this repository (see [`LICENSE.md`](../LICENSE.md), © 2026 nicobm).
 The game itself is not covered and not distributed.
 
 ## How this port is being written
@@ -585,7 +588,7 @@ this repository are being developed with several LLMs.
 Everything runs against a local dump of the arcade build: the agent reads the
 verified recompiled C and its Rust translation in `src/`, instruments the
 emulated Win32/D3D9 layer, and iterates with the local test build
-(`tools/build_local.py` + `tools/smoke.py`); the Flatpak is
+(`agent_tools/build_local.py` + `agent_tools/verify_binary.py`); the Flatpak is
 only the packaged build for players. If you want to attempt the
 same kind of port (Konami PC arcade titles share the `libacio`/`libbms`/
 `libtouchpanel` stack, Direct3D 9 and a statically linked MSVC 2005 runtime),

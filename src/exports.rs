@@ -4,13 +4,14 @@
 //! from the safe modules so those modules can declare `#![forbid(unsafe_code)]`.
 //! `#[unsafe(no_mangle)]` is the Rust 2024 spelling, accepted by current rustc
 //! in edition 2021 as well; it exports the exact symbol names the remaining C
-//! callers (`tools/legacy_c/avs.c`, `tools/legacy_c/patches.c`) expect.
+//! callers (`src/legacy_c/avs.c`, `src/legacy_c/patches.c`) expect.
 
 use crate::abi;
 use crate::abi::ImportDef;
 use crate::avs;
 use crate::card;
 use crate::config;
+use crate::font;
 #[cfg(feature = "d3d9-objects")]
 use crate::d3d9_objects;
 use crate::dshow;
@@ -23,6 +24,7 @@ use crate::patches;
 use crate::sandbox;
 use crate::user32;
 use crate::win32_misc;
+use crate::xmodel;
 use std::ffi::c_char;
 
 #[unsafe(no_mangle)]
@@ -680,3 +682,103 @@ pub extern "C" fn texture_argb(obj: u32, w: *mut u32, h: *mut u32) -> *const u32
         None => core::ptr::null(),
     }
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_parse(data: *const u8, size: u32, is_player: i32) -> i32 {
+    if data.is_null() { return -1; }
+    xmodel::parse(abi::host_slice(data, size as usize), size, is_player)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_model() -> i32 { xmodel::model() }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_global(local: i32) -> i32 { xmodel::mesh_global(local) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_frame_count() -> i32 { xmodel::frame_count() }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_frame_name(i: i32) -> *const std::ffi::c_char { xmodel::frame_name(i) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_frame_parent(i: i32) -> i32 { xmodel::frame_parent(i) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_frame_matrix(i: i32) -> *const f32 { xmodel::frame_matrix(i) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_frame_mesh(i: i32) -> i32 { xmodel::frame_mesh(i) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_count() -> i32 { xmodel::mesh_count() }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_name(m: i32) -> *const std::ffi::c_char { xmodel::mesh_name(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_nverts(m: i32) -> i32 { xmodel::mesh_nverts(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_nfaces(m: i32) -> i32 { xmodel::mesh_nfaces(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_nmats(m: i32) -> i32 { xmodel::mesh_nmats(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_pos(m: i32) -> *const f32 { xmodel::mesh_pos(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_norm(m: i32) -> *const f32 { xmodel::mesh_norm(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_uv(m: i32) -> *const f32 { xmodel::mesh_uv(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_idx(m: i32) -> *const u32 { xmodel::mesh_idx(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_facemat(m: i32) -> *const u32 { xmodel::mesh_facemat(m) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_mesh_matcolor(m: i32, mat: i32) -> *const f32 { xmodel::mesh_matcolor(m, mat) }
+#[unsafe(no_mangle)]
+pub extern "C" fn xmodel_dump() {}
+
+/* ------------------------------------------------------- FreeType backend */
+fn font_lock() -> std::sync::MutexGuard<'static, ()> {
+    font::LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn font_init() { let _g = font_lock(); font::init() }
+#[unsafe(no_mangle)]
+pub extern "C" fn font_shutdown() { let _g = font_lock(); font::shutdown() }
+#[unsafe(no_mangle)]
+pub extern "C" fn font_available() -> i32 { let _g = font_lock(); font::available() }
+#[unsafe(no_mangle)]
+pub extern "C" fn font_add_memory(data: *const u8, size: u64) -> i32 {
+    let _g = font_lock();
+    if data.is_null() { return 0; }
+    font::add_memory(abi::host_slice(data, size as usize))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn font_create(height: i32, face: *const std::ffi::c_char) -> u32 {
+    let _g = font_lock();
+    let name = if face.is_null() { String::new() }
+        else { unsafe { std::ffi::CStr::from_ptr(face) }.to_string_lossy().into_owned() };
+    font::create(height, &name)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn font_select(handle: u32) { let _g = font_lock(); font::select(handle) }
+#[unsafe(no_mangle)]
+pub extern "C" fn font_destroy(handle: u32) { let _g = font_lock(); font::destroy(handle) }
+#[unsafe(no_mangle)]
+pub extern "C" fn font_text_metrics(handle: u32, tm: u32) -> i32 { let _g = font_lock(); font::text_metrics(handle, tm) }
+#[unsafe(no_mangle)]
+pub extern "C" fn font_abc_widths(handle: u32, first: u32, last: u32, abc: u32) -> i32 {
+    let _g = font_lock();
+    font::abc_widths(handle, first, last, abc)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn font_glyph_outline(handle: u32, ch: u32, format: u32, gm: u32,
+                                     cb: u32, buf: u32, size: *mut u32) -> i32 {
+    let _g = font_lock();
+    let mut out = 0u32;
+    let result = font::glyph_outline(handle, ch, format, gm, cb, buf, &mut out);
+    abi::write_u32(size, out);
+    result
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn font_glyph_bitmap(handle: u32, ch: u32, format: u32, gm: u32,
+                                    cb: u32, buf: u32, size: *mut u32) -> i32 {
+    let _g = font_lock();
+    let mut out = 0u32;
+    let result = font::glyph_bitmap(handle, ch, format, gm, cb, buf, &mut out);
+    abi::write_u32(size, out);
+    result
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn font_dump() {}

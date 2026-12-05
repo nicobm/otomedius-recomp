@@ -5,7 +5,7 @@
 //! C code keeps compiling untouched.  `abi.rs` is the only unsafe boundary.
 //!
 //! Modules are ported one at a time; a module is "done" when its C counterpart
-//! is deleted from the build and `tests/smoke.py` still passes.
+//! is deleted from the build and `agent_tools/verify_binary.py` still passes.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -21,6 +21,8 @@ mod dshow;
 mod dshow_wrappers;
 mod dsound;
 mod dsound_wrappers;
+mod font;
+mod font_wrappers;
 mod exports;
 mod game_main;
 mod imports;
@@ -30,3 +32,4 @@ mod patches;
 mod sandbox;
 mod user32;
 mod win32_misc;
+mod xmodel;

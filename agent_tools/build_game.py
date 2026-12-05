@@ -2,7 +2,7 @@
 """Build the recompiled game from the dump with a C toolchain.
 
 The Flatpak manifest calls this with the sandbox defaults (`data/`, `out/gen`,
-`out/`).  `tools/build_local.py` calls it with `--game/--gen/--obj/--bin` to
+`out/`).  `agent_tools/build_local.py` calls it with `--game/--gen/--obj/--bin` to
 produce the fast test binary outside the sandbox; that is the only other user,
 and it never writes into the Flatpak build tree.
 """
@@ -22,12 +22,12 @@ GAME = ROOT / "data"
 GEN = ROOT / "out" / "gen"
 OBJ = ROOT / "out" / "obj"
 BIN = ROOT / "out" / "otomedius-recomp"
-SHA256_FILE = ROOT / "tools" / "exe.sha256"
-RECOMP = ROOT / "tools" / "recomp.py"
-RUST_MANIFEST = ROOT / "Cargo.toml"
+SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
+RECOMP = ROOT / "agent_tools" / "recomp.py"
+RUST_MANIFEST = ROOT / "src" / "Cargo.toml"
 # C files excluded from the C compile because a Rust module replaces them.
-# Entries are removed together with the C file once the smoke gate passes.
-RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c", "dsound.c", "dshow.c"}
+# Entries are removed together with the C file once the verification gate passes.
+RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c", "dsound.c", "dshow.c", "xmodel.c", "font.c"}
 
 
 def say(*parts):
@@ -108,8 +108,11 @@ def build_rust(obj):
     env["CARGO_TARGET_DIR"] = str(target)
     say("Building Rust modules (%s) ..." % RUST_MANIFEST)
     cmd = [cargo, "build", "--release", "--manifest-path", str(RUST_MANIFEST)]
+    features = []
     if os.environ.get("OTOMEDIUS_D3D9_OBJECTS") == "1":
-        cmd += ["--features", "d3d9-objects"]
+        features.append("d3d9-objects")
+    if features:
+        cmd += ["--features", ",".join(features)]
     run(cmd, env=env)
     lib = target / "release" / "libotomedius_rust.a"
     if not lib.is_file():
@@ -154,7 +157,7 @@ def build(game, gen, obj, binary):
         "-O2",
         "-std=c11",
         "-w",
-        "-Itools/legacy_c",
+        "-Isrc/legacy_c",
         *pkg_config_flags("--cflags", ["sdl3", "freetype2"]),
     ]
     libs = pkg_config_flags("--libs", ["sdl3", "freetype2"])
@@ -163,10 +166,10 @@ def build(game, gen, obj, binary):
     if rust_objects:
         excluded.add("d3d9_objects.c")
     legacy_sources = [
-        path for path in sorted((ROOT / "tools" / "legacy_c").rglob("*.c"))
+        path for path in sorted((ROOT / "src" / "legacy_c").rglob("*.c"))
         if path.name not in excluded
     ]
-    compile_sources(legacy_sources, "tools/legacy_c/", cflags, jobs, obj)
+    compile_sources(legacy_sources, "src/legacy_c/", cflags, jobs, obj)
 
     extra_libs = []
     if rust_game:

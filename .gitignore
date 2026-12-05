@@ -11,7 +11,8 @@ repo/
 # Generated code and build products
 recomp/gen/
 /target/
-/Cargo.lock
+/src/target/
+/src/Cargo.lock
 *.o
 *.a
 *.so
