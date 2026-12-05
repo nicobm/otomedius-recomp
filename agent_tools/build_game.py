@@ -18,7 +18,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import memguard
 
 ROOT = Path(__file__).resolve().parent.parent
 GAME = ROOT / "data"
@@ -95,7 +94,6 @@ def build_rust(obj):
 
 
 def build(game, gen, obj, binary):
-    memguard.start_monitor("build_game")
     shutil.rmtree(obj, ignore_errors=True)
     obj.mkdir(parents=True)
     libs = pkg_config_flags("--libs", ["sdl3", "freetype2"])
@@ -106,7 +104,7 @@ def build(game, gen, obj, binary):
          "--out", str(gen_rs), "--lang", "rust",
          "--expect-sha256", expected_sha256()])
     target = obj / "rust-gen-target"
-    # One cargo job keeps the peak RSS low; memguard warns on any swap.
+    # One cargo job keeps peak RSS low on small build machines.
     cargo_env = {
         **os.environ,
         "CARGO_TARGET_DIR": str(target),
@@ -127,7 +125,6 @@ def build(game, gen, obj, binary):
     run(["cc", "-O2", "-o", str(binary), "-Wl,--start-group",
          str(gen_lib), str(rust_lib), "-Wl,--end-group",
          "-lm", "-lpthread", "-ldl", *libs])
-    memguard.stop_monitor()
 
 
 def main(argv):

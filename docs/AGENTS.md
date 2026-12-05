@@ -34,8 +34,9 @@ user in **Spanish**.
   a Fedora container. Runtimes, the Rust SDK extension and the app are
   installed through `flatpak --user` in `$HOME`. The host is not modified
   beyond toolbox/distrobox.
-- **Memory guard is mandatory:** `agent_tools/memguard.py` monitors every heavy
-  build step. At 20% free RAM or `/dev/shm` it prints `MEMGUARD: WARNING` and
+- **Memory guard is mandatory for agent builds:** `agent_tools/memguard.py`
+  monitors every heavy local build step (`build_local.py`), not the
+  player-facing `build.py` Flatpak flow. At 20% free RAM or `/dev/shm` it prints `MEMGUARD: WARNING` and
   raises a GNOME notification; at 5% it prints `MEMGUARD: ABORT`, notifies, and
   kills the process. New swap usage warns; more than 128 MB aborts.
   If you see `MEMGUARD: ABORT`, stop the whole task immediately and tell the

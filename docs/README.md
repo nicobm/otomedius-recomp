@@ -84,8 +84,8 @@ Local development builds compile on the host and stage the dump in RAM:
 python3 agent_tools/build_local.py "/path/to/otomedius.zip"
 ```
 
-A build-time memory guard (`agent_tools/memguard.py`) watches RAM and
-`/dev/shm`: it warns at 20% free and aborts at 5%, and it also warns on any new
+The local development build uses a memory guard (`agent_tools/memguard.py`)
+that watches RAM and `/dev/shm`: it warns at 20% free and aborts at 5%, and it also warns on any new
 swap and aborts above 128 MB. An agent seeing `MEMGUARD: ABORT` must stop
 immediately.
 
