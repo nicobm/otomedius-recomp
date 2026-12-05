@@ -1,4 +1,4 @@
-//! C ABI wrappers for the DirectSound COM methods.
+//! Exported ABI wrappers for the DirectSound COM methods.
 
     use crate::abi;
 use crate::dsound;

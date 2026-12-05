@@ -1,4 +1,4 @@
-//! C ABI wrappers for the DirectShow COM methods.
+//! Exported ABI wrappers for the DirectShow COM methods.
 
 macro_rules! fwd {
     ($name:ident => $target:path) => {

@@ -1,4 +1,4 @@
-//! C ABI thunks and import table for the Rust D3D9 façade.
+//! Exported ABI thunks and import table for the Rust D3D9 façade.
 
 use crate::abi::ImportDef;
 use crate::d3d9::*;

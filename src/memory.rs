@@ -1,5 +1,5 @@
 //! Guest address space and PE image loader: Rust translation of
-//! `src/legacy_c/memory.c`.
+//! the original `memory` module.
 //!
 //! The loader walks the original PE headers and copies the sections into the
 //! reserved 4 GiB mapping.  All raw memory access goes through `crate::abi`.

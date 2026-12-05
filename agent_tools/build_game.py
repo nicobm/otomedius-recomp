@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Build the recompiled game from the dump with a C toolchain.
+"""Build the recompiled game from the dump with the Rust toolchain.
 
 The Flatpak manifest calls this with the sandbox defaults (`data/`, `out/gen`,
 `out/`).  `agent_tools/build_local.py` calls it with `--game/--gen/--obj/--bin` to
 produce the fast test binary outside the sandbox; that is the only other user,
 and it never writes into the Flatpak build tree.
+
+Both halves of the program are Rust static libraries: the generated game crate
+and the hand-written runtime crate (`src/Cargo.toml`).  the system linker driver is used only as the
+system linker driver, never to compile a source file.
 """
 
 import argparse
@@ -12,7 +16,6 @@ import os
 import shutil
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import memguard
@@ -25,9 +28,6 @@ BIN = ROOT / "out" / "otomedius-recomp"
 SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
 RECOMP = ROOT / "agent_tools" / "recomp.py"
 RUST_MANIFEST = ROOT / "src" / "Cargo.toml"
-# C files excluded from the C compile because a Rust module replaces them.
-# Entries are removed together with the C file once the verification gate passes.
-RUST_PORTED_C = {"memory.c", "win32_user32.c", "config.c", "imports.c", "avs.c", "movie.c", "win32_misc.c", "patches.c", "main.c", "dsound.c", "dshow.c", "xmodel.c", "font.c", "win32_kernel32.c", "d3d9.c", "platform_sdl.c", "render.c", "entry_helpers.c", "d3dx9.c", "x86rt.c", "d3d9_objects.c"}
 
 
 def say(*parts):
@@ -69,28 +69,8 @@ def verify_dump(game):
         die("no Data/ next to otomedius.exe in %s" % game)
 
 
-def recompile(game, gen):
-    say("Recompiling otomedius.exe -> %s ..." % gen)
-    # Regeneration starts from scratch: a stale rc_*.c from a different chunk
-    # count would otherwise be compiled and linked.
-    shutil.rmtree(gen, ignore_errors=True)
-    gen.mkdir(parents=True, exist_ok=True)
-    run(
-        [
-            sys.executable,
-            str(RECOMP),
-            "--exe",
-            str(game / "otomedius.exe"),
-            "--out",
-            str(gen),
-            "--expect-sha256",
-            expected_sha256(),
-        ]
-    )
-
-
 def build_rust(obj):
-    """Build the Rust staticlib and return its path.
+    """Build the Rust runtime staticlib and return its path.
 
     Cargo needs no network (no dependencies).  On hosts without cargo we fall
     back to the Rust extension shipped with the Flatpak SDK; no host compiler
@@ -107,96 +87,46 @@ def build_rust(obj):
     target = obj / "rust-target"
     env["CARGO_TARGET_DIR"] = str(target)
     say("Building Rust modules (%s) ..." % RUST_MANIFEST)
-    cmd = [cargo, "build", "--release", "--manifest-path", str(RUST_MANIFEST)]
-    features = []
-    if features:
-        cmd += ["--features", ",".join(features)]
-    run(cmd, env=env)
+    run([cargo, "build", "--release", "--manifest-path", str(RUST_MANIFEST)], env=env)
     lib = target / "release" / "libotomedius_rust.a"
     if not lib.is_file():
         die("cargo did not produce %s" % lib)
     return lib
 
 
-def compile_sources(sources, what, cflags, jobs, obj):
-    say("Compiling %s (%d files) ..." % (what, len(sources)))
-    failures = []
-
-    def compile_one(source):
-        result = subprocess.run(
-            ["cc", *cflags, "-c", str(source), "-o", str(obj / (source.stem + ".o"))],
-            text=True,
-            capture_output=True,
-        )
-        return source, result
-
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for source, result in pool.map(compile_one, sources):
-            if result.returncode != 0:
-                failures.append((source, result.stderr))
-
-    if failures:
-        for source, stderr in failures:
-            print("%s:" % source, file=sys.stderr)
-            print("\n".join(stderr.splitlines()[:60]), file=sys.stderr)
-        die("cc failed for %d file(s)" % len(failures))
-
-
 def build(game, gen, obj, binary):
     memguard.start_monitor("build_game")
-    # The generated game code is always Rust. The C emitter is no longer used.
-    rust_game = True
-    # Cap parallel C compilers: more jobs push this VM into swap and memguard
-    # (correctly) aborts. Four jobs is still fast and keeps RSS predictable.
-    jobs = min(os.cpu_count() or 4, 4)
     shutil.rmtree(obj, ignore_errors=True)
     obj.mkdir(parents=True)
-    cflags = [
-        "-O2",
-        "-std=c11",
-        "-w",
-        "-Isrc/legacy_c",
-        *pkg_config_flags("--cflags", ["sdl3", "freetype2"]),
-    ]
     libs = pkg_config_flags("--libs", ["sdl3", "freetype2"])
 
-    excluded = set(RUST_PORTED_C)
-    legacy_sources = [
-        path for path in sorted((ROOT / "src" / "legacy_c").rglob("*.c"))
-        if path.name not in excluded
-    ]
-    compile_sources(legacy_sources, "src/legacy_c/", cflags, jobs, obj)
+    gen_rs = gen.parent / "gen-rs"
+    say("Generating Rust game code -> %s ..." % gen_rs)
+    run([sys.executable, str(RECOMP), "--exe", str(game / "otomedius.exe"),
+         "--out", str(gen_rs), "--lang", "rust",
+         "--expect-sha256", expected_sha256()])
+    target = obj / "rust-gen-target"
+    # One cargo job keeps the peak RSS low; memguard warns on any swap.
+    cargo_env = {
+        **os.environ,
+        "CARGO_TARGET_DIR": str(target),
+        "CARGO_BUILD_JOBS": "1",
+    }
+    run(["cargo", "build", "--release", "--manifest-path", str(gen_rs / "Cargo.toml")],
+        env=cargo_env)
+    gen_lib = target / "release" / "libotomedius_gen.a"
+    if not gen_lib.is_file():
+        die("cargo did not produce %s" % gen_lib)
 
-    extra_libs = []
-    if rust_game:
-        # Transitional mode: the generated functions come from Rust instead of
-        # rc_*.c.  Both static libraries and the C objects are in one link
-        # group so their cross-references resolve in any order.
-        gen_rs = gen.parent / "gen-rs"
-        say("Generating Rust game code -> %s ..." % gen_rs)
-        run([sys.executable, str(RECOMP), "--exe", str(game / "otomedius.exe"),
-             "--out", str(gen_rs), "--lang", "rust",
-             "--expect-sha256", expected_sha256()])
-        target = obj / "rust-gen-target"
-        # One cargo job keeps the peak RSS low; memguard warns on any swap.
-        cargo_env = {
-            **os.environ,
-            "CARGO_TARGET_DIR": str(target),
-            "CARGO_BUILD_JOBS": "1",
-        }
-        run(["cargo", "build", "--release", "--manifest-path", str(gen_rs / "Cargo.toml")],
-            env=cargo_env)
-        extra_libs.append(str(target / "release" / "libotomedius_gen.a"))
-    else:
-        compile_sources(sorted(gen.rglob("rc_*.c")), "the recompiled game", cflags, jobs, obj)
     rust_lib = build_rust(obj)
 
     binary.parent.mkdir(parents=True, exist_ok=True)
     say("Linking %s ..." % binary)
-    objects = sorted(str(path) for path in obj.glob("*.o"))
-    archives = [*objects, str(rust_lib), *extra_libs]
-    run(["cc", "-O2", "-o", str(binary), "-Wl,--start-group", *archives,
-         "-Wl,--end-group", "-lm", "-lpthread", "-ldl", *libs])
+    # Both static libraries are in one link group so their cross-references
+    # resolve in any order.  the system linker driver only.
+    run(["cc", "-O2", "-o", str(binary), "-Wl,--start-group",
+         str(gen_lib), str(rust_lib), "-Wl,--end-group",
+         "-lm", "-lpthread", "-ldl", *libs])
     memguard.stop_monitor()
 
 
@@ -215,9 +145,6 @@ def main(argv):
     binary = args.bin.resolve()
 
     verify_dump(game)
-    # In Rust-game mode the emitter generates its own crate directly from the
-    # PE; the C pass would only waste a minute and a lot of RAM.
-    # Generated game code is always Rust; no C regeneration pass.
     build(game, gen, obj, binary)
     say("Built %s" % binary)
 

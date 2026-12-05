@@ -1,38 +1,22 @@
-"""x86 -> Rust emitter for the Otomedius recompiler (phase 2).
+"""x86 -> Rust emitter for the Otomedius recompiler.
 
-It consumes the same `Program`/`Func`/`Block` IR as `emit.py` and reuses
-`emit.Emitter.translate` for the individual instructions, so instruction
-semantics stay identical.  Only the *rendering* changes: C `goto` becomes a
-block-index assignment in a `loop`/`match`, and C expressions become their Rust
-equivalents.
-
-The generated crate links against the C runtime through `extern "C"` while the
-runtime itself is being ported.  That bridge is temporary; phase 3 removes it.
+It consumes the shared `Program`/`Func`/`Block` instruction IR (`x86_ir.py`)
+and renders each function as a Rust `loop`/`match` state machine.  The
+generated crate exposes one `#[unsafe(no_mangle)] extern "C" fn` per recompiled
+entry point and links against the runtime static library.
 """
 
 import os
 import re
 
-import emit
+import x86_ir
 import xdis
-
-RUST_TYPE = {
-    "void": "()",
-    "uint8_t": "u8", "uint16_t": "u16", "uint32_t": "u32", "uint64_t": "u64",
-    "int8_t": "i8", "int16_t": "i16", "int32_t": "i32", "int64_t": "i64",
-    "int": "i32", "unsigned": "u32", "unsigned int": "u32",
-    "float": "f32", "double": "f64", "long double": "f64",
-    "size_t": "usize", "char": "i8", "const char": "*const i8",
-    "const char *": "*const i8",
-    "cpu_t": "Cpu", "cpu_t *": "*mut Cpu", "void *": "*mut core::ffi::c_void",
-}
 
 CAST = {
     "uint8_t": "u8", "uint16_t": "u16", "uint32_t": "u32", "uint64_t": "u64",
     "int8_t": "i8", "int16_t": "i16", "int32_t": "i32", "int64_t": "i64",
     "int": "i32", "double": "f64", "float": "f32",
 }
-KEYWORDS = {"fn", "match", "loop", "type", "ref", "move", "self", "Self", "crate"}
 BARE_DECL = re.compile(r"^(uint8_t|uint16_t|uint32_t|uint64_t|int32_t|int|double) (\w+);$")
 CAST_RE = re.compile(
     r"\((uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t|int|float|double)\)"
@@ -44,51 +28,6 @@ GOTO = re.compile(r"^goto L_([0-9a-f]{8});$")
 IF = re.compile(r"^if \((.*)\) \{$")
 CASE = re.compile(r"^case 0x([0-9a-f]+)u(?:32)?: goto L_([0-9a-f]{8});$")
 DECL = re.compile(r"^(uint8_t|uint16_t|uint32_t|uint64_t|int32_t|int|double) (\w+) = (.*);$")
-PROTOTYPE = re.compile(
-    r"^(?:static\s+inline\s+)?(?:const\s+)?([\w ]+?)\s+(\*?)(x86_\w+)\s*\(([^;{]*)\)\s*(?:;|\{)",
-    re.M,
-)
-
-
-def rust_type(c_type):
-    c_type = c_type.strip()
-    if c_type in RUST_TYPE:
-        return RUST_TYPE[c_type]
-    if c_type.endswith("*"):
-        return "*mut " + rust_type(c_type[:-1].strip())
-    return "u32"
-
-
-def parse_protos(path):
-    out = []
-    with open(path) as fh:
-        text = fh.read()
-    for match in PROTOTYPE.finditer(text):
-        ret, star, name, args = match.groups()
-        ret = ret.strip()
-        if star:
-            ret += " *"
-        if ret in ("typedef", "extern"):
-            continue
-        params = []
-        for arg in args.split(","):
-            arg = arg.strip()
-            if not arg or arg == "void":
-                continue
-            parts = arg.split()
-            if len(parts) < 2:
-                continue
-            if "(" in arg and "*" in arg:
-                continue  # function-pointer arguments: not used by generated code
-            ctype = " ".join(parts[:-1]).replace("struct ", "")
-            if "*" in parts[-1]:
-                ctype += " *"
-            pname = parts[-1].strip("*")
-            if pname in KEYWORDS:
-                pname = "r#" + pname
-            params.append((pname, rust_type(ctype)))
-        out.append((rust_type(ret.strip()), name, params))
-    return out
 
 
 def strip_outer_parens(text):
@@ -112,7 +51,7 @@ def strip_outer_parens(text):
 
 
 def boolify(expr):
-    """Make C truthiness explicit: u8 flags/integers become `x != 0`."""
+    """Make source truthiness explicit: u8 flags/integers become `x != 0`."""
     expr = strip_outer_parens(expr.strip())
     parts = []
     depth = 0
@@ -148,18 +87,18 @@ def boolify(expr):
 
 
 def convert_expr(s):
-    """Render a C expression/statement with Rust syntax."""
+    """Render a source expression/statement with Rust syntax."""
     s = s.replace("cpu->", "cpu.")
     # Address-of becomes a mutable borrow (cpu fields and local variables).
     s = re.sub(r"&cpu\.(\w+)", r"&mut cpu.\1", s)
     s = re.sub(r"&(?!mut\b)([A-Za-z_]\w*)", r"&mut \1", s)
-    # Flags are u8 fields; C's `!flag` is a boolean test.  A bare flag used as
+    # Flags are u8 fields; the source `!flag` is a boolean test.  A bare flag used as
     # the whole `if` condition is handled in convert_line (comparisons between
     # two flags must stay as they are).
     s = re.sub(r"!cpu\.(\w+)", r"cpu.\1 == 0", s)
     # Inline `if (...) {` on the same line as other statements.
     s = re.sub(r"if \((.*?)\) \{", lambda m: "if " + boolify(m.group(1)) + " {", s)
-    # C's `u` suffix is not a Rust literal suffix (Rust needs u32/u64).
+    # The source `u` suffix is not a Rust literal suffix (Rust needs u32/u64).
     s = re.sub(r"\b(0[xX][0-9a-fA-F]+|[0-9]+)u\b", r"\1u32", s)
     for c, r in (("M8(", "mem_u8("), ("M16(", "mem_u16("), ("M32(", "mem_u32("),
                  ("M64(", "mem_u64("), ("MF32(", "mem_f32("), ("MF64(", "mem_f64(")):
@@ -221,13 +160,13 @@ def convert_expr(s):
         for ctype in reversed(types[:-1]):
             casted = "(" + casted + ") as " + CAST[ctype]
         s = s[:m.start()] + casted + s[tail:]
-    # C string literals are char*; Rust string literals are &str.
+    # Null-terminated literals are pointers; Rust literals are &str.
     s = re.sub(r'"((?:[^"\\]|\\.)*)"', r'b"\1\\0".as_ptr() as *const i8', s)
-    # C bitwise NOT is Rust `!` (`!=` is unaffected); Rust has no ++/--.
+    # Source bitwise NOT is Rust `!` (`!=` is unaffected); Rust has no ++/--.
     s = s.replace("~", "!")
     s = re.sub(r"(\w+(?:\[[^\]]*\])?)--", r"\1 -= 1", s)
     s = re.sub(r"(\w+(?:\[[^\]]*\])?)\+\+", r"\1 += 1", s)
-    # C ternary -> if/else.  Conds often contain nested parentheses, so scan
+    # Source ternary -> if/else.  Conds often contain nested parentheses, so scan
     # for the balanced pair enclosing ` ? ` instead of using a flat regex.
     while " ? " in s:
         q = s.index(" ? ")
@@ -330,7 +269,7 @@ def convert_line(line, blocks):
 class RustEmitter:
     def __init__(self, prog):
         self.prog = prog
-        self.c = emit.Emitter(prog)
+        self.emitter = x86_ir.Emitter(prog)
         self.out = []
 
     def function(self, fn):
@@ -363,11 +302,11 @@ class RustEmitter:
         for blk in fn.blocks:
             self.out.append("      %d => {" % blocks["%08x" % blk.start])
             for addr, insn in blk.insns:
-                for line in self.c.translate(fn, insn, own):
+                for line in self.emitter.translate(fn, insn, own):
                     rust = convert_line(line, blocks)
                     if rust is not None:
                         self.out.append("        " + rust)
-            # C falls through into the next labelled block by source order;
+            # The source falls through into the next labelled block by order;
             # the structured Rust loop needs that transition made explicit.
             if blk.insns:
                 last = blk.insns[-1][1]
@@ -387,6 +326,200 @@ class RustEmitter:
         return cont_of
 
 
+
+# The generated crate's ABI surface.  It was formerly parsed out of a header;
+# it now lives here so the Rust emitter is the single source of truth.  These
+# declarations must match the symbols exported by `src/x86rt_wrappers.rs`,
+# `src/x87.rs` and `src/exports.rs`.
+RUNTIME_EXTERNS = """    pub fn oto_x86_adc(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+    pub fn oto_x86_add(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+    pub fn oto_x86_and(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+    pub fn x86_bad_cont(r#fn: u32);
+    pub fn x86_bad_target(addr: u32);
+    pub fn oto_x86_bt(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
+    pub fn x86_btc(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
+    pub fn x86_btr(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
+    pub fn oto_x86_bts(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
+    pub fn x86_call_stdcall(target: u32, args: *mut u32, nargs: i32) -> u32;
+    pub fn oto_x86_cmp(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+    pub fn x86_cpu() -> *mut Cpu;
+    pub fn x86_cpuid(c: *mut Cpu);
+    pub fn x86_d2i(bits: u64) -> u32;
+    pub fn oto_x86_dec(c: *mut Cpu, a: u32, size: i32) -> u32;
+    pub fn x86_dispatch(addr: u32);
+    pub fn x86_dispatch_count() -> u64;
+    pub fn x86_div(c: *mut Cpu, src: u32, size: i32);
+    pub fn x86_enter_frame(c: *mut Cpu, size: u32, level: u32);
+    pub fn x86_f2xm1(c: *mut Cpu);
+    pub fn x86_fabs(c: *mut Cpu);
+    pub fn x86_fchs(c: *mut Cpu);
+    pub fn x86_fcos(c: *mut Cpu);
+    pub fn x86_fild(c: *mut Cpu, ea: u32, bits: i32);
+    pub fn x86_fist_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32);
+    pub fn x86_fld(c: *mut Cpu, v: f64);
+    pub fn x86_fld_const(c: *mut Cpu, which: i32);
+    pub fn x86_fld_mem(c: *mut Cpu, ea: u32, bits: i32);
+    pub fn x86_fld_st(c: *mut Cpu, i: i32);
+    pub fn x86_fldcw(c: *mut Cpu, cw: u32);
+    pub fn x86_fldenv(c: *mut Cpu, ea: u32);
+    pub fn x86_fpatan(c: *mut Cpu);
+    pub fn x86_fprem(c: *mut Cpu);
+    pub fn x86_fptan(c: *mut Cpu);
+    pub fn x86_fpu_arith(c: *mut Cpu, op: i32, a: i32, b: i32, rev: i32, pop: i32);
+    pub fn x86_fpu_arith_mem(c: *mut Cpu, op: i32, ea: u32, bits: i32, rev: i32, pop: i32);
+    pub fn x86_fpu_cmp(c: *mut Cpu, i: i32, pop2: i32);
+    pub fn x86_fpu_cmp_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32);
+    pub fn x86_fpu_sw(c: *mut Cpu) -> u32;
+    pub fn x86_frndint(c: *mut Cpu);
+    pub fn x86_frstor(c: *mut Cpu, ea: u32);
+    pub fn x86_fs_read16(c: *mut Cpu, ea: u32) -> u32;
+    pub fn x86_fs_read32(c: *mut Cpu, ea: u32) -> u32;
+    pub fn x86_fs_read8(c: *mut Cpu, ea: u32) -> u32;
+    pub fn x86_fs_write16(c: *mut Cpu, ea: u32, v: u32);
+    pub fn x86_fs_write32(c: *mut Cpu, ea: u32, v: u32);
+    pub fn x86_fs_write8(c: *mut Cpu, ea: u32, v: u32);
+    pub fn x86_fsave(c: *mut Cpu, ea: u32);
+    pub fn x86_fscale(c: *mut Cpu);
+    pub fn x86_fsin(c: *mut Cpu);
+    pub fn x86_fsqrt(c: *mut Cpu);
+    pub fn x86_fst_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32);
+    pub fn x86_fst_st(c: *mut Cpu, i: i32, pop: i32);
+    pub fn x86_fstenv(c: *mut Cpu, ea: u32);
+    pub fn x86_fxam(c: *mut Cpu);
+    pub fn x86_fxch(c: *mut Cpu, i: i32);
+    pub fn x86_fxtract(c: *mut Cpu);
+    pub fn x86_fyl2x(c: *mut Cpu);
+    pub fn x86_gs_read16(c: *mut Cpu, ea: u32) -> u32;
+    pub fn x86_gs_read32(c: *mut Cpu, ea: u32) -> u32;
+    pub fn x86_gs_read8(c: *mut Cpu, ea: u32) -> u32;
+    pub fn x86_gs_write16(c: *mut Cpu, ea: u32, v: u32);
+    pub fn x86_gs_write32(c: *mut Cpu, ea: u32, v: u32);
+    pub fn x86_gs_write8(c: *mut Cpu, ea: u32, v: u32);
+    pub fn x86_i2d(v: u32) -> f64;
+    pub fn x86_idiv(c: *mut Cpu, src: u32, size: i32);
+    pub fn x86_imul1(c: *mut Cpu, src: u32, size: i32);
+    pub fn oto_x86_imul2(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+    pub fn oto_x86_inc(c: *mut Cpu, a: u32, size: i32) -> u32;
+    pub fn x86_is_native_thunk(addr: u32) -> i32;
+    pub fn oto_x86_jump(c: *mut Cpu, target: u32);
+    pub fn x86_lahf(c: *mut Cpu);
+    pub fn x86_leave(c: *mut Cpu);
+    pub fn x86_mask(v: u32, size: i32) -> u32;
+    pub fn x86_mul(c: *mut Cpu, src: u32, size: i32);
+    pub fn x86_native_call(slot: u32);
+    pub fn x86_native_entry(thunk: u32) -> u32;
+    pub fn x86_native_invoke(thunk: u32);
+    pub fn x86_native_register(nargs: i32) -> u32;
+    pub fn x86_native_tail(slot: u32);
+    pub fn oto_x86_neg(c: *mut Cpu, a: u32, size: i32) -> u32;
+    pub fn oto_x86_or(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+    pub fn x86_parity(c: *mut Cpu, v: u32);
+    pub fn oto_x86_peek32(c: *mut Cpu) -> u32;
+    pub fn x86_pextrw(c: *mut Cpu, r: i32, idx: i32) -> u32;
+    pub fn x86_pinsrw_raw(c: *mut Cpu, r: i32, idx: i32, v: u64);
+    pub fn x86_pmaddwd(c: *mut Cpu, r: i32, v: u64);
+    pub fn x86_pmaxsw(c: *mut Cpu, r: i32, v: u64);
+    pub fn x86_pminsw(c: *mut Cpu, r: i32, v: u64);
+    pub fn x86_pmovmskb(c: *mut Cpu, r: i32) -> u32;
+    pub fn x86_pmulhw(c: *mut Cpu, r: i32, v: u64);
+    pub fn x86_pop32(c: *mut Cpu, dst: *mut u32);
+    pub fn x86_popad(c: *mut Cpu);
+    pub fn x86_popfd(c: *mut Cpu);
+    pub fn x86_pshufd(c: *mut Cpu, r: i32, imm: i32, src: u64);
+    pub fn x86_pslld(c: *mut Cpu, r: i32, cnt: i32);
+    pub fn x86_psllq(c: *mut Cpu, r: i32, cnt: i32);
+    pub fn x86_psllw(c: *mut Cpu, r: i32, cnt: i32);
+    pub fn x86_psrad(c: *mut Cpu, r: i32, cnt: i32);
+    pub fn x86_psraw(c: *mut Cpu, r: i32, cnt: i32);
+    pub fn x86_psrld(c: *mut Cpu, r: i32, cnt: i32);
+    pub fn x86_psrlq(c: *mut Cpu, r: i32, cnt: i32);
+    pub fn x86_psrlw(c: *mut Cpu, r: i32, cnt: i32);
+    pub fn oto_x86_push32(c: *mut Cpu, v: u32);
+    pub fn x86_pushad(c: *mut Cpu);
+    pub fn x86_pushfd(c: *mut Cpu);
+    pub fn oto_x86_r8(c: *mut Cpu, i: i32) -> u32;
+    pub fn oto_x86_r8_set(c: *mut Cpu, i: i32, v: u32);
+    pub fn x86_rcl(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
+    pub fn oto_x86_rcr(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
+    pub fn x86_rdtsc(c: *mut Cpu);
+    pub fn oto_x86_ret_from(c: *mut Cpu, at: u32) -> u32;
+    pub fn x86_retaddr(c: *mut Cpu) -> u32;
+    pub fn oto_x86_rol(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
+    pub fn oto_x86_ror(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
+    pub fn x86_run();
+    pub fn x86_sahf(c: *mut Cpu);
+    pub fn oto_x86_sar(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
+    pub fn oto_x86_sbb(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+    pub fn x86_shadow_pop(c: *mut Cpu) -> u32;
+    pub fn x86_shadow_push(c: *mut Cpu, ret: u32);
+    pub fn oto_x86_shl(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
+    pub fn oto_x86_shld(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32;
+    pub fn oto_x86_shr(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
+    pub fn oto_x86_shrd(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32;
+    pub fn x86_shufpd(c: *mut Cpu, r: i32, v: u64, imm: i32);
+    pub fn oto_x86_signext(v: u32, bits: i32) -> u32;
+    pub fn x86_sqrt(bits: u64) -> f64;
+    pub fn x86_sse_comis(c: *mut Cpu, a: u64, b: u64);
+    pub fn x86_sse_copy(c: *mut Cpu, d: i32, s: i32, size: i32);
+    pub fn x86_sse_intop(c: *mut Cpu, r: i32, v: u64, op: i32);
+    pub fn x86_sse_load(c: *mut Cpu, ea: u32, size: i32) -> u64;
+    pub fn x86_sse_load_xmm(c: *mut Cpu, r: i32, ea: u32, size: i32);
+    pub fn x86_sse_setop(c: *mut Cpu, r: i32, size: i32, a: u64, b: u64, op: i32);
+    pub fn x86_sse_store_xmm(c: *mut Cpu, r: i32, ea: u32, size: i32);
+    pub fn x86_sse_unpck(c: *mut Cpu, r: i32, v: u64, high: i32, dwords: i32);
+    pub fn x86_st_get(c: *mut Cpu, i: i32) -> f64;
+    pub fn x86_string(c: *mut Cpu, kind: i32, size: i32, rep: i32);
+    pub fn oto_x86_sub(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+    pub fn x86_szp(c: *mut Cpu, v: u32, size: i32);
+    pub fn oto_x86_test(c: *mut Cpu, a: u32, b: u32, size: i32);
+    pub fn x86_trace_dump();
+    pub fn x86_unimpl(c: *mut Cpu, addr: u32, what: *const i8);
+    pub fn x86_verbose_level() -> i32;
+    pub fn x86_xmm_copy(c: *mut Cpu, d: i32, s: i32, size: i32);
+    pub fn x86_xmm_get(c: *mut Cpu, r: i32, size: i32) -> u64;
+    pub fn x86_xmm_get64(c: *mut Cpu, r: i32, half: i32) -> u64;
+    pub fn x86_xmm_lo32(c: *mut Cpu, r: i32) -> u32;
+    pub fn x86_xmm_set(c: *mut Cpu, r: i32, size: i32, v: u64);
+    pub fn x86_xmm_set64(c: *mut Cpu, r: i32, half: i32, v: u64);
+    pub fn x86_xmm_set_lo32(c: *mut Cpu, r: i32, v: u32);
+    pub fn x86_xmm_zero(c: *mut Cpu, r: i32);
+    pub fn oto_x86_xor(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
+"""
+
+# Forwarders for the helpers that used to be header inlines.  The generated
+# code keeps calling `x86_*`; each one dispatches to the Rust implementation.
+RUNTIME_INLINE = """pub unsafe fn x86_adc(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_adc(c, a, b, size) }
+pub unsafe fn x86_add(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_add(c, a, b, size) }
+pub unsafe fn x86_and(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_and(c, a, b, size) }
+pub unsafe fn x86_bt(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32 { oto_x86_bt(c, a, bit, size) }
+pub unsafe fn x86_bts(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32 { oto_x86_bts(c, a, bit, size) }
+pub unsafe fn x86_cmp(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_cmp(c, a, b, size) }
+pub unsafe fn x86_dec(c: *mut Cpu, a: u32, size: i32) -> u32 { oto_x86_dec(c, a, size) }
+pub unsafe fn x86_imul2(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_imul2(c, a, b, size) }
+pub unsafe fn x86_inc(c: *mut Cpu, a: u32, size: i32) -> u32 { oto_x86_inc(c, a, size) }
+pub unsafe fn x86_jump(c: *mut Cpu, target: u32) { oto_x86_jump(c, target) }
+pub unsafe fn x86_neg(c: *mut Cpu, a: u32, size: i32) -> u32 { oto_x86_neg(c, a, size) }
+pub unsafe fn x86_or(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_or(c, a, b, size) }
+pub unsafe fn x86_peek32(c: *mut Cpu) -> u32 { oto_x86_peek32(c) }
+pub unsafe fn x86_push32(c: *mut Cpu, v: u32) { oto_x86_push32(c, v) }
+pub unsafe fn x86_r8(c: *mut Cpu, i: i32) -> u32 { oto_x86_r8(c, i) }
+pub unsafe fn x86_r8_set(c: *mut Cpu, i: i32, v: u32) { oto_x86_r8_set(c, i, v) }
+pub unsafe fn x86_rcr(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_rcr(c, a, cnt, size) }
+pub unsafe fn x86_ret_from(c: *mut Cpu, at: u32) -> u32 { oto_x86_ret_from(c, at) }
+pub unsafe fn x86_rol(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_rol(c, a, cnt, size) }
+pub unsafe fn x86_ror(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_ror(c, a, cnt, size) }
+pub unsafe fn x86_sar(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_sar(c, a, cnt, size) }
+pub unsafe fn x86_sbb(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_sbb(c, a, b, size) }
+pub unsafe fn x86_shl(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_shl(c, a, cnt, size) }
+pub unsafe fn x86_shld(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32 { oto_x86_shld(c, d, s, cnt, size) }
+pub unsafe fn x86_shr(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_shr(c, a, cnt, size) }
+pub unsafe fn x86_shrd(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32 { oto_x86_shrd(c, d, s, cnt, size) }
+pub unsafe fn x86_signext(v: u32, bits: i32) -> u32 { oto_x86_signext(v, bits) }
+pub unsafe fn x86_sub(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_sub(c, a, b, size) }
+pub unsafe fn x86_test(c: *mut Cpu, a: u32, b: u32, size: i32) { oto_x86_test(c, a, b, size) }
+pub unsafe fn x86_xor(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_xor(c, a, b, size) }
+"""
+
 RUNTIME_HEADER = """// Generated by rust_emit.py - do not edit.
 #![allow(non_snake_case, dead_code)]
 
@@ -395,7 +528,7 @@ use std::ptr;
 
 pub const X86_RET_SENTINEL: u32 = 0xFFFFFFF1;
 
-// C `long double` is 16-byte aligned; Rust [u8;16] is not. Mirror it so every
+// The 80-bit extended type is 16-byte aligned; Rust [u8;16] is not. Mirror it so every
 // field after `st` (tag, fpu, teb, ...) lands at the same offset as cpu_t.
 #[repr(C, align(16))]
 pub struct F80(pub [u8; 16]);
@@ -419,9 +552,9 @@ unsafe extern "C" {
 %s
 }
 
-// The emitter always passes guest bytes/words where the C code promoted them
-// to uint32_t, so reads return u32 to keep the generated calls type-correct.
-// C implicitly widens the u32 operand to uint64_t; Rust does not.
+// The decoder always passes guest bytes/words at their 32-bit promoted width,
+// so reads return u32 to keep the generated calls type-correct.  The original
+// instruction widens the u32 operand to uint64_t; Rust needs the cast spelled out.
 #[inline(always)]
 pub unsafe fn x86_pinsrw(c: *mut Cpu, r: i32, idx: i32, v: u32) {
     x86_pinsrw_raw(c, r, idx, v as u64)
@@ -453,47 +586,12 @@ pub unsafe fn mem_set_f64(a: u32, v: f64) { ptr::write_unaligned(MEM.add(a as us
 """
 
 
-def write_all(prog, funcs, out, chunk=120, header="src/legacy_c/x86rt.h"):
+def write_all(prog, funcs, out, chunk=120):
     os.makedirs(out, exist_ok=True)
-    protos = parse_protos(header)
-    # The header has inline bodies and a few repeated declarations; keep the
-    # richest signature for each symbol so the extern block stays valid.
-    unique = {}
-    for ret, name, params in protos:
-        if name not in unique or len(params) > len(unique[name][2]):
-            unique[name] = (ret, name, params)
-    inline = {
-        "x86_adc", "x86_add", "x86_and", "x86_bt", "x86_bts", "x86_cmp",
-        "x86_dec", "x86_imul2", "x86_inc", "x86_jump", "x86_neg", "x86_or",
-        "x86_peek32", "x86_push32", "x86_r8", "x86_r8_set", "x86_rcr",
-        "x86_ret_from", "x86_rol", "x86_ror", "x86_sar", "x86_sbb",
-        "x86_shl", "x86_shld", "x86_shr", "x86_shrd", "x86_signext",
-        "x86_sub", "x86_test", "x86_xor",
-    }
-    decls = []
-    wrappers = []
-    for ret, name, params in sorted(unique.values(), key=lambda p: p[1]):
-        # C promotes u16 returns to int in expressions; declare them as u32 so
-        # generated bitwise/arithmetic code type-checks without extra casts.
-        if ret == "u16":
-            ret = "u32"
-        # C's default argument promotions pass u8/u16 as int; declare extern
-        # parameters as u32 so generated expressions type-check unchanged.
-        args = ", ".join("%s: %s" % (n, "u32" if t in ("u8", "u16") else t)
-                         for n, t in params)
-        extern_name = "x86_pinsrw_raw" if name == "x86_pinsrw" else name
-        if name in inline:
-            extern_name = "oto_" + name
-        decls.append("    pub fn %s(%s)%s;" % (extern_name, args, "" if ret == "()" else " -> " + ret))
-        if name in inline:
-            call = ", ".join(n for n, _t in params)
-            suffix = "" if ret == "()" else " -> " + ret
-            wrappers.append("pub unsafe fn %s(%s)%s { %s(%s) }"
-                            % (name, args, suffix, extern_name, call))
     with open(os.path.join(out, "runtime.rs"), "w") as fh:
-        fh.write(RUNTIME_HEADER % "\n".join(decls))
-        for wrapper in wrappers:
-            fh.write(wrapper + "\n")
+        fh.write(RUNTIME_HEADER % RUNTIME_EXTERNS)
+        fh.write(RUNTIME_INLINE)
+        fh.write("\n")
 
     table = {f.entry: (f.entry, 0) for f in funcs}
     modules = []

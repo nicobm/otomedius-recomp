@@ -1,8 +1,8 @@
-//! Small runtime helpers ported from `src/legacy_c/entry_helpers.c`.
+//! Small runtime helpers: game directory lookup, TLS bounds checks, tick and
+//! fake hinstance.
 //!
-//! Signals, `setjmp`/`longjmp` and `ucontext` stay in C shims in
-//! `rust_abi.c`; the portable parts (game directory lookup, TLS bounds checks,
-//! tick and fake hinstance) live here.
+//! Signals, `setjmp`/`longjmp` and `ucontext` live in `abi.rs`; the portable
+//! parts are here.
 
 #![forbid(unsafe_code)]
 

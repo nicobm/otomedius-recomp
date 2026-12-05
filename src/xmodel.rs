@@ -1,4 +1,4 @@
-//! Binary `.x` model parser: Rust translation of `src/legacy_c/xmodel.c`.
+//! Binary `.x` model parser: Rust translation of the original `xmodel` module.
 //! Only the frame tree is parsed (animation sets are not needed yet).
 
 #![forbid(unsafe_code)]

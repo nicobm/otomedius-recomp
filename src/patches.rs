@@ -1,5 +1,5 @@
 //! Deliberate deviations from the original binary: Rust translation of
-//! `src/legacy_c/patches.c`.
+//! the original `patches` module.
 //!
 //! `x86_patch_call` is consulted before entering a function. Returning 1 means
 //! the call was emulated and the dispatcher should continue at the fake return

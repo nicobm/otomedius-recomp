@@ -1,5 +1,5 @@
 //! Game ini loader and async-loader ring setup: Rust translation of
-//! `src/legacy_c/config.c`.
+//! the original `config` module.
 //!
 //! The key/type/target table lives in the guest image at 0x5BE328, so the keys
 //! and widths always match the executable being translated.
@@ -41,7 +41,7 @@ const DEFAULTS: &[(&str, u32)] = &[
     ("wSortDrawPOptionMax", 32),
 ];
 
-/// C `strtoul(value, NULL, 0)`: hex, octal or decimal.
+/// `strtoul(value, NULL, 0)` semantics: hex, octal or decimal.
 fn parse_u32(value: &str) -> u32 {
     let text = value.trim();
     if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {

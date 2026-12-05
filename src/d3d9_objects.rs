@@ -1,5 +1,5 @@
 //! Textures, vertex/index buffers, surfaces and shaders: Rust translation of
-//! `src/legacy_c/d3d9_objects.c`. Objects live in guest memory with the
+//! the original `d3d9_objects` module. Objects live in guest memory with the
 //! original layout; decoded texture pixels are cached in a Rust-side table and
 //! exposed back as guest addresses.
 

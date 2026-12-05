@@ -245,7 +245,7 @@ class Program:
         self.seeds[self.base + self.pe.entry] = "entry point"
         for name, va in self.pe.exports().items():
             self.seeds[self.base + va] = "export %s" % name
-        # code pointers stored in the data sections (C++ vtables, callbacks)
+        # code pointers stored in the data sections (object vtables, callbacks)
         for s in self.pe.sections:
             if s.executable or not s.rawsize:
                 continue

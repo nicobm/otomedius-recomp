@@ -1,9 +1,9 @@
-//! Kernel32 surface: Rust translation of `src/legacy_c/win32_kernel32.c`.
+//! Kernel32 surface: Rust translation of the original `win32_kernel32` module.
 //!
 //! Every public entry point reads its stdcall arguments from the emulated
-//! stack through `crate::abi` and returns via `RET32`, exactly like the C
+//! stack through `crate::abi` and returns via `RET32`, exactly like the original
 //! thunks.  The static `k32_imports` table (in `kernel32_wrappers.rs`) keeps
-//! the same symbol name and layout the C build exported.
+//! the same symbol name and layout the previous build exported.
 
 #![forbid(unsafe_code)]
 
@@ -558,7 +558,7 @@ pub(crate) fn k_multi_byte_to_wide_char() {
         ret((n + 1) as u32);
         return;
     }
-    // C uses an 8192-byte scratch buffer when the caller only asks for the
+    // The original uses an 8192-byte scratch buffer when the caller only asks for the
     // size (dst == 0), so keep the same capacity here.
     let cap = if dst != 0 { dstlen.max(0) as usize * 2 } else { 8192 };
     let mut output = vec![0u8; cap];

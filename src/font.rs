@@ -1,5 +1,5 @@
 //! FreeType-backed GDI font/glyph backend: Rust translation of
-//! `src/legacy_c/font.c`. FreeType itself stays in C behind `crate::abi`;
+//! the original `font` module. FreeType is reached through `crate::abi`;
 //! face management, metrics, outline flattening and bitmap conversion are Rust.
 
 #![forbid(unsafe_code)]

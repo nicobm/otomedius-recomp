@@ -1,7 +1,7 @@
 //! GDI32, OLE, WINMM and IMM32 stubs: Rust translation of
-//! `src/legacy_c/win32_misc.c`.
+//! the original `win32_misc` module.
 //!
-//! The font backend stays in C for now and is reached through `crate::abi`;
+//! The font backend is `crate::font` and is reached through `crate::abi`;
 //! every other decision and all guest-memory writes are safe Rust here.
 
 #![forbid(unsafe_code)]

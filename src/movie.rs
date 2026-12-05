@@ -1,4 +1,4 @@
-//! WMV3 intro movie: Rust translation of `src/legacy_c/movie.c`.
+//! WMV3 intro movie: Rust translation of the original `movie` module.
 //!
 //! ffmpeg decodes the dump's WMV3 into raw BGRA frames on stdout and to 48 kHz
 //! PCM on a second pipe. Reader threads fill a three-slot ring; the game copies

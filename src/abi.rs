@@ -1,20 +1,21 @@
-//! Thin, documented compatibility layer to the C runtime.
+//! Thin, documented layer over libc, SDL3, FreeType and the guest ABI.
 //!
-//! Everything `unsafe` in the Rust port lives here.  The C side exports a
-//! handful of helpers from `src/legacy_c/rust_abi.c`; game modules call the
-//! safe wrappers below and never touch raw pointers themselves.
+//! Everything `unsafe` in the Rust port lives here.  Game modules call the safe
+//! wrappers below and never touch raw pointers themselves.  The signal
+//! handlers, `setjmp`/`longjmp` thread trampoline, watchdog and SDL event
+//! decoder are implemented here as well; the x87 register file and its
+//! assembly helpers live in `x87.rs`.
 //!
 //! The emulated address space is a reserved 4 GiB mapping whose base pointer is
 //! `MEM`.  Guest addresses come from the original executable, so every access
 //! is inherently unchecked; the wrappers name that fact and keep it in one
-//! place.  A future Rust runtime will replace this bridge with a `GuestMem`
-//! type that performs the same bounds-checked conversions.
+//! place.
 
 use core::ffi::c_void;
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
 
-/// C `import_def_t`, used by the static user32 import table below.
+/// ABI import descriptor, used by the static user32 import table below.
 #[repr(C)]
 pub struct ImportDef {
     pub dll: *const c_char,
@@ -140,7 +141,7 @@ pub struct FoundImport {
     pub name: &'static str,
 }
 
-/// Search the C import tables (everything except user32, which lives in Rust).
+/// Search the import tables (everything except user32, which lives in Rust).
 pub fn find_c_import(dll: &str, name: &str) -> Option<FoundImport> {
     // SAFETY: the tables are static arrays terminated by a NULL `dll` field.
     unsafe {
@@ -170,23 +171,23 @@ pub fn find_c_import(dll: &str, name: &str) -> Option<FoundImport> {
     None
 }
 
-/// Base of the flat 4 GiB emulated address space.  Defined here (not in C) so
-/// the last C shim can simply `extern` it; the mapping itself is reserved in
+/// Base of the flat 4 GiB emulated address space.  Defined here so
+/// the runtime can simply `extern` it; the mapping itself is reserved in
 /// `memory.rs` and installed with `set_mem`.
 #[unsafe(no_mangle)]
 pub static mut MEM: *mut u8 = ptr::null_mut();
 
-/// Logger verbosity (`OTOMEDIUS_LOG`).  Kept as a C-visible global for the
-/// thread-start messages that still live in `rust_abi.c`.
+/// Logger verbosity (`OTOMEDIUS_LOG`).  Kept as an exported global for the
+/// thread-start messages that still live in `abi.rs`.
 #[unsafe(no_mangle)]
 pub static mut g_verbose: i32 = 1;
 
 /// Diagnostic name of the import currently executing on each emulated thread,
-/// read by the C fault handler when it prints a crash report.
+/// read by the fault handler when it prints a crash report.
 #[unsafe(no_mangle)]
 pub static mut x86_import_name: [*const c_char; 64] = [ptr::null(); 64];
 
-/// Per-thread liveness flags, written by the C thread trampoline.
+/// Per-thread liveness flags, written by the thread trampoline.
 #[unsafe(no_mangle)]
 pub static mut x86_cpu_dead: [i32; 64] = [0; 64];
 
@@ -206,17 +207,6 @@ pub extern "C" fn oto_tls_cpu_get() -> *mut crate::x86rt::Cpu {
 #[unsafe(no_mangle)]
 pub extern "C" fn oto_tls_cpu_set(cpu: *mut crate::x86rt::Cpu) {
     TLS_CPU.with(|slot| slot.set(cpu))
-}
-
-unsafe extern "C" {
-    /* Thread trampoline and process-wide C runtime pieces that need
-     * setjmp/longjmp, sigaction or ucontext. */
-    #[link_name = "x86_thread_begin"]
-    fn c_thread_begin(start: u32, param: u32, stack_top: u32, teb: u32) -> i32;
-    #[link_name = "x86_thread_exit"]
-    fn c_thread_exit() -> i32;
-    fn oto_install_fault_handler();
-    fn oto_start_watchdog();
 }
 
 /* ------------------------------------------------------------ libc bridge */
@@ -347,7 +337,7 @@ pub fn mem_set_f32(addr: u32, value: f32) {
 
 /// Game directory (`win_game_dir()`), valid for the lifetime of the process.
 pub fn game_dir() -> &'static str {
-    // SAFETY: the kernel32 module hands out a leaked C string.
+    // SAFETY: the kernel32 module hands out a leaked string.
     unsafe { CStr::from_ptr(crate::kernel32::game_dir_ptr()) }
         .to_str()
         .unwrap_or(".")
@@ -461,11 +451,367 @@ pub fn cpu_teb() -> u32 {
 /* ---------------------------------------------------------- CPU registers
  * Field accessors for the dispatcher and diagnostics.  They never hold a Rust
  * reference across a call into generated/native code, so re-entry through
- * `x86_cpu()` stays sound.  The per-thread index stays in C because the signal
- * handler reads it directly. */
+ * `x86_cpu()` stays sound.  The per-thread index is a plain `Cell<i32>` TLS
+ * slot; a const initialiser means no lazy allocation, so the signal handler
+ * can read it on the faulting thread. */
+thread_local! {
+    static TLS_CPU_IDX: std::cell::Cell<i32> = const { std::cell::Cell::new(-1) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_cpu_idx_get() -> i32 {
+    TLS_CPU_IDX.with(|slot| slot.get())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_cpu_idx_set(v: i32) {
+    TLS_CPU_IDX.with(|slot| slot.set(v))
+}
+
+pub fn cpu_idx_get() -> i32 { oto_cpu_idx_get() }
+pub fn cpu_idx_set(v: i32) { oto_cpu_idx_set(v) }
+
+/* -------------------------------------------------------- libc primitives
+ * `sigaction`, `write`, `_exit`, `backtrace` and the setjmp pair have no safe
+ * Rust equivalent; they are called only from the signal handler, the watchdog
+ * and the emulated-thread trampoline below. */
 unsafe extern "C" {
-    fn oto_cpu_idx_get() -> i32;
-    fn oto_cpu_idx_set(v: i32);
+    fn snprintf(buffer: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
+    fn write(fd: i32, buffer: *const c_void, count: usize) -> isize;
+    fn _exit(status: i32) -> !;
+    fn backtrace(buffer: *mut *mut c_void, size: i32) -> i32;
+    fn backtrace_symbols_fd(buffer: *const *mut c_void, size: i32, fd: i32);
+    fn sigaction(signal: i32, action: *const SigAction, old: *mut SigAction) -> i32;
+    fn setjmp(env: *mut JmpBuf) -> i32;
+    fn longjmp(env: *mut JmpBuf, value: i32) -> !;
+}
+
+const SIGILL: i32 = 4;
+const SIGBUS: i32 = 7;
+const SIGFPE: i32 = 8;
+const SIGUSR1: i32 = 10;
+const SIGSEGV: i32 = 11;
+const SIGTERM: i32 = 15;
+const SA_SIGINFO: i32 = 4;
+
+/// x86-64 `struct sigaction`: handler union, 128-byte sigset, flags, restorer.
+#[repr(C)]
+struct SigAction {
+    handler: usize,
+    mask: [u64; 16],
+    flags: i32,
+    restorer: usize,
+}
+
+/// Prefix of `siginfo_t`; `si_addr` sits at offset 16 in the `_sigfault`
+/// union member on x86-64.
+#[repr(C)]
+struct Siginfo {
+    signo: i32,
+    errno: i32,
+    code: i32,
+    pad: i32,
+    addr: *mut c_void,
+    rest: [u8; 104],
+}
+
+/// `stack_t`.
+#[repr(C)]
+struct StackT {
+    ss_sp: *mut c_void,
+    ss_flags: i32,
+    pad: i32,
+    ss_size: usize,
+}
+
+/// Prefix of x86-64 `mcontext_t`: 23 general registers, then the FP state.
+#[repr(C)]
+struct MContext {
+    gregs: [u64; 23],
+    fpregs: *mut c_void,
+    reserved: [u64; 8],
+}
+
+/// Prefix of `ucontext_t` up to and including `uc_mcontext`.
+#[repr(C)]
+struct UContext {
+    uc_flags: u64,
+    uc_link: *mut UContext,
+    uc_stack: StackT,
+    uc_mcontext: MContext,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<SigAction>() == 152);
+    assert!(core::mem::size_of::<Siginfo>() == 128);
+    assert!(core::mem::offset_of!(Siginfo, addr) == 16);
+    assert!(core::mem::size_of::<StackT>() == 24);
+    assert!(core::mem::offset_of!(MContext, gregs) == 0);
+    assert!(core::mem::offset_of!(UContext, uc_mcontext) == 40);
+};
+
+const REG_RSP: usize = 15;
+const REG_RIP: usize = 16;
+
+unsafe fn write_stderr(text: &[u8]) {
+    if !text.is_empty() {
+        // SAFETY: pointer/length describe a live local buffer.
+        unsafe { write(2, text.as_ptr() as *const c_void, text.len()) };
+    }
+}
+
+/// SIGSEGV/SIGBUS/SIGFPE/SIGILL printer.  It mirrors the previous handler: the
+/// emulated registers, the faulting address, the last native import, the
+/// native call site and a backtrace, then exits with 139.
+extern "C" fn fault_handler(sig: i32, si: *mut Siginfo, ctx: *mut c_void) {
+    // SAFETY: the kernel passes a valid siginfo/ucontext pair for a SA_SIGINFO
+    // handler; `cpu()` returns the faulting thread's CPU.
+    unsafe {
+        let c = cpu();
+        let mut buf = [0u8; 512];
+        let label = if sig == SIGSEGV {
+            c"SIGSEGV"
+        } else if sig == SIGFPE {
+            c"SIGFPE"
+        } else {
+            c"signal"
+        };
+        let n = snprintf(
+            buf.as_mut_ptr() as *mut c_char,
+            buf.len(),
+            c"\n*** otomedius-recomp: %s at recompiled address %08x\n    eax=%08x ebx=%08x ecx=%08x edx=%08x\n    esi=%08x edi=%08x ebp=%08x esp=%08x\n".as_ptr(),
+            label.as_ptr(),
+            (*c).eip, (*c).eax, (*c).ebx, (*c).ecx, (*c).edx,
+            (*c).esi, (*c).edi, (*c).ebp, (*c).esp,
+        );
+        if n > 0 {
+            write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
+        }
+
+        let fault = if si.is_null() { ptr::null_mut() } else { (*si).addr };
+        let offset = if si.is_null() {
+            0
+        } else {
+            (fault as usize).wrapping_sub(MEM as usize) as u32
+        };
+        let mut buf = [0u8; 128];
+        let n = snprintf(
+            buf.as_mut_ptr() as *mut c_char,
+            buf.len(),
+            c"    faulting address: %p  MEM=%p  offset=%08x\n".as_ptr(),
+            fault, MEM as *const c_void, offset,
+        );
+        if n > 0 {
+            write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
+        }
+
+        let index = cpu_idx_get();
+        let import = if (0..64).contains(&index) {
+            x86_import_name[index as usize]
+        } else {
+            ptr::null()
+        };
+        let mut buf = [0u8; 160];
+        let n = snprintf(
+            buf.as_mut_ptr() as *mut c_char,
+            buf.len(),
+            c"    last import: %s\n".as_ptr(),
+            if import.is_null() { c"-".as_ptr() } else { import },
+        );
+        if n > 0 {
+            write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
+        }
+
+        if !ctx.is_null() {
+            let uc = ctx as *const UContext;
+            let mut buf = [0u8; 160];
+            let n = snprintf(
+                buf.as_mut_ptr() as *mut c_char,
+                buf.len(),
+                c"    native rip=%llx rsp=%llx\n".as_ptr(),
+                (*uc).uc_mcontext.gregs[REG_RIP],
+                (*uc).uc_mcontext.gregs[REG_RSP],
+            );
+            if n > 0 {
+                write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
+            }
+        }
+
+        let mut frames = [ptr::null_mut(); 24];
+        let count = backtrace(frames.as_mut_ptr(), frames.len() as i32);
+        if count > 0 {
+            backtrace_symbols_fd(frames.as_ptr(), count, 2);
+        }
+        trace_dump();
+        _exit(139);
+    }
+}
+
+extern "C" fn dump_handler(sig: i32) {
+    // SAFETY: only async-signal-safe libc calls and the process diagnostics.
+    unsafe {
+        let mut buf = [0u8; 64];
+        let n = snprintf(
+            buf.as_mut_ptr() as *mut c_char,
+            buf.len(),
+            c"[dump] %llu dispatches\n".as_ptr(),
+            crate::x86rt::dispatch_count(),
+        );
+        if n > 0 {
+            write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
+        }
+        trace_dump();
+        if sig == SIGTERM {
+            _exit(0);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_install_fault_handler() {
+    // SAFETY: a zeroed `struct sigaction` is the documented starting point;
+    // the handler pointers have the SA_SIGINFO-compatible type.
+    unsafe {
+        let mut action: SigAction = core::mem::zeroed();
+        action.handler = fault_handler as *const () as usize;
+        action.flags = SA_SIGINFO;
+        sigaction(SIGSEGV, &action, ptr::null_mut());
+        sigaction(SIGBUS, &action, ptr::null_mut());
+        sigaction(SIGFPE, &action, ptr::null_mut());
+        sigaction(SIGILL, &action, ptr::null_mut());
+        action.flags = 0;
+        action.handler = dump_handler as *const () as usize;
+        sigaction(SIGUSR1, &action, ptr::null_mut());
+        sigaction(SIGTERM, &action, ptr::null_mut());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_start_watchdog() {
+    // SAFETY: the closure owns no borrowed state; the thread only prints.
+    let _ = std::thread::Builder::new()
+        .name("watchdog".to_owned())
+        .spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            eprintln!(
+                "[watchdog] {} dispatches, main targets:",
+                crate::x86rt::dispatch_count()
+            );
+            crate::x86rt::trace_dump();
+            crate::x86rt::dump_threads();
+        });
+}
+
+/* ------------------------------------------------------- thread trampoline
+ * ExitThread has to unwind through the dispatcher.  Calling pthread_exit()
+ * from inside a native import leaves glibc's cleanup stuck in this build (the
+ * thread stays alive and pthread_tryjoin_np keeps returning EBUSY), which
+ * deadlocks any loader that waits for its worker.  Each emulated thread arms a
+ * jmp_buf and ExitThread longjmps to it.
+ *
+ * SAFETY: the `jmp_buf` lives in a thread-local slot whose lifetime is the
+ * whole thread, and only the same thread can reach both the arming `setjmp`
+ * and the `longjmp`.  `longjmp` deliberately skips Rust destructors between
+ * the two points; nothing there owns a resource that needs dropping. */
+#[repr(C, align(16))]
+struct JmpBuf([u8; 256]);
+
+thread_local! {
+    static T_EXIT_JMP: std::cell::Cell<JmpBuf> = const { std::cell::Cell::new(JmpBuf([0; 256])) };
+    static T_EXIT_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+const X86_THREAD_STACK_SIZE: u32 = 1024 * 1024;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_thread_exit() -> i32 {
+    if T_EXIT_ARMED.with(|armed| armed.get()) {
+        let env = T_EXIT_JMP.with(|slot| slot.as_ptr());
+        // SAFETY: armed by `x86_thread_begin` on this same thread.
+        unsafe { longjmp(env, 1) }
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_thread_begin(
+    start: u32,
+    param: u32,
+    stack_top: u32,
+    teb: u32,
+) -> i32 {
+    // SAFETY: `cpu()` returns this thread's CPU; `teb` is a game-owned guest
+    // address inside the reserved mapping.
+    unsafe {
+        let c = cpu();
+        (*c).teb = teb;
+        mem_zero(teb, 0x2000);
+        mem_set_u32(teb, 0xffff_ffff);
+        mem_set_u32(teb + 0x04, stack_top);
+        mem_set_u32(teb + 0x08, stack_top.wrapping_sub(X86_THREAD_STACK_SIZE));
+        mem_set_u32(teb + 0x18, teb);
+        mem_set_u32(teb + 0x1c, 0x7ffd_f000);
+        mem_set_u32(teb + 0x28, teb);
+        mem_set_u32(teb + 0x2c, teb.wrapping_add(0x1000));
+        (*c).esp = stack_top.wrapping_sub(0x100);
+        (*c).ebp = (*c).esp;
+        // A thread entry is a normal call: arguments first, return address
+        // last, so the callee sees [esp] = ret and [esp+4] = param.
+        let mut esp = (*c).esp;
+        esp = esp.wrapping_sub(4);
+        mem_set_u32(esp, param);
+        esp = esp.wrapping_sub(4);
+        mem_set_u32(esp, X86_RET_SENTINEL);
+        (*c).esp = esp;
+
+        if verbose() != 0 {
+            eprintln!(
+                "x86: thread start {:08x} param {:08x} esp {:08x}",
+                start, param, (*c).esp
+            );
+        }
+
+        T_EXIT_ARMED.with(|armed| armed.set(true));
+        let env = T_EXIT_JMP.with(|slot| slot.as_ptr());
+        if setjmp(env) != 0 {
+            T_EXIT_ARMED.with(|armed| armed.set(false));
+            let index = cpu_idx_get();
+            if (0..64).contains(&index) {
+                x86_cpu_dead[index as usize] = 1;
+            }
+            if verbose() != 0 {
+                eprintln!("x86: thread end   {:08x} (ExitThread)", start);
+            }
+            return 0;
+        }
+
+        crate::x86rt::dispatch(start);
+        crate::x86rt::run();
+
+        let index = cpu_idx_get();
+        if (0..64).contains(&index) {
+            x86_cpu_dead[index as usize] = 1;
+        }
+        T_EXIT_ARMED.with(|armed| armed.set(false));
+        if verbose() != 0 {
+            eprintln!("x86: thread end   {:08x} eip {:08x}", start, (*c).eip);
+        }
+        // A thread that ends with eip != sentinel unwound its stack and died
+        // silently; that is how an async loader can leave its state machine
+        // "loading" forever, so say so loudly.
+        if (*c).eip != X86_RET_SENTINEL {
+            eprintln!(
+                "x86: thread {:08x} ended abnormally (eip={:08x} esp={:08x} entry={:08x} ret={:08x})",
+                start,
+                (*c).eip,
+                (*c).esp,
+                (*c).entry_esp,
+                if (*c).esp != 0 { mem_u32((*c).esp) } else { 0 },
+            );
+        }
+        0
+    }
 }
 
 pub fn cpu_edx() -> u32 { unsafe { (*cpu()).edx } }
@@ -475,14 +821,11 @@ pub fn cpu_entry_esp() -> u32 { unsafe { (*cpu()).entry_esp } }
 pub fn cpu_set_entry_esp(v: u32) { unsafe { (*cpu()).entry_esp = v } }
 pub fn cpu_esp_check() -> u8 { unsafe { (*cpu()).esp_check } }
 pub fn cpu_set_esp_check(v: u8) { unsafe { (*cpu()).esp_check = v } }
-pub fn cpu_idx_get() -> i32 { unsafe { oto_cpu_idx_get() } }
-pub fn cpu_idx_set(v: i32) { unsafe { oto_cpu_idx_set(v) } }
-
 pub fn emu_alloc(size: u32) -> u32 { crate::d3d9::emu_alloc(size) }
 
-/// Write a NUL-terminated string into a C buffer; returns 0 when too small.
+/// Write a NUL-terminated string into a byte buffer; returns 0 when too small.
 pub fn host_slice<'a>(p: *const u8, len: usize) -> &'a [u8] {
-    // SAFETY: C caller provides a readable buffer of `len` bytes.
+    // SAFETY: the caller provides a readable buffer of `len` bytes.
     unsafe { std::slice::from_raw_parts(p, len) }
 }
 
@@ -502,12 +845,12 @@ pub fn guest_addr(p: *const u8) -> u32 {
 }
 
 pub fn write_u32(out: *mut u32, value: u32) {
-    // SAFETY: C caller owns a 4-byte writable slot at `out`.
+    // SAFETY: the caller owns a 4-byte writable slot at `out`.
     unsafe { if !out.is_null() { *out = value } }
 }
 
 pub fn write_i32(out: *mut i32, value: i32) {
-    // SAFETY: C caller owns a 4-byte writable slot at `out`.
+    // SAFETY: the caller owns a 4-byte writable slot at `out`.
     unsafe { if !out.is_null() { *out = value } }
 }
 
@@ -516,7 +859,7 @@ pub fn read_c_argv(argv: *const *const c_char) -> Vec<String> {
     if argv.is_null() {
         return out;
     }
-    // SAFETY: C callers pass a NULL-terminated array of C strings.
+    // SAFETY: callers pass a NULL-terminated array of strings.
     unsafe {
         let mut p = argv;
         while !(*p).is_null() {
@@ -535,7 +878,7 @@ pub fn write_cstr(out: *mut c_char, cap: usize, text: &str) -> i32 {
     if bytes.len() + 1 > cap {
         return 0;
     }
-    // SAFETY: the C caller owns `cap` writable bytes at `out`.
+    // SAFETY: the caller owns `cap` writable bytes at `out`.
     unsafe {
         ptr::copy_nonoverlapping(bytes.as_ptr() as *const c_char, out, bytes.len());
         *out.add(bytes.len()) = 0;
@@ -561,8 +904,8 @@ pub fn win_tick() -> u32 {
     lo
 }
 
-/* Font calls take the module lock that the C ABI entry points use, so the
- * locking discipline survives the removal of the C forwarding layer. */
+/* Font calls take the module lock that the exported entry points use, so the
+ * locking discipline survives the removal of the forwarding layer. */
 pub fn font_lock() -> std::sync::MutexGuard<'static, ()> {
     crate::font::LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -610,7 +953,7 @@ pub fn font_abc_widths(handle: u32, first: u32, last: u32, abc: u32) -> bool {
 }
 
 /* ----------------------------------------------------------- FreeType
- * FreeType is a C library, so the structures are mirrored here.  Only the
+ * FreeType is an external library, so the structures are mirrored here.  Only the
  * prefix up to the field the port reads is declared; the `const` assertions
  * pin the offsets against FreeType 2.x's stable public ABI. */
 #[repr(C)]
@@ -863,11 +1206,11 @@ pub fn font_glyph_bitmap(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
     crate::font::glyph_bitmap(h, ch, fmt, gm, cb, buf, size)
 }
 
-pub fn install_fault_handler() { unsafe { oto_install_fault_handler() } }
+pub fn install_fault_handler() { oto_install_fault_handler() }
 pub fn find_game_dir(out: *mut c_char, cap: usize) -> i32 {
     crate::entry_helpers::find_game_dir(out, cap)
 }
-pub fn start_watchdog() { unsafe { oto_start_watchdog() } }
+pub fn start_watchdog() { oto_start_watchdog() }
 pub fn set_game_dir(path: &str) { crate::kernel32::set_game_dir_c(path) }
 pub fn mem_init() -> i32 { crate::memory::mem_init() }
 pub fn load_image(path: &str) -> i32 {
@@ -958,9 +1301,9 @@ pub fn filetime() -> u64 {
 pub fn thread_id() -> u32 { unsafe { pthread_self() as u32 } }
 
 pub fn thread_begin(start: u32, param: u32, stack_top: u32, teb: u32) {
-    unsafe { c_thread_begin(start, param, stack_top, teb); }
+    let _ = x86_thread_begin(start, param, stack_top, teb);
 }
-pub fn thread_exit() { unsafe { c_thread_exit(); } }
+pub fn thread_exit() { let _ = x86_thread_exit(); }
 pub fn tls_set(idx: u32, v: u32) { crate::entry_helpers::tls_set(idx, v) }
 pub fn tls_get(idx: u32) -> u32 { crate::entry_helpers::tls_get(idx) }
 
@@ -983,7 +1326,7 @@ pub fn iconv(from: &str, to: &str, src: &[u8], dst: &mut [u8]) -> isize {
         libc_iconv(cd, &mut in_ptr, &mut in_left, &mut out_ptr, &mut out_left);
         iconv_close(cd);
     }
-    // Matches the old C bridge: a partial conversion still counts.
+    // Matches the previous bridge: a partial conversion still counts.
     (dst.len() - out_left) as isize
 }
 
@@ -1079,12 +1422,12 @@ pub fn bind_imports(base: u32) -> i32 {
 
 /// Borrow a NUL-terminated string from a host pointer (used by the loader).
 pub fn read_cstr(p: *const c_char) -> String {
-    // SAFETY: caller passes a pointer to a NUL-terminated C string.
+    // SAFETY: caller passes a pointer to a NUL-terminated string.
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
 
 pub fn host_cstr<'a>(p: *const c_char) -> &'a str {
-    // SAFETY: callers pass a valid C string that outlives the call.
+    // SAFETY: callers pass a valid string that outlives the call.
     unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("")
 }
 
@@ -1104,7 +1447,7 @@ pub fn log(msg: &str) {
     }
 }
 
-/* ---------------------------------------------------------------- D3D9/runtime C helpers */
+/* --------------------------------------------------------------- D3D9/runtime helpers */
 unsafe extern "C" {
     #[link_name = "render_width"] fn c_render_width() -> i32;
     #[link_name = "render_height"] fn c_render_height() -> i32;
@@ -1135,7 +1478,7 @@ unsafe extern "C" {
     #[link_name = "surface_width"] fn c_surface_width(s: u32) -> i32;
     #[link_name = "surface_height"] fn c_surface_height(s: u32) -> i32;
     /* Platform backend. These symbols are exported by `exports.rs` (Rust), but
-     * the renderer reaches them through this C ABI just like the old C file. */
+     * the renderer reaches them through this exported ABI. */
     #[link_name = "platform_set_size"] fn c_platform_set_size(w: i32, h: i32);
     #[link_name = "platform_clear"] fn c_platform_clear(flags: u32, color: u32);
     #[link_name = "platform_present"] fn c_platform_present();
@@ -1149,7 +1492,7 @@ unsafe extern "C" {
     #[link_name = "platform_pixel_shader"] fn c_platform_pixel_shader(ps: u32);
     #[link_name = "platform_draw"] fn c_platform_draw(prim: u32, base: u32, min: u32, num: u32, start: u32, indexed: i32, count: u32);
     #[link_name = "platform_draw_up"] fn c_platform_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32);
-    /* Still in C: vertex-buffer data; the name->texture lookup is exported by
+    /* Vertex-buffer data; the name->texture lookup is exported by
      * the Rust d3dx9 module. */
     #[link_name = "buffer_data"] fn c_buffer_data(obj: u32, size: *mut u32, is_index: *mut i32, format: *mut u32) -> *const u8;
     #[link_name = "texture_by_name"] fn c_texture_by_name(name: *const c_char) -> u32;
@@ -1186,7 +1529,7 @@ pub fn texture_create(w: u32, h: u32, levels: u32, usage: u32, fmt: u32, pool: u
     unsafe { c_texture_create(w, h, levels, usage, fmt, pool) }
 }
 /// Upload pixels to a texture object.  `data` may point into guest memory or
-/// into a host-side buffer; the C/Rust implementation clamps `size` to the
+/// into a host-side buffer; the implementation clamps `size` to the
 /// texture allocation and copies from that pointer.
 pub fn texture_upload(obj: u32, data: *const u8, size: u32, fmt: i32) {
     unsafe { c_texture_upload(obj, data, size, fmt) }
@@ -1234,7 +1577,7 @@ pub fn platform_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32)
 /// Vertex-buffer data as a guest address plus the buffer metadata.
 pub fn buffer_data(obj: u32) -> Option<(u32, u32, i32, u32)> {
     let (mut size, mut is_index, mut format) = (0u32, 0i32, 0u32);
-    // SAFETY: the C helper writes all three out-params and returns either NULL
+    // SAFETY: the helper writes all three out-params and returns either NULL
     // or a pointer inside the resident 4 GiB guest mapping.
     let p = unsafe { c_buffer_data(obj, &mut size, &mut is_index, &mut format) };
     if p.is_null() { None } else { Some((guest_addr(p), size, is_index, format)) }
@@ -1242,12 +1585,12 @@ pub fn buffer_data(obj: u32) -> Option<(u32, u32, i32, u32)> {
 
 pub fn texture_by_name(name: &str) -> u32 {
     let Ok(text) = CString::new(name) else { return 0 };
-    // SAFETY: `text` outlives the call; the C lookup only reads the string.
+    // SAFETY: `text` outlives the call; the lookup only reads the string.
     unsafe { c_texture_by_name(text.as_ptr()) }
 }
 
 pub fn method_at(methods: *const Method, i: usize) -> Method {
-    // SAFETY: C callers pass a static array of `count` method_t entries.
+    // SAFETY: callers pass a static array of `count` method entries.
     unsafe { ptr::read_unaligned(methods.add(i)) }
 }
 
@@ -1258,7 +1601,7 @@ pub fn native_register(func: Option<unsafe extern "C" fn()>, nargs: i32) -> u32 
 /* ------------------------------------------------------------ platform/SDL
  * SDL3 is linked into the binary, so the calls go straight to it.  The only
  * public struct read here is SDL_Surface (a documented, stable layout); event
- * decoding stays in C because `SDL_Event` is a union. */
+ * decoding is mirrored here because `SDL_Event` is a union. */
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct OtoEvent {
@@ -1286,6 +1629,91 @@ pub struct SdlFRect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
 #[repr(C)]
 pub struct SdlAudioSpec { pub format: u16, pub channels: i32, pub freq: i32 }
+
+/* SDL_Event members read by `oto_poll`.  The layouts come from the installed
+ * SDL3 headers; the offset assertions below fail the build if a future SDL
+ * release reorders them.  Everything not named here is ignored. */
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SdlKeyboardEvent {
+    type_: u32, reserved: u32, timestamp: u64,
+    window_id: u32, which: u32,
+    scancode: u32, key: u32, mod_: u16, raw: u16, down: bool, repeat: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SdlMouseMotionEvent {
+    type_: u32, reserved: u32, timestamp: u64,
+    window_id: u32, which: u32, state: u32,
+    x: f32, y: f32, xrel: f32, yrel: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SdlMouseButtonEvent {
+    type_: u32, reserved: u32, timestamp: u64,
+    window_id: u32, which: u32,
+    button: u8, down: bool, clicks: u8, padding: u8,
+    x: f32, y: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SdlPenTouchEvent {
+    type_: u32, reserved: u32, timestamp: u64,
+    window_id: u32, which: u32, pen_state: u32,
+    x: f32, y: f32, eraser: bool, down: bool, device_type: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SdlPenMotionEvent {
+    type_: u32, reserved: u32, timestamp: u64,
+    window_id: u32, which: u32, pen_state: u32,
+    x: f32, y: f32, device_type: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SdlGamepadDeviceEvent {
+    type_: u32, reserved: u32, timestamp: u64, which: u32,
+}
+
+#[repr(C)]
+union SdlEvent {
+    type_: u32,
+    key: SdlKeyboardEvent,
+    motion: SdlMouseMotionEvent,
+    button: SdlMouseButtonEvent,
+    ptouch: SdlPenTouchEvent,
+    pmotion: SdlPenMotionEvent,
+    gdevice: SdlGamepadDeviceEvent,
+    padding: [u8; 128],
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(SdlKeyboardEvent, key) == 28);
+    assert!(core::mem::offset_of!(SdlMouseMotionEvent, x) == 28);
+    assert!(core::mem::offset_of!(SdlMouseButtonEvent, button) == 24);
+    assert!(core::mem::offset_of!(SdlMouseButtonEvent, x) == 28);
+    assert!(core::mem::offset_of!(SdlPenTouchEvent, x) == 28);
+    assert!(core::mem::offset_of!(SdlPenMotionEvent, x) == 28);
+    assert!(core::mem::offset_of!(SdlGamepadDeviceEvent, which) == 16);
+    assert!(core::mem::size_of::<SdlEvent>() == 128);
+};
+
+const SDL_EVENT_QUIT: u32 = 0x100;
+const SDL_EVENT_KEY_DOWN: u32 = 0x300;
+const SDL_EVENT_MOUSE_MOTION: u32 = 0x400;
+const SDL_EVENT_MOUSE_BUTTON_DOWN: u32 = 0x401;
+const SDL_EVENT_MOUSE_BUTTON_UP: u32 = 0x402;
+const SDL_EVENT_GAMEPAD_ADDED: u32 = 0x653;
+const SDL_EVENT_PEN_DOWN: u32 = 0x1302;
+const SDL_EVENT_PEN_UP: u32 = 0x1303;
+const SDL_EVENT_PEN_MOTION: u32 = 0x1306;
+const SDLK_ESCAPE: u32 = 0x1b;
+const SDLK_F11: u32 = 0x4000_0044;
 
 const SDL_INIT_AUDIO: u32 = 0x10;
 const SDL_INIT_VIDEO: u32 = 0x20;
@@ -1346,7 +1774,7 @@ unsafe extern "C" {
     fn SDL_PutAudioStreamData(stream: *mut c_void, data: *const c_void, len: i32) -> bool;
     fn SDL_Delay(ms: u32);
     fn SDL_WaitEventTimeout(event: *mut c_void, timeout_ms: i32) -> bool;
-    fn oto_poll(out: *mut OtoEvent) -> i32;
+    fn SDL_PollEvent(event: *mut SdlEvent) -> bool;
     #[link_name = "render_dump_fb"] fn c_render_dump_fb(path: *const c_char);
     #[link_name = "movie_close"] fn c_movie_close();
     #[link_name = "win_request_quit"] fn c_win_request_quit();
@@ -1480,9 +1908,74 @@ pub fn render_read(ren: *mut c_void) -> Option<(*mut c_void, i32, i32, i32, *con
               (*argb).pixels as *const u8))
     }
 }
+/// Mailbox-style event decoder.  SDL_Event is read through the `#[repr(C)]`
+/// mirror above; callers in Rust only see `OtoEvent`.
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_poll(out: *mut OtoEvent) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    // SAFETY: the union is 128 bytes and SDL_PollEvent writes one full event.
+    let mut event: SdlEvent = unsafe { core::mem::zeroed() };
+    while unsafe { SDL_PollEvent(&mut event) } {
+        let mut decoded = OtoEvent::default();
+        // SAFETY: the discriminant is the first word of every union member;
+        // the branch reads only the matching member.
+        match unsafe { event.type_ } {
+            SDL_EVENT_QUIT => decoded.kind = 1,
+            SDL_EVENT_KEY_DOWN => {
+                let key = unsafe { event.key };
+                if key.key == SDLK_ESCAPE {
+                    decoded.kind = 2;
+                } else if key.key == SDLK_F11 {
+                    decoded.kind = 3;
+                } else {
+                    continue;
+                }
+            }
+            SDL_EVENT_GAMEPAD_ADDED => {
+                decoded.kind = 4;
+                decoded.which = unsafe { event.gdevice }.which;
+            }
+            SDL_EVENT_PEN_DOWN | SDL_EVENT_PEN_UP | SDL_EVENT_PEN_MOTION => {
+                let pen = unsafe { event.ptouch };
+                decoded.kind = match unsafe { event.type_ } {
+                    SDL_EVENT_PEN_DOWN => 5,
+                    SDL_EVENT_PEN_MOTION => 6,
+                    _ => 7,
+                };
+                decoded.x = pen.x;
+                decoded.y = pen.y;
+            }
+            SDL_EVENT_MOUSE_MOTION => {
+                let motion = unsafe { event.motion };
+                decoded.kind = 8;
+                decoded.x = motion.x;
+                decoded.y = motion.y;
+            }
+            SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP => {
+                let button = unsafe { event.button };
+                decoded.kind = if unsafe { event.type_ } == SDL_EVENT_MOUSE_BUTTON_DOWN {
+                    9
+                } else {
+                    10
+                };
+                decoded.button = button.button as i32;
+                decoded.x = button.x;
+                decoded.y = button.y;
+            }
+            _ => continue,
+        }
+        // SAFETY: `out` is the caller's writable mailbox.
+        unsafe { *out = decoded };
+        return 1;
+    }
+    0
+}
+
 pub fn poll() -> Option<OtoEvent> {
     let mut ev = OtoEvent::default();
-    if unsafe { oto_poll(&mut ev) } != 0 { Some(ev) } else { None }
+    if oto_poll(&mut ev) != 0 { Some(ev) } else { None }
 }
 pub fn key_down(name: &str) -> bool {
     let key = match name {

@@ -1,20 +1,12 @@
-"""x86 -> C emitter for the Otomedius recompiler.
+"""Instruction IR shared by the recompiler front end and the Rust renderer.
 
-Code model
-----------
-Every discovered function becomes `void fn_00XXXXXX(void)`.  Registers live in
-a per-thread `cpu_t`, memory is the original 32-bit address space (`MEM`), and
-control flow inside a function is a C `goto`.
-
-`call`, `ret`, indirect jumps and tail jumps leave the function and come back
-through the dispatcher in `src/x86rt.rs`: it maps a 32-bit address to a
-(function, continuation) pair, so a return address is a first class entry
-point.  Native Win32 calls are inlined when the call target is an IAT slot.
+`recomp.py` decodes the original executable into `Program`/`Func`/`Block`
+objects; here those functions are split into basic blocks and each instruction
+is turned into a neutral statement form.  `rust_emit.py` renders that form as
+Rust source.  This module never opens an output file: the intermediate strings
+are an internal interchange format consumed by the renderer.
 """
-
 import re
-
-from capstone import x86 as cx
 
 import xdis
 
@@ -139,14 +131,11 @@ class Emitter:
         self.prog = prog
         self.out = []
         self.unhandled = {}
-        self.last_conts = []
         self.imp_slots = {}
         for dll, funcs in prog.pe.imports():
             for name, slot, _hint in funcs:
                 self.imp_slots[prog.base + slot] = (dll, name)
 
-    def w(self, line=""):
-        self.out.append(line)
 
     # --------------------------------------------------------------- operands
     def ea(self, op):
@@ -237,48 +226,6 @@ class Emitter:
                 return "x86_%s_write%d(cpu, %s, (uint32_t)(%s));" % (s, size * 8, ea, expr)
             return "M%d(%s) = (%s)(%s);" % (size * 8, ea, CTYPE[size], expr)
         raise ValueError("cannot write %r" % (op,))
-
-    # -------------------------------------------------------------- functions
-    def emit_function(self, fn):
-        prog = self.prog
-        fn.split(prog)
-        own = set(fn.addrs)
-        cont_of = {}
-        cid = 0
-        for blk in fn.blocks:
-            if blk.start == fn.entry:
-                continue
-            cid += 1
-            cont_of[blk.start] = cid
-        self.last_conts = [(a, c) for a, c in cont_of.items()]
-        self.w("/* %s @ %08x: %d blocks */" % (fn.name, fn.entry, len(fn.blocks)))
-        self.w("void %s(void)" % fn.name)
-        self.w("{")
-        self.w("  cpu_t *cpu = x86_cpu();")
-        if cont_of:
-            self.w("  switch (cpu->cont) {")
-            for a, c in sorted(cont_of.items(), key=lambda kv: kv[1]):
-                self.w("    case %d: cpu->cont = 0; goto L_%08x;" % (c, a))
-            self.w("    default: cpu->cont = 0; break;")
-            self.w("  }")
-        first = fn.entry if any(b.start == fn.entry for b in fn.blocks) else \
-            (fn.blocks[0].start if fn.blocks else fn.entry)
-        self.w("  goto L_%08x;" % first)
-        for blk in fn.blocks:
-            self.w("%s: ;" % blk.label)
-            for a, i in blk.insns:
-                self.w("  /* %08x  %-8s %s */" % (a, i.mnemonic, i.opstr))
-                for line in self.translate(fn, i, own):
-                    self.w("    " + line)
-        if fn.blocks:
-            last = fn.blocks[-1].insns[-1][1]
-            if last.mnemonic not in ("call", "jmp", "ret", "retf", "iret", "iretd",
-                                     "hlt", "ud2") and last.mnemonic not in xdis.COND_JUMPS:
-                # the body ends where another function starts: continue there
-                self.w("  /* falls through into the next function */")
-                self.w("  cpu->eip = 0x%xu; return;" % (last.addr + last.size))
-        self.w("}")
-        self.w()
 
     # -------------------------------------------------------------- translate
     def translate(self, fn, insn, own):

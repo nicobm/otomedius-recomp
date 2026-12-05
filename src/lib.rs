@@ -1,11 +1,11 @@
-//! Rust half of the Otomedius recompilation.
+//! Otomedius recompilation, entirely in Rust.
 //!
-//! The end state is 100 % Rust.  Today the generated game functions are still
-//! C (`recomp/gen/rc_*.c`), so this crate exposes a small C ABI and the native
-//! C code keeps compiling untouched.  `abi.rs` is the only unsafe boundary.
+//! The generated game crate exposes a small exported ABI with one function per
+//! recompiled entry point; this crate provides the runtime, the Win32/COM
+//! replacements and the platform layer behind that ABI.  `abi.rs` and
+//! `x87.rs` are the unsafe boundaries; every other module forbids unsafe code.
 //!
-//! Modules are ported one at a time; a module is "done" when its C counterpart
-//! is deleted from the build and `agent_tools/verify_binary.py` still passes.
+//! `agent_tools/verify_binary.py` is the acceptance gate.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -42,3 +42,4 @@ mod win32_misc;
 mod xmodel;
 mod x86rt;
 mod x86rt_wrappers;
+mod x87;

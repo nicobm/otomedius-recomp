@@ -1,8 +1,8 @@
-//! C ABI surface of the Rust x86 runtime.
+//! Exported ABI surface of the Rust x86 runtime.
 //!
-//! This file is the only unsafe part of the port: it casts the C `cpu_t*`
+//! This file is the only unsafe part of the port: it casts the `cpu_t*`
 //! handed in by generated code to `&mut x86rt::Cpu`, resolves the recompiled
-//! entry table, and exposes the few C TLS/global arrays the dispatcher reads.
+//! entry table, and exposes the few TLS/global arrays the dispatcher reads.
 //! All instruction and dispatcher logic lives in `x86rt.rs`.
 
 #![allow(clippy::missing_safety_doc)]
@@ -34,9 +34,9 @@ unsafe fn cpu_mut<'a>(c: *mut Cpu) -> &'a mut Cpu {
     unsafe { &mut *c }
 }
 
-/* --------------------------------------------------------- C-only state */
+/* ------------------------------------------------------- runtime state */
 pub(crate) fn tls_cpu_get() -> *mut Cpu {
-    // SAFETY: the C TLS slot holds either NULL or a pointer from `cpu()`.
+    // SAFETY: the TLS slot holds either NULL or a pointer from `cpu()`.
     unsafe { oto_tls_cpu_get() }
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn import_name(i: usize) -> Option<String> {
     if i >= 64 {
         return None;
     }
-    // SAFETY: the C array is fixed at 64 entries; strings live for the process.
+    // SAFETY: the array is fixed at 64 entries; strings live for the process.
     let p = unsafe { X86_IMPORT_NAME[i] };
     if p.is_null() {
         None
@@ -77,7 +77,7 @@ pub(crate) fn cpu_dead(i: usize) -> bool {
     if i >= 64 {
         return false;
     }
-    // SAFETY: the C array is fixed at 64 entries.
+    // SAFETY: the array is fixed at 64 entries.
     unsafe { X86_CPU_DEAD[i] != 0 }
 }
 
@@ -105,7 +105,7 @@ pub static mut x86_ret_log: [[u32; 2]; 64] = [[0; 2]; 64];
 pub static mut x86_ret_pos: u32 = 0;
 
 fn entry_base() -> *const X86Entry {
-    // `x86_entries` is the first element of the generated C table.
+    // `x86_entries` is the first element of the generated table.
     core::ptr::addr_of!(x86_entries)
 }
 
@@ -181,7 +181,7 @@ pub extern "C" fn x86_call_stdcall(target: u32, args: *const u32, nargs: i32) ->
     let slice = if args.is_null() || nargs <= 0 {
         &[][..]
     } else {
-        // SAFETY: the C caller passes `nargs` readable DWORDs.
+        // SAFETY: the caller passes `nargs` readable DWORDs.
         unsafe { std::slice::from_raw_parts(args, nargs as usize) }
     };
     x86rt::call_stdcall(target, slice)
@@ -500,8 +500,8 @@ pub extern "C" fn x86_sqrt(bits: u64) -> f64 {
 }
 
 /* ---------------------------------------------- generated-code ALU bridges
- * The generated crate calls `oto_x86_*` for the helpers that used to be
- * header inlines in x86rt.h.  They now dispatch to `x86rt`'s Rust bodies. */
+ * The generated crate calls `oto_x86_*` for the ALU helpers; they dispatch to
+ * `x86rt`'s Rust bodies. */
 macro_rules! alu {
     ($name:ident, $target:ident) => {
         #[unsafe(no_mangle)]

@@ -1,4 +1,4 @@
-//! Virtual e-Amusement card: Rust translation of `native/card.c`.
+//! Virtual e-Amusement card.
 //!
 //! Semantics are kept line for line where they matter to the game (status codes
 //! 9/10 of the ICCA reader, the cardmng status/info pairs and the 0x6B8-byte

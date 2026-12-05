@@ -1,9 +1,7 @@
-//! Program entry point: Rust translation of `main()` from
-//! `src/legacy_c/main.c`.
+//! Program entry point.
 //!
-//! The C-only helpers (signal handlers, setjmp-based thread exit, TLS, tick)
-//! live in `src/legacy_c/entry_helpers.c` and are reached through
-//! `crate::abi` until the runtime itself is ported.
+//! Signal handlers, the setjmp-based thread exit, TLS and tick helpers are
+//! reached through `crate::abi`.
 
 #![forbid(unsafe_code)]
 
@@ -13,7 +11,7 @@ use std::ffi::c_char;
 
 const RET_SENTINEL: u32 = 0xffff_fff1;
 
-/// Program body; the C ABI wrapper lives in `exports.rs`.
+/// Program body; the exported ABI wrapper lives in `exports.rs`.
 pub(crate) fn run(argc: i32, argv: *const *const c_char) -> i32 {
     let args = if argc > 0 { abi::read_c_argv(argv) } else { Vec::new() };
 

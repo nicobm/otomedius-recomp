@@ -1,8 +1,8 @@
-//! D3DX9 helpers: Rust translation of `src/legacy_c/d3dx9.c`.
+//! D3DX9 helpers: Rust translation of the original `d3dx9` module.
 //!
 //! Math helpers, DDS/TGA image information, texture creation by name, the
 //! ID3DXEffect stub and the HLE `.x` hierarchy all keep the semantics (and the
-//! bug fixes) of the C module.  Raw guest memory and C ABI entry points stay in
+//! bug fixes) of the original module.  Raw guest memory and exported ABI entry points stay in
 //! `abi.rs` / `d3dx9_wrappers.rs`; this module is entirely safe Rust.
 
 #![forbid(unsafe_code)]
@@ -24,7 +24,7 @@ const HARVEST_MAX: usize = 128;
 const HLE_MAX_CONTAINERS: usize = 512;
 const HLE_MAX_FRAMES: usize = 128;
 
-#[allow(dead_code)] // keeps the full C format enum, including unused L8/A8
+#[allow(dead_code)] // keeps the full format enum, including unused L8/A8
 #[derive(Clone, Copy)]
 enum Fmt {
     Argb = 0,
@@ -909,8 +909,8 @@ pub(crate) fn k_eff_get_value() {
     ret(0);
 }
 
-/* Declaration order from d3dx9effect.h: GetDesc..SetArrayRange is the
- * ID3DXBaseEffect block. */
+/* Declaration order of the D3DX9 effect interface: GetDesc..SetArrayRange is
+ * the ID3DXBaseEffect block. */
 pub(crate) static EFFECT_METHODS: [Method; 79] = [
     Method { func: Some(crate::d3dx9_wrappers::t_eff_queryinterface), nargs: 3 },
     Method { func: Some(crate::d3dx9_wrappers::t_eff_addref), nargs: 1 },
@@ -1079,8 +1079,8 @@ fn hle_mesh_object() -> u32 {
 struct Cont { addr: u32, mesh: i32, world: [f32; 16] }
 
 fn conts() -> &'static Mutex<Vec<Cont>> {
-    static C: OnceLock<Mutex<Vec<Cont>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(Vec::with_capacity(HLE_MAX_CONTAINERS)))
+    static CONTAINERS: OnceLock<Mutex<Vec<Cont>>> = OnceLock::new();
+    CONTAINERS.get_or_init(|| Mutex::new(Vec::with_capacity(HLE_MAX_CONTAINERS)))
 }
 
 fn mat_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
@@ -1198,7 +1198,7 @@ pub(crate) fn k_hle_mesh_draw() {
         }
     }
     // The engine passes the camera-to-world matrix in `w`; the effect view
-    // matrix stays zero, so draw uses inverse(camera) * frameW.  As in the C
+    // matrix stays zero, so draw uses inverse(camera) * frameW.  As in the original
     // module the composed matrix is a host-side array: the render ABI converts
     // host pointers back to guest addresses.
     let host: Option<[f32; 16]> = if let (Some(frame), true) = (fw, w != 0) {

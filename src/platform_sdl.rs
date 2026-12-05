@@ -1,5 +1,5 @@
 //! SDL3 window, input and presentation: Rust translation of
-//! `src/legacy_c/platform_sdl.c`.  SDL API calls live behind `crate::abi`;
+//! the original `platform_sdl` module.  SDL API calls live behind `crate::abi`;
 //! window layout, event mapping and audio queue policy are Rust.
 
 #![forbid(unsafe_code)]

@@ -1,10 +1,10 @@
-//! Rust translation of `src/legacy_c/render.c` — the software rasteriser.
+//! Rust translation of the original `render` module — the software rasteriser.
 //!
 //! The game submits fixed-function state and screen-space (or XYZ) vertices;
 //! this module rasterises them into a frame buffer that lives in emulated
 //! memory, so the game can read the back buffer back through `LockRect` and the
 //! platform backend can present it.  All unsafe guest-memory access is confined
-//! to `abi.rs`; every diagnostic and every pixel formula is translated from C.
+//! to `abi.rs`; every diagnostic and every pixel formula is translated from the original.
 
 #![forbid(unsafe_code)]
 
@@ -95,7 +95,7 @@ struct Renderer {
     stream_off: u32,
     light_dir: [f32; 3],
     light_col: [f32; 3],
-    /* C static locals, kept per renderer instance. */
+    /* Static locals, kept per renderer instance. */
     norender_v: i32,
     skip_on: i32,
     skip_n: u32,
@@ -148,7 +148,7 @@ fn lock() -> std::sync::MutexGuard<'static, Renderer> {
     renderer().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/* ------------------------------------------------------------- C semantics */
+/* ---------------------------------------------------------- original semantics */
 
 fn env_present(name: &str) -> bool { std::env::var_os(name).is_some() }
 
@@ -156,7 +156,7 @@ fn env_str(name: &str) -> String {
     std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// `getenv(x) && *x && *x != '0'` — the usual opt-in flag form in render.c.
+/// `getenv(x) && *x && *x != '0'` — the usual opt-in flag form.
 fn env_flag(name: &str) -> bool {
     std::env::var_os(name)
         .map(|v| { let b = v.to_string_lossy(); !b.is_empty() && !b.starts_with('0') })
@@ -260,7 +260,7 @@ fn default_proj(w: i32, h: i32) -> [f32; 16] {
     m
 }
 
-/// Read a texel from guest memory.  The C code samples the texture data
+/// Read a texel from guest memory.  The original renderer samples the texture data
 /// directly through `texture_argb()`'s pointer; doing the same here (instead
 /// of copying the whole texture) keeps `NORENDER` free of guest reads.
 fn tex_texel(tex: u32, tw: i32, th: i32, mut tx: i32, mut ty: i32,
@@ -1449,7 +1449,7 @@ fn write_matrix(addr: u32, m: &[f32; 16]) {
     for (i, v) in m.iter().enumerate() { abi::mem_set_u32(addr + i as u32 * 4, v.to_bits()); }
 }
 
-/* --------------------------------------------------------- public C ABI API */
+/* ------------------------------------------------------ public exported API */
 
 pub(crate) fn width() -> i32 { lock().width }
 pub(crate) fn height() -> i32 { lock().height }

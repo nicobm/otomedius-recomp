@@ -1,4 +1,4 @@
-//! C ABI wrappers for D3D9 texture/buffer/surface/shader COM methods.
+//! Exported ABI wrappers for D3D9 texture/buffer/surface/shader COM methods.
 
 macro_rules! fwd {
     ($name:ident => $target:path) => {

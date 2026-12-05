@@ -1,4 +1,4 @@
-//! Minimal window manager: Rust translation of `src/legacy_c/win32_user32.c`.
+//! Minimal window manager: Rust translation of the original `win32_user32` module.
 //!
 //! One window, one message queue, and the user32 import table.  All mutable
 //! state lives in safe atomics/mutexes; guest CPU manipulation goes through

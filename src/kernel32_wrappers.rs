@@ -1,4 +1,4 @@
-//! C ABI thunks and import table for the Rust kernel32 port.
+//! Exported ABI thunks and import table for the Rust kernel32 port.
 
 use crate::abi::ImportDef;
 use crate::kernel32::*;

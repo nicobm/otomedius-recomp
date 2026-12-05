@@ -1,10 +1,10 @@
-//! C ABI surface of the Rust port.
+//! Exported ABI surface of the Rust runtime.
 //!
 //! This is a thin forwarding layer: no game logic lives here.  It is separate
 //! from the safe modules so those modules can declare `#![forbid(unsafe_code)]`.
 //! `#[unsafe(no_mangle)]` is the Rust 2024 spelling, accepted by current rustc
-//! in edition 2021 as well; it exports the exact symbol names the remaining C
-//! callers (`src/legacy_c/avs.c`, `src/legacy_c/patches.c`) expect.
+//! in edition 2021 as well; it exports the exact symbol names the generated
+//! crate and the import tables expect.
 
 use crate::abi;
 use crate::abi::ImportDef;
@@ -881,8 +881,8 @@ pub extern "C" fn platform_draw_up(_prim: u32, _count: u32, _data: u32,
                                    _stride: u32, _fvf: u32) {}
 
 /* ---------------------------------------------------------------- render
- * Software rasteriser (translated from `src/legacy_c/render.c`).  The safe
- * logic lives in `render.rs`; this is only the C ABI forwarding layer.
+ * Software rasteriser (translated from the original `render` module).  The safe
+ * logic lives in `render.rs`; this is only the ABI forwarding layer.
  */
 fn render_guest_addr(p: *const std::ffi::c_void) -> u32 {
     if p.is_null() { 0 } else { abi::guest_addr(p as *const u8) }

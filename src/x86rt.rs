@@ -1,10 +1,9 @@
-//! Recompiled-x86 runtime: Rust translation of the old `src/legacy_c/x86rt.c`.
+//! Recompiled-x86 runtime: CPU state, dispatcher, instruction helpers and
+//! diagnostics.
 //!
-//! This module owns the CPU state, the dispatcher, the instruction helpers and
-//! the diagnostics.  The x87 register file is C `long double`, so those
-//! transcendental/80-bit helpers stay in `rust_abi.c`; the exported Rust entry
-//! points for everything else live in `x86rt_wrappers.rs`, which is also the
-//! only file in this pair allowed to touch raw pointers.
+//! The 80-bit x87 register file and its assembly/libm helpers live in
+//! `src/x87.rs`; the exported ABI entry points live in `x86rt_wrappers.rs`,
+//! which is also the only file in this pair allowed to touch raw pointers.
 //!
 //! All guest memory access goes through `crate::abi`.
 
@@ -18,13 +17,13 @@ use std::sync::{Mutex, OnceLock};
 pub(crate) const X86_RET_SENTINEL: u32 = 0xffff_fff1;
 pub(crate) const X86_MAX_CPUS: usize = 64;
 
-/// C `long double` is 16-byte aligned; Rust `[u8;16]` is not.  The x87 code in
-/// C interprets these bytes, so only the layout matters here.
+/// 80-bit extended values occupy the low ten bytes of a 16-byte slot, and the
+/// x87 assembly in `x87.rs` expects the same 16-byte stride and alignment.
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 pub struct F80(pub [u8; 16]);
 
-/// Mirror of the C `cpu_t` in `x86rt.h` (checked sizeof=384, align=16).
+/// Runtime CPU state shared with the generated crate (sizeof=384, align=16).
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 pub struct Cpu {
@@ -152,7 +151,7 @@ static TRACE: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
 static TRACE_POS: AtomicUsize = AtomicUsize::new(0);
 static DISPATCH_COUNT: AtomicU64 = AtomicU64::new(0);
 
-/// Updated by the header-inline `x86_ret_from` in generated C code.
+/// Updated by the inline `x86_ret_from` in generated code.
 // (Defined in `x86rt_wrappers.rs`, where `no_mangle` is allowed.)
 
 pub(crate) fn dispatch_count() -> u64 {
@@ -656,8 +655,7 @@ fn sub_flags(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
 }
 
 /* ----------------------------------------------- ALU helpers called by the
- * generated Rust crate (`oto_x86_*`).  They mirror the former header-inline
- * bodies in x86rt.h exactly, including the shift-count masking. */
+ * generated Rust crate (`oto_x86_*`), including the shift-count masking. */
 
 pub(crate) fn add(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
     let ua = mask(a, size) as u64;

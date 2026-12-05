@@ -13,10 +13,8 @@ recomp/gen/
 /target/
 /src/target/
 /src/Cargo.lock
-*.o
 *.a
 *.so
-version.h
 __pycache__/
 *.pyc
 

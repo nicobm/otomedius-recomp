@@ -1,7 +1,7 @@
-//! C ABI thunks and import table for the Rust D3DX9 helpers.
+//! Exported ABI thunks and import table for the Rust D3DX9 helpers.
 //!
 //! Every game call arrives through `d3dx9_imports`; the 35 entries keep the
-//! exact name and `nargs` of the C table because the dispatcher pops that many
+//! exact name and `nargs` of the original table because the dispatcher pops that many
 //! stack words after each thunk.
 
 use crate::abi::{self, ImportDef};

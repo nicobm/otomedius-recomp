@@ -1,6 +1,6 @@
 """Fail-fast memory guard for the VM builds.
 
-Heavy steps (PE discovery, C compilation, cargo builds) are monitored in the
+Heavy steps (PE discovery and cargo builds) are monitored in the
 background.  When either RAM or /dev/shm drops to 20% free it prints a WARNING;
 at 5% it prints an ABORT line and terminates the process immediately with
 status 3, so an agent reading the log notices and stops the whole task.  Any

@@ -1,4 +1,4 @@
-//! Direct3D 9 façade: Rust translation of `src/legacy_c/d3d9.c`.
+//! Direct3D 9 façade: Rust translation of the original `d3d9` module.
 //! COM objects live in guest memory; method calls arrive as native thunks.
 
 #![forbid(unsafe_code)]

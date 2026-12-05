@@ -2,17 +2,18 @@
 """Build a local copy of the game for tests, outside the Flatpak.
 
 This is a development helper, not the project build: the release artifact is
-still the Flatpak (`python3 build.py`).  It compiles the same sources
-with the host toolchain into `out/dev/`, so `agent_tools/verify_binary.py` can run the
-binary directly without reinstalling the app.
+still the Flatpak (`python3 build.py`).  It builds the same Rust crates with
+the host toolchain into `out/dev/`, so `agent_tools/verify_binary.py` can run
+the binary directly without reinstalling the app.
 
     python3 agent_tools/build_local.py ["/path/to/dump"]
     OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
         python3 agent_tools/verify_binary.py
 
-The host needs `cc`, `pkg-config`, the SDL3 and FreeType development files and
-the capstone Python module; the script prints the package-manager command when
-something is missing.  The dump is the same one the Flatpak build uses.
+The host needs a system linker, used only to link the Rust static
+libraries), `pkg-config`, the SDL3 and FreeType libraries and the capstone
+Python module; the script prints the package-manager command when something is
+missing.  The dump is the same one the Flatpak build uses.
 """
 
 import argparse
@@ -36,10 +37,10 @@ FIND_GAME = ROOT / "agent_tools" / "find_game.py"
 BUILD = ROOT / "agent_tools" / "build_game.py"
 
 HINTS = (
-    ("dnf", "sudo dnf install gcc pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone"),
+    ("dnf", "sudo dnf group install \"Development Tools\" && sudo dnf install pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone"),
     ("apt", "sudo apt install build-essential pkg-config libsdl3-dev libfreetype-dev python3-capstone"),
-    ("pacman", "sudo pacman -S gcc pkgconf sdl3 freetype2 python-capstone"),
-    ("zypper", "sudo zypper install gcc pkg-config sdl3-devel freetype2-devel python3-capstone"),
+    ("pacman", "sudo pacman -S base-devel pkgconf sdl3 freetype2 python-capstone"),
+    ("zypper", "sudo zypper install -t pattern devel_basis && sudo zypper install pkg-config sdl3-devel freetype2-devel python3-capstone"),
 )
 
 
@@ -76,7 +77,7 @@ def capstone_version():
 
 def dependency_report():
     say("Host test toolchain:")
-    say("  %-10s %s" % ("cc", first_line(query(["cc", "--version"]) or "") if have("cc") else "MISSING"))
+    say("  %-10s %s" % ("linker", first_line(query(["cc", "--version"]) or "") if have("cc") else "MISSING"))
     for label, package in (("SDL3", "sdl3"), ("FreeType", "freetype2")):
         version = query(["pkg-config", "--modversion", package]) if have("pkg-config") else None
         say("  %-10s %s" % (label, version or "MISSING"))
@@ -87,7 +88,7 @@ def dependency_report():
 def missing_packages():
     missing = []
     if not have("cc"):
-        missing.append("a C compiler")
+        missing.append("a system linker")
     if not have("pkg-config"):
         missing.append("pkg-config")
     if have("pkg-config"):
@@ -105,7 +106,7 @@ def print_install_hint():
         if have(manager):
             say("  " + command)
             return
-    say("  install a C compiler, pkg-config, SDL3 + FreeType development")
+    say("  install a system linker, pkg-config, SDL3 + FreeType")
     say("  packages and the capstone Python module with your package manager")
 
 

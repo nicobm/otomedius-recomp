@@ -1,5 +1,5 @@
 //! PE import binding and native thunks: Rust translation of
-//! `src/legacy_c/imports.c`.
+//! the original `imports` module.
 //!
 //! The thunk table is fixed-size and lives behind a mutex because the audio
 //! and loader threads dispatch through it while other threads register COM
