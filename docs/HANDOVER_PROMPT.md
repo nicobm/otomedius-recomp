@@ -26,11 +26,13 @@ Both gates pass on the default build:
 - `src/d3d9.rs`, `src/d3dx9.rs`, `src/render.rs`, `src/platform_sdl.rs`,
   `src/kernel32.rs`, `src/x86rt.rs`, `src/entry_helpers.rs` — the functional
   modules behind `src/exports.rs`.
-- `agent_tools/` — PE reader, x86 decoder, Rust emitter, build and verification
-  scripts. `agent_tools/x86_ir.py` holds the shared instruction IR;
-  `agent_tools/rust_emit.py` renders it as Rust.
-- `build.py` — Flatpak packaging for players. `agent_tools/build_local.py`
-  builds the host binary; `agent_tools/verify_binary.py` is the gate.
+- `build/` — production build pipeline used by `build.py`: dump finder, PE
+  reader, x86 decoder, Rust emitter, compiler and `/app` installer.
+  `build/x86_ir.py` holds the shared instruction IR; `build/rust_emit.py`
+  renders it as Rust.
+- `agent_tools/` — AI-only tooling: `build_local.py` (host test build),
+  `verify_binary.py` (gate) and `memguard.py`.
+- `build.py` — Flatpak packaging for players.
 
 ## Build
 

@@ -44,8 +44,8 @@ modules:
         PYTHONPATH: /app/lib/python/site-packages
         PATH: /usr/lib/sdk/rust-stable/bin:/app/bin:/usr/bin:/bin
     build-commands:
-      - python3 agent_tools/build_game.py
-      - python3 agent_tools/install_app.py
+      - python3 build/build_game.py
+      - python3 build/install_app.py
     sources:
       - type: dir
         path: ..

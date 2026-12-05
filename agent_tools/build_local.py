@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Build a local copy of the game for tests, outside the Flatpak.
 
-This is a development helper, not the project build: the release artifact is
-still the Flatpak (`python3 build.py`).  It builds the same Rust crates with
-the host toolchain into `out/dev/`, so `agent_tools/verify_binary.py` can run
-the binary directly without reinstalling the app.
+This is the AI-only development helper.  It builds the Rust crates with the
+host toolchain into `out/dev/`, so `agent_tools/verify_binary.py` can run the
+binary directly without reinstalling the Flatpak.
 
     python3 agent_tools/build_local.py ["/path/to/dump"]
     OTOMEDIUS_BIN=out/dev/otomedius-recomp OTOMEDIUS_DIR=out/game \
@@ -32,9 +31,9 @@ DEV = OUT / "dev"
 GEN = DEV / "gen"
 OBJ = DEV / "obj"
 BIN = DEV / "otomedius-recomp"
-SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
-FIND_GAME = ROOT / "agent_tools" / "find_game.py"
-BUILD = ROOT / "agent_tools" / "build_game.py"
+SHA256_FILE = ROOT / "build" / "exe.sha256"
+FIND_GAME = ROOT / "build" / "find_game.py"
+BUILD = ROOT / "build" / "build_game.py"
 
 HINTS = (
     ("dnf", "sudo dnf group install \"Development Tools\" && sudo dnf install pkgconf-pkg-config SDL3-devel freetype-devel python3-capstone"),

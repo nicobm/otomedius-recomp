@@ -2,13 +2,13 @@
 """Build the recompiled game from the dump with the Rust toolchain.
 
 The Flatpak manifest calls this with the sandbox defaults (`data/`, `out/gen`,
-`out/`).  `agent_tools/build_local.py` calls it with `--game/--gen/--obj/--bin` to
-produce the fast test binary outside the sandbox; that is the only other user,
-and it never writes into the Flatpak build tree.
+`out/`).  It can also be called with `--game/--gen/--obj/--bin` to produce a
+test binary outside the sandbox; that path never writes into the Flatpak build
+tree.
 
 Both halves of the program are Rust static libraries: the generated game crate
-and the hand-written runtime crate (`src/Cargo.toml`).  the system linker driver is used only as the
-system linker driver, never to compile a source file.
+and the hand-written runtime crate (`src/Cargo.toml`).  The system linker
+driver is used only to link, never to compile a source file.
 """
 
 import argparse
@@ -24,8 +24,8 @@ GAME = ROOT / "data"
 GEN = ROOT / "out" / "gen"
 OBJ = ROOT / "out" / "obj"
 BIN = ROOT / "out" / "otomedius-recomp"
-SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
-RECOMP = ROOT / "agent_tools" / "recomp.py"
+SHA256_FILE = ROOT / "build" / "exe.sha256"
+RECOMP = ROOT / "build" / "recomp.py"
 RUST_MANIFEST = ROOT / "src" / "Cargo.toml"
 
 

@@ -123,7 +123,8 @@ Local builds stage the dump and all extracted game files in RAM
 |---|---|
 | `src/` | Rust game runtime, Win32/D3D9/D3DX9 layer, renderer, SDL3 backend, x86 dispatcher |
 | `src/Cargo.toml` | Rust `staticlib` manifest |
-| `agent_tools/` | internal agent tooling: PE reader, x86 decoder, Rust emitter, build and verification scripts |
+| `build/` | production build pipeline used by `build.py`: dump finder, PE reader, x86 decoder, Rust emitter, compiler and `/app` installer |
+| `agent_tools/` | AI-only tooling: local test build, verification gate and memory guard |
 | `build.py` | Flatpak packaging: dump check, runtime/SDK, capstone wheel, `flatpak-builder`, install |
 | `flatpak/` | Flatpak manifest (`io.github.nicobm.OtomediusRecomp.yml`), desktop/metainfo/icon |
 | `docs/` | this file, agent rules and the current handover |

@@ -42,7 +42,7 @@ keep the proof surface small.
   from flathub in the **system** installation, via a GNOME polkit dialog
   (`pkexec`) if the remote is disabled; never from the user installation.
 - `src/Cargo.toml` declares the Rust `staticlib` built by
-  `agent_tools/build_game.py`. `src/` contains all Rust modules plus the
+  `build/build_game.py`. `src/` contains all Rust modules plus the
   temporary `src/legacy_c/` C sources; the old `native/` and root `recomp/`
   directories are gone. Ported C files are deleted from `src/legacy_c/`.
 - `src/legacy_c/rust_abi.c` is now the minimal C shim: the sigaction
@@ -120,14 +120,14 @@ runtime and system-layer module is Rust. The C file is 563 lines: 34 x87
 emulated-thread trampoline and the `SDL_Event` poll.
 
 Each module gets a Rust file with the same exported symbol names while C
-callers remain. `RUST_PORTED_C` in `agent_tools/build_game.py` lists files excluded
+callers remain. `RUST_PORTED_C` in `build/build_game.py` lists files excluded
 from the C compile; remove an entry when the C file is deleted.
 
 ## Phase 2 — Rust backend for the generated functions (done)
 
-`python3 agent_tools/recomp.py --lang rust --out <dir>` emits a complete Rust crate
+`python3 build/recomp.py --lang rust --out <dir>` emits a complete Rust crate
 for the 4 884 functions and the 73 756-entry dispatch table, and it is now the
-**default build path**: `agent_tools/build_game.py` always generates Rust and no
+**default build path**: `build/build_game.py` always generates Rust and no
 longer runs the C emitter. `cargo check` on that crate passes with **0 errors**
 and the plain `python3 agent_tools/build_local.py` + `agent_tools/verify_binary.py`
 gate passes with the whole game running from Rust, including the full rendered
@@ -138,7 +138,7 @@ instead of ~95 s.
 
 Do **not** hand-transcribe 4 884 functions. The recompiler already has a
 language-independent IR (`xdis.Program`, `emit.Func`/`Block`). Add
-`agent_tools/rust_emit.py`:
+`build/rust_emit.py`:
 
 - Same blocks and continuation ids as the C emitter.
 - A function becomes a `loop { match block { n => { ...; block = m; continue; } } }`;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install the built app into the Flatpak build root (/app) inside the sandbox.
 
-The manifest calls this after agent_tools/build_game.py.  It replaces the `mkdir -p`
+The manifest calls this after build/build_game.py.  It replaces the `mkdir -p`
 / `install -D` / `cp -a` commands the manifest used to run, so the Flatpak
 `build-commands` contain no shell any more.
 """
@@ -23,7 +23,7 @@ EXECUTABLES = (
 )
 
 DATA_FILES = (
-    (ROOT / "agent_tools" / "exe.sha256", GAME_SHARE / "exe.sha256", 0o644),
+    (ROOT / "build" / "exe.sha256", GAME_SHARE / "exe.sha256", 0o644),
     (
         ROOT / "flatpak" / (APP_ID + ".desktop"),
         SHARE / "applications" / (APP_ID + ".desktop"),

@@ -7,8 +7,13 @@ dump.
 
 **The project is 100 % Rust.** Every game, runtime and system-layer module is
 Rust source under `src/`; the generated game code is also Rust and is the only
-build path. Python exists only for the recompiler and build/test tooling in
-`agent_tools/` plus packaging in `build.py`.
+build path. `build/` is the production build pipeline used by `build.py`.
+`agent_tools/` is **only for the AI agent**. The one build entry point we care
+about there is `agent_tools/build_local.py`: it compiles on the host and
+deliberately **avoids flatpak-builder**. `agent_tools/verify_binary.py` and
+`agent_tools/memguard.py` support that local build. The player-facing
+`build.py` is a wrapper around flatpak-builder (inside toolbox/distrobox) and
+is not used for agent iteration.
 
 ## Source of truth
 
@@ -28,7 +33,9 @@ user in **Spanish**.
   native build**: `python3 agent_tools/build_local.py` compiles
   `out/dev/otomedius-recomp` and `python3 agent_tools/verify_binary.py` runs
   it. `python3 build.py` is only the Flatpak **production/package build for
-  players**; do not use `flatpak-builder` or `build.py` for iteration.
+  players**; it is a wrapper around flatpak-builder inside toolbox/distrobox.
+  Do not use `build.py` or flatpak-builder for agent iteration: use
+  `agent_tools/build_local.py`, which never invokes flatpak-builder.
   On Fedora it creates a toolbox container for `flatpak-builder`; on other
   distributions it installs distrobox with the host package manager and creates
   a Fedora container. Runtimes, the Rust SDK extension and the app are
@@ -106,7 +113,7 @@ working tree. Delegate conservatively:
 - Parallelise only read-only groundwork and implementations that own disjoint
   files (one module per subagent, with its own `src/<module>.rs` and
   `src/<module>_wrappers.rs`).
-- Serialise every edit to shared files: `agent_tools/build_game.py`,
+- Serialise every edit to shared files: `build/build_game.py`,
   `src/Cargo.toml`, `src/abi.rs`, `src/exports.rs`, `src/lib.rs` and the docs.
   The main agent reviews and integrates one report before another subagent
   touches those files.

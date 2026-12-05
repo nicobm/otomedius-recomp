@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Otomedius static recompiler driver.
 
-    python3 agent_tools/recomp.py --exe /path/to/otomedius.exe --out build/gen
+    python3 build/recomp.py --exe /path/to/otomedius.exe --out build/gen
 
 Reads the original PE, discovers every function, translates the x86 code and
 writes the Rust crate the runtime links against.  The discovery pass and the
@@ -40,9 +40,9 @@ def main(argv=None):
     ap.add_argument("--seed", action="append", default=[], metavar="ADDR",
                     help="extra entry point (hex), repeatable; needed for "
                          "functions only reached through a computed pointer")
-    ap.add_argument("--seeds-file", default="agent_tools/seeds.txt",
+    ap.add_argument("--seeds-file", default="build/seeds.txt",
                     help="file with one extra entry point per line "
-                         "(default: agent_tools/seeds.txt, '#' comments allowed)")
+                         "(default: build/seeds.txt, '#' comments allowed)")
     ap.add_argument("--lang", choices=("rust",), default="rust",
                     help="target language for the generated functions (rust)")
     args = ap.parse_args(argv)

@@ -96,7 +96,7 @@ def flatpak_target():
     if FLATPAK is None:
         fail("flatpak is not installed")
     if not app_installed():
-        fail("no installed Flatpak %s (run: python3 build.py)" % APP)
+        fail("no installed Flatpak %s" % APP)
     command = [
         FLATPAK,
         "run",
