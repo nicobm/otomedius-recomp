@@ -169,7 +169,7 @@ otomedius-recomp/
 │   ├── Cargo.toml                # Rust staticlib manifest
 │   ├── lib.rs, abi.rs, exports.rs, game_main.rs, …  # all Rust game/runtime code
 │   └── legacy_c/                 # remaining C until each port passes the gate:
-│       d3d9.c/.h, d3d9_objects.c, d3dx9.c, render.c,
+│       d3d9.h, d3d9_objects.c, d3dx9.c, render.c,
 │       platform_sdl.c, x86rt.c/.h,
 │       entry_helpers.c, rust_abi.c, win32.h, font.h, movie.h, platform.h, xmodel.h
 ├── agent_tools/                  # internal agent tooling, not user commands

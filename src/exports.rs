@@ -802,3 +802,40 @@ pub extern "C" fn win_host_path(path: *const std::ffi::c_char) -> *mut std::ffi:
     };
     abi::strdup_c(&text)
 }
+
+/* -------------------------------------------------------------- D3D9 façade */
+#[unsafe(no_mangle)]
+pub extern "C" fn emu_alloc(size: u32) -> u32 { crate::d3d9::emu_alloc(size) }
+#[unsafe(no_mangle)]
+pub extern "C" fn com_create_named(name: *const std::ffi::c_char, methods: *const crate::abi::Method,
+                                   count: i32, extra: u32) -> u32 {
+    let name = if name.is_null() { "COM" } else { abi::host_cstr(name) };
+    crate::d3d9::com_create_named(name, methods, count, extra)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn com_create(methods: *const crate::abi::Method, count: i32, extra: u32) -> u32 {
+    crate::d3d9::com_create(methods, count, extra)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn com_create_unused(methods: *const crate::abi::Method, count: i32, extra: u32) -> u32 {
+    crate::d3d9::com_create_unused(methods, count, extra)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn com_vtable(obj: u32) -> u32 { crate::d3d9::com_vtable(obj) }
+#[unsafe(no_mangle)]
+pub extern "C" fn com_refcount(obj: u32) -> u32 { crate::d3d9::com_refcount(obj) }
+#[unsafe(no_mangle)]
+pub extern "C" fn com_method_name(thunk: u32) -> *const std::ffi::c_char {
+    thread_local! {
+        static BUF: std::cell::RefCell<[u8; 96]> = const { std::cell::RefCell::new([0; 96]) };
+    }
+    let Some(name) = crate::d3d9::com_method_name(thunk) else { return std::ptr::null(); };
+    BUF.with(|buf| {
+        let mut buf = buf.borrow_mut();
+        let bytes = name.as_bytes();
+        let n = bytes.len().min(95);
+        buf[..n].copy_from_slice(&bytes[..n]);
+        buf[n] = 0;
+        buf.as_ptr() as *const std::ffi::c_char
+    })
+}

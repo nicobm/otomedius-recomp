@@ -842,3 +842,77 @@ pub fn log(msg: &str) {
         unsafe { oto_log_line(text.as_ptr()) }
     }
 }
+
+/* ---------------------------------------------------------------- D3D9/runtime C helpers */
+unsafe extern "C" {
+    #[link_name = "render_width"] fn c_render_width() -> i32;
+    #[link_name = "render_height"] fn c_render_height() -> i32;
+    #[link_name = "render_init"] fn c_render_init(w: i32, h: i32);
+    #[link_name = "render_present"] fn c_render_present();
+    #[link_name = "render_clear"] fn c_render_clear(count: i32, rects: u32, flags: u32, color: u32);
+    #[link_name = "render_set_viewport"] fn c_render_set_viewport(x: i32, y: i32, w: i32, h: i32);
+    #[link_name = "render_set_transform"] fn c_render_set_transform(state: u32, matrix: *const u8);
+    #[link_name = "render_get_transform"] fn c_render_get_transform(state: u32, out: *mut u8) -> i32;
+    #[link_name = "render_set_state"] fn c_render_set_state(state: u32, value: u32);
+    #[link_name = "render_set_sampler"] fn c_render_set_sampler(stage: u32, ty: u32, value: u32);
+    #[link_name = "render_set_texture"] fn c_render_set_texture(stage: u32, tex: u32);
+    #[link_name = "render_set_texture_stage_state"] fn c_render_set_texture_stage_state(stage: u32, ty: u32, value: u32);
+    #[link_name = "render_set_stream"] fn c_render_set_stream(stream: u32, vb: u32, off: u32, stride: u32);
+    #[link_name = "render_set_fvf"] fn c_render_set_fvf(fvf: u32);
+    #[link_name = "render_set_indices"] fn c_render_set_indices(ib: u32, base: u32);
+    #[link_name = "render_set_pixel_shader"] fn c_render_set_pixel_shader(ps: u32);
+    #[link_name = "render_draw"] fn c_render_draw(prim: u32, base: u32, min: u32, num: u32, start: u32, indexed: i32, count: u32);
+    #[link_name = "render_draw_up"] fn c_render_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32);
+    #[link_name = "render_set_target"] fn c_render_set_target(guest: u32, w: i32, h: i32);
+    #[link_name = "texture_create"] fn c_texture_create(w: u32, h: u32, levels: u32, usage: u32, fmt: u32, pool: u32) -> u32;
+    #[link_name = "buffer_create"] fn c_buffer_create(size: u32, usage: u32, fvf: u32, index: i32) -> u32;
+    #[link_name = "shader_create"] fn c_shader_create(code: u32, pixel: i32) -> u32;
+    #[link_name = "surface_create"] fn c_surface_create(w: u32, h: u32, fmt: u32, rt: i32) -> u32;
+    #[link_name = "surface_alias_backbuffer"] fn c_surface_alias(s: u32);
+    #[link_name = "surface_copy"] fn c_surface_copy(dst: u32, src: u32) -> i32;
+    #[link_name = "surface_pixels"] fn c_surface_pixels(s: u32) -> u32;
+    #[link_name = "surface_width"] fn c_surface_width(s: u32) -> i32;
+    #[link_name = "surface_height"] fn c_surface_height(s: u32) -> i32;
+}
+
+pub fn render_width() -> i32 { unsafe { c_render_width() } }
+pub fn render_height() -> i32 { unsafe { c_render_height() } }
+pub fn render_init(w: u32, h: u32) { unsafe { c_render_init(w as i32, h as i32) } }
+pub fn render_present() { unsafe { c_render_present() } }
+pub fn render_clear(count: u32, rects: u32, flags: u32, color: u32) { unsafe { c_render_clear(count as i32, rects, flags, color) } }
+pub fn render_set_viewport(x: u32, y: u32, w: u32, h: u32) { unsafe { c_render_set_viewport(x as i32, y as i32, w as i32, h as i32) } }
+pub fn render_set_transform(state: u32, matrix: u32) { unsafe { c_render_set_transform(state, guest_ptr(matrix)) } }
+pub fn render_get_transform(state: u32, out: u32) { unsafe { c_render_get_transform(state, guest_ptr(out) as *mut u8) }; }
+pub fn render_set_state(state: u32, value: u32) { unsafe { c_render_set_state(state, value) } }
+pub fn render_set_sampler(stage: u32, ty: u32, value: u32) { unsafe { c_render_set_sampler(stage, ty, value) } }
+pub fn render_set_texture(stage: u32, tex: u32) { unsafe { c_render_set_texture(stage, tex) } }
+pub fn render_set_texture_stage_state(stage: u32, ty: u32, value: u32) { unsafe { c_render_set_texture_stage_state(stage, ty, value) } }
+pub fn render_set_stream(stream: u32, vb: u32, off: u32, stride: u32) { unsafe { c_render_set_stream(stream, vb, off, stride) } }
+pub fn render_set_fvf(fvf: u32) { unsafe { c_render_set_fvf(fvf) } }
+pub fn render_set_indices(ib: u32, base: u32) { unsafe { c_render_set_indices(ib, base) } }
+pub fn render_set_pixel_shader(ps: u32) { unsafe { c_render_set_pixel_shader(ps) } }
+pub fn render_draw(prim: u32, base: u32, min: u32, num: u32, start: u32, indexed: i32, count: u32) {
+    unsafe { c_render_draw(prim, base, min, num, start, indexed, count) }
+}
+pub fn render_draw_up(prim: u32, count: u32, data: u32, stride: u32, fvf: u32) { unsafe { c_render_draw_up(prim, count, data, stride, fvf) } }
+pub fn render_set_target(guest: u32, w: i32, h: i32) { unsafe { c_render_set_target(guest, w, h) } }
+pub fn texture_create(w: u32, h: u32, levels: u32, usage: u32, fmt: u32, pool: u32) -> u32 {
+    unsafe { c_texture_create(w, h, levels, usage, fmt, pool) }
+}
+pub fn buffer_create(size: u32, usage: u32, fvf: u32, index: i32) -> u32 { unsafe { c_buffer_create(size, usage, fvf, index) } }
+pub fn shader_create(code: u32, pixel: i32) -> u32 { unsafe { c_shader_create(code, pixel) } }
+pub fn surface_create(w: u32, h: u32, fmt: u32, rt: i32) -> u32 { unsafe { c_surface_create(w, h, fmt, rt) } }
+pub fn surface_alias_backbuffer(s: u32) { unsafe { c_surface_alias(s) } }
+pub fn surface_copy(dst: u32, src: u32) -> bool { unsafe { c_surface_copy(dst, src) != 0 } }
+pub fn surface_pixels(s: u32) -> u32 { unsafe { c_surface_pixels(s) } }
+pub fn surface_width(s: u32) -> i32 { unsafe { c_surface_width(s) } }
+pub fn surface_height(s: u32) -> i32 { unsafe { c_surface_height(s) } }
+
+pub fn method_at(methods: *const Method, i: usize) -> Method {
+    // SAFETY: C callers pass a static array of `count` method_t entries.
+    unsafe { ptr::read_unaligned(methods.add(i)) }
+}
+
+pub fn native_register(func: Option<unsafe extern "C" fn()>, nargs: i32) -> u32 {
+    crate::imports::native_register(func, nargs, "")
+}
