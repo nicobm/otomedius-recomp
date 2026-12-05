@@ -633,6 +633,13 @@ trait Pipe: Sized {
 }
 impl Pipe for i32 {}
 
+/// Switch-style variable: unset or `0` means disabled.
+fn flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false)
+}
+
 fn model_key(data: &[u8]) -> u32 {
     let mut hash = 2166136261u32;
     let limit = data.len().min(4096);
@@ -644,7 +651,16 @@ fn model_key(data: &[u8]) -> u32 {
 }
 
 pub(crate) fn parse(data: &[u8], size: u32, is_player: i32) -> i32 {
-    if data.is_empty() { return -1; }
+    // The C parser rejected anything that was not a binary .x image before
+    // allocating a model slot; without this check arbitrary pak data could be
+    // mistaken for a model and replace the player slot.
+    if data.len() < 16
+        || data.get(..4) != Some(&b"xof "[..])
+        || data.get(8..11) != Some(&b"bin"[..])
+        || (size as usize) < 16
+    {
+        return -1;
+    }
     let key = model_key(data);
     let mut list = models().lock().unwrap_or_else(|e| e.into_inner());
     let mut slot = -1i32;
@@ -676,7 +692,7 @@ pub(crate) fn parse(data: &[u8], size: u32, is_player: i32) -> i32 {
         return if list[slot as usize].nframes != 0 { 0 } else { -1 };
     }
 
-    let verbose = std::env::var_os("OTOMEDIUS_XMODEL_DBG").is_some();
+    let verbose = flag("OTOMEDIUS_XMODEL_DBG");
     let mut parser = Parser::new(data, verbose);
     parser.pos = 16;
     parser.parse_templates();

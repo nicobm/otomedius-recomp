@@ -22,7 +22,7 @@ modules:
       - python3 -m pip install --no-index --no-build-isolation --find-links=. --target=/app/lib/python/site-packages capstone
     sources:
       - type: file
-        path: wheels/capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+        path: ../out/wheels/capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
 
   - name: sdl3
     buildsystem: cmake-ninja
@@ -44,8 +44,7 @@ modules:
         PYTHONPATH: /app/lib/python/site-packages
         PATH: /usr/lib/sdk/rust-stable/bin:/app/bin:/usr/bin:/bin
     build-commands:
-      - python3 agent_tools/test_build.py --production
-      - python3 agent_tools/install_app.py
+      - python3 build.py --inside-sandbox
     sources:
       - type: dir
         path: ..
@@ -58,7 +57,6 @@ modules:
           - data
           - game.zip
           - '*.zip'
-          - flatpak/wheels
           - '**/__pycache__'
           - '*.o'
       - type: archive

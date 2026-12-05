@@ -132,6 +132,10 @@ pub(crate) fn win_set_last_error(err: u32) {
 
 pub(crate) fn missing_import() {
     // Called through a registered thunk when a DLL/function is not implemented.
+    // An unresolved import must fail like a Win32 call that could not find the
+    // procedure: return 0 and set ERROR_PROC_NOT_FOUND, not whatever EAX the
+    // caller happened to have.
+    abi::ret32(0);
     win_set_last_error(127);
 }
 

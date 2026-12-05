@@ -57,6 +57,13 @@ const CANDIDATES: &[&str] = &[
 
 fn file_exists(p: &str) -> bool { !p.is_empty() && std::path::Path::new(p).is_file() }
 
+/// Switch-style variable: unset or `0` means disabled.
+fn flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false)
+}
+
 fn fc_match(pattern: &str) -> Option<String> {
     let out = Command::new("fc-match")
         .args(["-f", "%{file}", pattern])
@@ -78,7 +85,7 @@ fn pick_font() -> Option<String> {
 
 pub(crate) fn init() {
     if INIT_DONE.swap(true, Ordering::Relaxed) { return; }
-    if std::env::var_os("OTOMEDIUS_NO_FREETYPE").is_some() { return; }
+    if flag("OTOMEDIUS_NO_FREETYPE") { return; }
     if !abi::ft_init() {
         eprintln!("font: FT_Init_FreeType failed");
         return;
@@ -136,7 +143,7 @@ fn pixel_size(height: i32) -> u32 {
 
 fn open_face(height: i32) -> (u64, Vec<u8>) {
     let use_mem = !mem_font().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
-        && std::env::var_os("OTOMEDIUS_SYSFONT").is_none();
+        && !flag("OTOMEDIUS_SYSFONT");
     let px = pixel_size(height);
     if use_mem {
         let bytes = mem_font().lock().unwrap_or_else(|e| e.into_inner()).clone();

@@ -121,17 +121,11 @@ def main(argv=None):
 
     funcs = [x86_ir.Func(entry, prog) for entry in sorted(prog.funcs)]
     funcs = [f for f in funcs if f.addrs]
-    # A body that ends without a terminator continues in the next function's
-    # code: that address needs to be an entry point too.
-    for f in funcs:
-        f.split(prog)
-        if not f.blocks:
-            continue
-        last = f.blocks[-1].insns[-1][1]
-        if last.mnemonic not in ("call", "jmp", "ret", "retf", "iret", "iretd",
-                                 "hlt", "ud2") and last.mnemonic not in xdis.COND_JUMPS:
-            prog.extra_leaders = set(getattr(prog, "extra_leaders", set()))
-            prog.extra_leaders.add(last.addr + last.size)
+    # A body that ends without a terminator continues at the next address.
+    # Adding that address to prog.extra_leaders here has no effect: split()
+    # only considers leaders already inside the function, and discovery has
+    # finished.  The renderer records every fall-through edge while emitting
+    # and registers the address with the owning function/block in write_all().
     # The address table is produced by the renderer itself so that the
     # (address -> function, continuation) pairs can never disagree with the
     # generated switch statements.

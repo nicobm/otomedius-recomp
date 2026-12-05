@@ -135,11 +135,17 @@ class Program:
         """Resolve `jmp dword ptr [reg*4 + table]` into a tuple of targets."""
         if insn.mnemonic not in ("jmp", "ljmp") or len(insn.ops) != 1:
             return None
-        kind, disp, _scale, mem = insn.ops[0]
+        # ops entries are (kind, disp, operand_size, (base, index, scale)).
+        # The old code unpacked the third field as `_scale` and then tested
+        # `size` taken from the mem tuple - that is the index scale, not the
+        # operand size, so a non-dword jmp could be read as a dword table.
+        kind, disp, osize, mem = insn.ops[0]
         if kind != "mem" or mem is None:
             return None
-        _base, index, size = mem
-        if index is None or size != 4:
+        base, index, scale = mem
+        # Entries below are read as contiguous dwords, which is only valid for
+        # a dword operand with a scale-4 index and no base register.
+        if base is not None or index is None or osize != 4 or scale != 4:
             return None
         table = disp
         targets = []

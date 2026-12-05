@@ -9,6 +9,7 @@
 
 use crate::{abi, card, movie};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 static LAST_FREE_P: AtomicU32 = AtomicU32::new(0);
@@ -308,23 +309,40 @@ pub(crate) fn x86_patch_call(addr: u32) -> i32 {
         0x43f370 => {
             let this = abi::cpu_ecx();
             if this != 0 && abi::mem_u8(this.wrapping_add(0xa)) == 3 {
-                if movie::movie_wmv3_available() == 0 {
+                // Skip only when the movie was disabled or the decoder never
+                // produced a frame. Probing `ffmpeg -decoders` here was not
+                // reliable in the Flatpak and jumped the counter before the
+                // filter graph had a chance to start the decoder.
+                if enabled("OTOMEDIUS_NOMOVIE") || movie::movie_failed() != 0 {
                     static FIRED: AtomicBool = AtomicBool::new(false);
-                    if once(&FIRED) { abi::log("movie: no WMV3 decoder, skipping the intro"); }
+                    if once(&FIRED) {
+                        abi::log("movie: intro disabled or decoder produced no frames, skipping");
+                    }
                     abi::mem_set_u16(this.wrapping_add(8), 0xdf1);
                     return 0;
                 }
-                static LAST_MS: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
-                let now = Instant::now().elapsed().as_millis() as u64;
-                let last = *LAST_MS.lock().unwrap_or_else(|e| e.into_inner());
-                if last != 0 && now > last {
-                    let ticks = ((now - last) * 60 + 500) / 1000;
-                    if ticks > 1 {
-                        let t = abi::mem_u16(this.wrapping_add(8)) as u64 + ticks - 1;
-                        abi::mem_set_u16(this.wrapping_add(8), t.min(0xdf1) as u16);
+                // Measure against a fixed start: Instant::now().elapsed() would
+                // always be ~0 and the movie timer would never be advanced.
+                static START: OnceLock<Instant> = OnceLock::new();
+                static LAST: std::sync::Mutex<(u32, u64)> = std::sync::Mutex::new((0, 0));
+                let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+                let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+                if last.0 != this {
+                    // A new COpeningMan: reset the baseline instead of using a
+                    // timestamp from a previous movie or the boot probe.
+                    *last = (this, now);
+                } else {
+                    let prev = last.1;
+                    if now > prev {
+                        let ticks = ((now - prev) * 60 + 500) / 1000;
+                        if ticks > 1 {
+                            let timer = abi::mem_u16(this.wrapping_add(8)) as u64;
+                            let advanced = timer + ticks.min(4) - 1;
+                            abi::mem_set_u16(this.wrapping_add(8), advanced.min(0xdf1) as u16);
+                        }
                     }
+                    last.1 = now;
                 }
-                *LAST_MS.lock().unwrap_or_else(|e| e.into_inner()) = now;
             }
             return 0;
         }

@@ -57,7 +57,13 @@ fn ret(v: u32) { abi::ret32(v) }
 fn mf(addr: u32) -> f32 { f32::from_bits(abi::mem_u32(addr)) }
 fn sf(addr: u32, value: f32) { abi::mem_set_f32(addr, value) }
 fn farg(i: i32) -> f32 { mf(abi::cpu_esp() + 4 + 4 * i as u32) }
-fn env(name: &str) -> bool { std::env::var_os(name).is_some() }
+/// Switch-style variable: unset or `0` means disabled, as in the original
+/// `getenv(x) && *x && *x != '0'` checks.
+fn env(name: &str) -> bool {
+    std::env::var_os(name)
+        .map(|v| { let s = v.to_string_lossy(); !s.is_empty() && !s.starts_with('0') })
+        .unwrap_or(false)
+}
 fn env_str(name: &str) -> Option<String> {
     std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())
 }
@@ -313,21 +319,27 @@ pub(crate) fn k_vec2_normalize() {
     ret(o);
 }
 
-fn transform_vec3(o: u32, v: u32, m: u32, w: bool, coord: bool) {
+fn transform_vec3(o: u32, v: u32, m: u32, vector4: bool, coord: bool) {
     let f = read_f32(v, 3);
     let a = read_f32(m, 16);
     let x = f[0]; let y = f[1]; let z = f[2];
-    let dw = x*a[3] + y*a[7] + z*a[11] + a[15];
-    if w {
-        let div = if coord && dw == 0.0 { 1.0 } else { dw };
-        sf(o, (x*a[0] + y*a[4] + z*a[8] + a[12]) / div);
-        sf(o + 4, (x*a[1] + y*a[5] + z*a[9] + a[13]) / div);
-        sf(o + 8, (x*a[2] + y*a[6] + z*a[10] + a[14]) / div);
+    let px = x*a[0] + y*a[4] + z*a[8] + a[12];
+    let py = x*a[1] + y*a[5] + z*a[9] + a[13];
+    let pz = x*a[2] + y*a[6] + z*a[10] + a[14];
+    let pw = x*a[3] + y*a[7] + z*a[11] + a[15];
+    if vector4 {
+        if coord {
+            // D3DXVec3TransformCoord returns a D3DXVECTOR3 and divides by w.
+            let div = if pw == 0.0 { 1.0 } else { pw };
+            sf(o, px / div); sf(o + 4, py / div); sf(o + 8, pz / div);
+        } else {
+            // D3DXVec3Transform returns a D3DXVECTOR4: xyz are NOT divided and
+            // the homogeneous w must be written to the fourth component.
+            sf(o, px); sf(o + 4, py); sf(o + 8, pz); sf(o + 12, pw);
+        }
     } else {
-        sf(o, x*a[0] + y*a[4] + z*a[8] + a[12]);
-        sf(o + 4, x*a[1] + y*a[5] + z*a[9] + a[13]);
-        sf(o + 8, x*a[2] + y*a[6] + z*a[10] + a[14]);
-        if coord { sf(o + 12, dw); }
+        // D3DXVec3TransformNormal writes only three components.
+        sf(o, px); sf(o + 4, py); sf(o + 8, pz);
     }
 }
 
@@ -414,8 +426,11 @@ pub(crate) fn k_plane_transform() {
     let (o, p, m) = (arg(0), arg(1), arg(2));
     let f = read_f32(p, 4);
     let a = read_f32(m, 16);
+    // D3DXPlaneTransform computes out[j] = sum_i p[i] * M[j][i]: read each
+    // matrix row contiguously, not a column as `a[j]`, `a[4+j]`, ... would.
     for j in 0..4 {
-        sf(o + j as u32 * 4, f[0]*a[j] + f[1]*a[4+j] + f[2]*a[8+j] + f[3]*a[12+j]);
+        let row = j * 4;
+        sf(o + j as u32 * 4, f[0]*a[row] + f[1]*a[row+1] + f[2]*a[row+2] + f[3]*a[row+3]);
     }
     ret(o);
 }

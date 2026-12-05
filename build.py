@@ -8,7 +8,9 @@ distributions it installs distrobox with the host package manager and creates a
 Fedora container.  `flatpak-builder` runs inside that container, so the host is
 never polluted with build packages.  Flatpak runtimes, the Rust SDK extension
 and the app itself are installed through flatpak in the user installation,
-which the host also sees.
+which the host also sees. The `flatpak/` directory holds only the manifest and
+its desktop/metainfo/icon assets; every generated file, including the capstone
+wheel, goes under `out/`.
 
     python3 build.py [--debug] "/path/to/your/game/dump.zip"
     python3 build.py [--debug] /path/to/dump.rar
@@ -27,10 +29,11 @@ not needed to play, so it is not installed by default.
 The manifest uses this directory as its source tree and a generic game.zip
 for the game data: the repository never hardcodes the name of a particular
 dump, and no source snapshot is needed.  agent_tools/find_game.py does the
-searching, hash check and zip normalization.  agent_tools/test_build.py does the
-translation and the compile/link inside the sandbox.  The Freedesktop Platform
+searching, hash check and zip normalization.  `build.py --inside-sandbox` does
+the translation, compile/link and /app install inside the sandbox, reusing the
+native pipeline in agent_tools/test_build.py.  The Freedesktop Platform
 and SDK 26.08 are installed automatically if they are missing, and the Python
-build dependency is downloaded into flatpak/wheels/ on the first run; the
+build dependency is downloaded into out/wheels/ on the first run; the
 Flatpak build itself has no network access.
 
 The result is exported to the persistent repo/ directory and installed
@@ -58,11 +61,15 @@ TOOLBOX_NAME = "otomedius-recomp"
 IN_TOOLBOX_ENV = "OTOMEDIUS_IN_TOOLBOX"
 DISTROBOX_NAME = "otomedius-recomp"
 IN_DISTROBOX_ENV = "OTOMEDIUS_IN_DISTROBOX"
+IN_SANDBOX_ENV = "OTOMEDIUS_IN_SANDBOX"
 MANIFEST = "flatpak/" + APP_ID + ".yml"
 RUNTIME_REF = "org.freedesktop.Platform//26.08"
 SDK_REF = "org.freedesktop.Sdk//26.08"
 RUST_SDK_REF = "org.freedesktop.Sdk.Extension.rust-stable//26.08"
-WHEELS = ROOT / "flatpak" / "wheels"
+# The WMV3 decoder used by the intro lives in the codecs-extra extension.
+# Its branch is the runtime version plus "-extra" (Freedesktop SDK 25.08+).
+CODECS_REF = "org.freedesktop.Platform.codecs-extra//26.08-extra"
+WHEELS = ROOT / "out" / "wheels"
 CAPSTONE = "capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
 CAPSTONE_SHA256 = "273fd8d747d2e35c88f91450be51a603ecfaafb00d96d9f315dcb8689c86193e"
 CAPSTONE_URL = (
@@ -416,8 +423,8 @@ def install_flatpak_ref(ref):
 
     print("error: could not install %s" % ref, file=sys.stderr)
     print("  install it manually with:", file=sys.stderr)
-    print("    flatpak install -y flathub %s %s %s"
-          % (RUNTIME_REF, SDK_REF, RUST_SDK_REF), file=sys.stderr)
+    print("    flatpak install -y flathub %s %s %s %s"
+          % (RUNTIME_REF, SDK_REF, RUST_SDK_REF, CODECS_REF), file=sys.stderr)
     return False
 
 
@@ -624,6 +631,55 @@ def build_and_install(with_debug, origins):
     say("Installed %s. Run it with: flatpak run %s" % (APP_ID, APP_ID))
 
 
+# --inside-sandbox: the only Flatpak build entry point. The manifest runs this
+# in the SDK sandbox; every command here is native. Agent builds use
+# agent_tools/test_build.py instead and never touch build.py.
+
+def sandbox_build():
+    """Translate and compile the game with the shared native pipeline."""
+    sys.path.insert(0, str(ROOT / "agent_tools"))
+    import test_build as native
+
+    game = ROOT / "data"
+    if not (game / "otomedius.exe").is_file():
+        die("no otomedius.exe in %s (the manifest extracts the dump there)" % game)
+    if not (game / "Data").is_dir():
+        die("no Data/ next to otomedius.exe in %s" % game)
+    native.build(game, ROOT / "out" / "gen", ROOT / "out" / "obj",
+                 ROOT / "out" / "otomedius-recomp")
+    say("Built %s" % (ROOT / "out" / "otomedius-recomp"))
+
+
+def sandbox_install():
+    """Install the built app into /app inside the Flatpak build sandbox."""
+    app = Path("/app")
+    share = app / "share"
+    data = share / "otomedius-recomp"
+    files = (
+        (ROOT / "out" / "otomedius-recomp", app / "bin" / "otomedius-recomp", 0o755),
+        (ROOT / "agent_tools" / "exe.sha256", data / "exe.sha256", 0o644),
+        (ROOT / "flatpak" / (APP_ID + ".desktop"),
+         share / "applications" / (APP_ID + ".desktop"), 0o644),
+        (ROOT / "flatpak" / (APP_ID + ".svg"),
+         share / "icons" / "hicolor" / "scalable" / "apps" / (APP_ID + ".svg"), 0o644),
+        (ROOT / "flatpak" / (APP_ID + ".metainfo.xml"),
+         share / "metainfo" / (APP_ID + ".metainfo.xml"), 0o644),
+    )
+    for source, target, mode in files:
+        if not source.is_file():
+            die("missing %s" % source)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        os.chmod(target, mode)
+
+    game = ROOT / "data"
+    if not game.is_dir():
+        die("missing %s (the manifest extracts the dump there)" % game)
+    data.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(game, data / "game", dirs_exist_ok=True, symlinks=True)
+    say("Installed %s into %s" % (APP_ID, app))
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="Build and install the Otomedius Flatpak locally.")
     parser.add_argument(
@@ -641,9 +697,20 @@ def main(argv):
         action="store_true",
         help="report (and on Fedora install) host dependencies, then exit",
     )
+    parser.add_argument(
+        "--inside-sandbox",
+        action="store_true",
+        help="Flatpak manifest mode: build and install into /app, then exit",
+    )
     args = parser.parse_args(argv)
 
     os.chdir(ROOT)
+
+    if args.inside_sandbox:
+        os.environ[IN_SANDBOX_ENV] = "1"
+        sandbox_build()
+        sandbox_install()
+        return
 
     if not in_build_container():
         if is_fedora():
@@ -672,13 +739,13 @@ def main(argv):
 
     # 3. The Freedesktop runtime, SDK and Rust extension required by the
     #    manifest.  Always from flathub in the system installation.
-    for ref in (RUNTIME_REF, SDK_REF, RUST_SDK_REF):
+    for ref in (RUNTIME_REF, SDK_REF, RUST_SDK_REF, CODECS_REF):
         if not install_flatpak_ref(ref):
             raise SystemExit(1)
 
     # 4. Python build dependencies.  flatpak-builder needs them before it
     #    starts the build, and the build sandbox has no network: fetch the
-    #    exact wheel once and keep it in flatpak/wheels/ (ignored by git).
+    #    exact wheel once and keep it in out/wheels/ (ignored by git).
     WHEELS.mkdir(parents=True, exist_ok=True)
     fetch_wheel(CAPSTONE_URL, WHEELS / CAPSTONE, CAPSTONE_SHA256)
 

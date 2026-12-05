@@ -271,6 +271,10 @@ class RustEmitter:
         self.prog = prog
         self.emitter = x86_ir.Emitter(prog)
         self.out = []
+        # Fall-through edges that leave a function need a dispatch-table entry:
+        # they are not branch targets and discovery never traced them as entries.
+        self.fallthroughs = set()
+        self.owner_by_addr = {}
 
     def function(self, fn):
         fn.split(self.prog)
@@ -301,7 +305,12 @@ class RustEmitter:
         self.out.append("    match block {")
         for blk in fn.blocks:
             self.out.append("      %d => {" % blocks["%08x" % blk.start])
+            cid = blocks["%08x" % blk.start]
             for addr, insn in blk.insns:
+                # Remember which function/block every emitted address belongs
+                # to, so a fall-through into the middle of a block can be
+                # registered with the right continuation in write_all().
+                self.owner_by_addr[addr] = (fn.entry, cid)
                 for line in self.emitter.translate(fn, insn, own):
                     rust = convert_line(line, blocks)
                     if rust is not None:
@@ -313,9 +322,12 @@ class RustEmitter:
                 if last.mnemonic not in ("call", "jmp", "ret", "retf", "iret",
                                          "iretd", "hlt", "ud2") and last.mnemonic not in xdis.COND_JUMPS:
                     nxt = last.addr + last.size
-                    if nxt in blocks:
-                        self.out.append("        { block = %d; continue 'blocks; }" % blocks[nxt])
+                    # `blocks` is keyed by "%08x" strings, not integers.
+                    if "%08x" % nxt in blocks:
+                        self.out.append("        { block = %d; continue 'blocks; }"
+                                        % blocks["%08x" % nxt])
                     else:
+                        self.fallthroughs.add(nxt)
                         self.out.append("        cpu.eip = 0x%xu32; return;" % nxt)
             self.out.append("      }")
         self.out.append("      _ => unreachable!(),")
@@ -337,8 +349,6 @@ RUNTIME_EXTERNS = """    pub fn oto_x86_adc(c: *mut Cpu, a: u32, b: u32, size: i
     pub fn x86_bad_cont(r#fn: u32);
     pub fn x86_bad_target(addr: u32);
     pub fn oto_x86_bt(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
-    pub fn x86_btc(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
-    pub fn x86_btr(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
     pub fn oto_x86_bts(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
     pub fn x86_call_stdcall(target: u32, args: *mut u32, nargs: i32) -> u32;
     pub fn oto_x86_cmp(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
@@ -425,7 +435,7 @@ RUNTIME_EXTERNS = """    pub fn oto_x86_adc(c: *mut Cpu, a: u32, b: u32, size: i
     pub fn x86_pop32(c: *mut Cpu, dst: *mut u32);
     pub fn x86_popad(c: *mut Cpu);
     pub fn x86_popfd(c: *mut Cpu);
-    pub fn x86_pshufd(c: *mut Cpu, r: i32, imm: i32, src: u64);
+    pub fn x86_pshufd(c: *mut Cpu, r: i32, imm: i32, src_lo: u64, src_hi: u64);
     pub fn x86_pslld(c: *mut Cpu, r: i32, cnt: i32);
     pub fn x86_psllq(c: *mut Cpu, r: i32, cnt: i32);
     pub fn x86_psllw(c: *mut Cpu, r: i32, cnt: i32);
@@ -456,12 +466,13 @@ RUNTIME_EXTERNS = """    pub fn oto_x86_adc(c: *mut Cpu, a: u32, b: u32, size: i
     pub fn oto_x86_shld(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32;
     pub fn oto_x86_shr(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
     pub fn oto_x86_shrd(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32;
-    pub fn x86_shufpd(c: *mut Cpu, r: i32, v: u64, imm: i32);
+    pub fn x86_shufpd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, imm: i32);
     pub fn oto_x86_signext(v: u32, bits: i32) -> u32;
     pub fn x86_sqrt(bits: u64) -> f64;
     pub fn x86_sse_comis(c: *mut Cpu, a: u64, b: u64);
     pub fn x86_sse_copy(c: *mut Cpu, d: i32, s: i32, size: i32);
     pub fn x86_sse_intop(c: *mut Cpu, r: i32, v: u64, op: i32);
+    pub fn x86_sse_padd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, dwords: i32, sub: i32);
     pub fn x86_sse_load(c: *mut Cpu, ea: u32, size: i32) -> u64;
     pub fn x86_sse_load_xmm(c: *mut Cpu, r: i32, ea: u32, size: i32);
     pub fn x86_sse_setop(c: *mut Cpu, r: i32, size: i32, a: u64, b: u64, op: i32);
@@ -493,6 +504,16 @@ pub unsafe fn x86_add(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_a
 pub unsafe fn x86_and(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_and(c, a, b, size) }
 pub unsafe fn x86_bt(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32 { oto_x86_bt(c, a, bit, size) }
 pub unsafe fn x86_bts(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32 { oto_x86_bts(c, a, bit, size) }
+// The runtime has no btr/btc export; reuse bt() to set CF from the old bit and
+// compute the value the emitter writes back to the r/m operand.
+pub unsafe fn x86_btr(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32 {
+    let _ = oto_x86_bt(c, a, bit, size);
+    a & !(1u32 << (bit & ((size * 8) as u32 - 1)))
+}
+pub unsafe fn x86_btc(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32 {
+    let _ = oto_x86_bt(c, a, bit, size);
+    a ^ (1u32 << (bit & ((size * 8) as u32 - 1)))
+}
 pub unsafe fn x86_cmp(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_cmp(c, a, b, size) }
 pub unsafe fn x86_dec(c: *mut Cpu, a: u32, size: i32) -> u32 { oto_x86_dec(c, a, size) }
 pub unsafe fn x86_imul2(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32 { oto_x86_imul2(c, a, b, size) }
@@ -552,12 +573,21 @@ unsafe extern "C" {
 %s
 }
 
-// The decoder always passes guest bytes/words at their 32-bit promoted width,
-// so reads return u32 to keep the generated calls type-correct.  The original
-// instruction widens the u32 operand to uint64_t; Rust needs the cast spelled out.
+// PINSRW's r/m16 source is promoted to u32 for register operands, but a memory
+// operand comes from x86_sse_load() as u64.  Accept both widths so the emitted
+// call type-checks in either case.
+pub trait PinsrwSrc {
+    fn pinsrw_bits(self) -> u64;
+}
+impl PinsrwSrc for u32 {
+    fn pinsrw_bits(self) -> u64 { self as u64 }
+}
+impl PinsrwSrc for u64 {
+    fn pinsrw_bits(self) -> u64 { self }
+}
 #[inline(always)]
-pub unsafe fn x86_pinsrw(c: *mut Cpu, r: i32, idx: i32, v: u32) {
-    x86_pinsrw_raw(c, r, idx, v as u64)
+pub unsafe fn x86_pinsrw<S: PinsrwSrc>(c: *mut Cpu, r: i32, idx: i32, v: S) {
+    x86_pinsrw_raw(c, r, idx, v.pinsrw_bits())
 }
 #[inline(always)]
 pub unsafe fn mem_u8(a: u32) -> u32 { ptr::read_unaligned(MEM.add(a as usize) as *const u8) as u32 }
@@ -595,6 +625,8 @@ def write_all(prog, funcs, out, chunk=120):
 
     table = {f.entry: (f.entry, 0) for f in funcs}
     modules = []
+    all_fallthroughs = set()
+    owner_by_addr = {}
     for i in range(0, len(funcs), chunk):
         part = funcs[i:i + chunk]
         name = "gen_%03d" % (i // chunk)
@@ -607,9 +639,20 @@ def write_all(prog, funcs, out, chunk=120):
             for addr, cid in conts.items():
                 if addr not in table:
                     table[addr] = (f.entry, cid)
+        all_fallthroughs.update(em.fallthroughs)
+        owner_by_addr.update(em.owner_by_addr)
         with open(os.path.join(out, name + ".rs"), "w") as fh:
             fh.write("use crate::runtime::*;\n\n" + "\n".join(body))
         modules.append(name)
+
+    # A block that runs off the end of its function sets eip to the next
+    # address; that address may be an instruction inside another function's
+    # block, which discovery never made an entry point.  Register it with the
+    # owning function and the continuation of the block that contains it, so
+    # find_entry() resumes there instead of reporting a bad target.
+    for addr in sorted(all_fallthroughs):
+        if addr not in table and addr in owner_by_addr:
+            table[addr] = owner_by_addr[addr]
 
     with open(os.path.join(out, "lib.rs"), "w") as fh:
         fh.write("// Generated by rust_emit.py - do not edit.\n")

@@ -86,8 +86,11 @@ pub(crate) fn io_get_control_status_buffer() {
         if pad.coinmech != 0 { sys |= 0x04; }
         abi::mem_set_u8(buf.wrapping_add(0x10), sys as u8);
 
-        let pressed = coin && !COIN_PREV.swap(coin, Ordering::Relaxed);
-        if pressed {
+        // The edge detector must be updated on release too.  With
+        // `coin && COIN_PREV.swap(...)` the swap was short-circuited while no
+        // coin was inserted, so only the very first press ever counted.
+        let prev = COIN_PREV.swap(coin, Ordering::Relaxed);
+        if coin && !prev {
             COINS.fetch_add(1, Ordering::Relaxed);
         }
     }

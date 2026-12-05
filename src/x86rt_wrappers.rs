@@ -419,12 +419,12 @@ pub extern "C" fn x86_sse_unpck(c: *mut Cpu, r: i32, v: u64, high: i32, dwords: 
     x86rt::sse_unpck(unsafe { cpu_mut(c) }, r, v, high, dwords)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_shufpd(c: *mut Cpu, r: i32, v: u64, imm: i32) {
-    x86rt::shufpd(unsafe { cpu_mut(c) }, r, v, imm)
+pub extern "C" fn x86_shufpd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, imm: i32) {
+    x86rt::shufpd(unsafe { cpu_mut(c) }, r, v_lo, v_hi, imm)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_pshufd(c: *mut Cpu, r: i32, imm: i32, src: u64) {
-    x86rt::pshufd(unsafe { cpu_mut(c) }, r, imm, src)
+pub extern "C" fn x86_pshufd(c: *mut Cpu, r: i32, imm: i32, src_lo: u64, src_hi: u64) {
+    x86rt::pshufd(unsafe { cpu_mut(c) }, r, imm, src_lo, src_hi)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_psrlq(c: *mut Cpu, r: i32, cnt: i32) {
@@ -436,11 +436,11 @@ pub extern "C" fn x86_psllq(c: *mut Cpu, r: i32, cnt: i32) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_psrld(c: *mut Cpu, r: i32, cnt: i32) {
-    x86rt::psrlq(unsafe { cpu_mut(c) }, r, cnt)
+    x86rt::psrld(unsafe { cpu_mut(c) }, r, cnt)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_pslld(c: *mut Cpu, r: i32, cnt: i32) {
-    x86rt::psllq(unsafe { cpu_mut(c) }, r, cnt)
+    x86rt::pslld(unsafe { cpu_mut(c) }, r, cnt)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_psraw(c: *mut Cpu, r: i32, cnt: i32) {
@@ -452,11 +452,15 @@ pub extern "C" fn x86_psrad(c: *mut Cpu, r: i32, cnt: i32) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_psrlw(c: *mut Cpu, r: i32, cnt: i32) {
-    x86rt::psrlq(unsafe { cpu_mut(c) }, r, cnt)
+    x86rt::psrlw(unsafe { cpu_mut(c) }, r, cnt)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_psllw(c: *mut Cpu, r: i32, cnt: i32) {
-    x86rt::psllq(unsafe { cpu_mut(c) }, r, cnt)
+    x86rt::psllw(unsafe { cpu_mut(c) }, r, cnt)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_sse_padd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, dwords: i32, sub: i32) {
+    x86rt::sse_padd(unsafe { cpu_mut(c) }, r, v_lo, v_hi, dwords, sub)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_pmovmskb(c: *mut Cpu, r: i32) -> u32 {

@@ -925,7 +925,9 @@ impl Renderer {
             /* engine glow */
             (0.0,0.0,-2.0,0xFFFFFF40), (0.3,0.0,-2.35,0xFFFFFF40), (-0.3,0.0,-2.35,0xFFFFFF40),
         ];
-        if env_present("OTOMEDIUS_NO_SHIP") || self.fb_guest == 0 { return; }
+        // Boolean opt-out: "0" must leave the ship enabled (same convention as
+        // env_flag), not count as a set variable.
+        if env_flag("OTOMEDIUS_NO_SHIP") || self.fb_guest == 0 { return; }
         let (mut have_view, mut have_proj) = (false, false);
         for i in 0..16 {
             if self.xform[0][i] != 0.0 { have_view = true; }
@@ -1157,8 +1159,8 @@ impl Renderer {
     }
 
     fn movie_draw_tick(&mut self) {
-        if self.fb_guest == 0 || env_present("OTOMEDIUS_NATIVE_MOVIE") { return; }
-        if env_present("OTOMEDIUS_MOVIE_PREVIEW") {
+        if self.fb_guest == 0 || env_flag("OTOMEDIUS_NATIVE_MOVIE") { return; }
+        if env_flag("OTOMEDIUS_MOVIE_PREVIEW") {
             if !self.preview_started && abi::mem_u32(0x5E1F_20) != 0 {
                 self.preview_started = true;
                 let path = format!("{}/Data/OTOMEDIUS_OP_f.wmv", abi::game_dir());
@@ -1335,7 +1337,7 @@ impl Renderer {
         /* OTOMEDIUS_TEST_QUAD: full-screen quad through the software path. */
         let mut test_done = false;
         let tq = env_str("OTOMEDIUS_TEST_QUAD");
-        if env_present("OTOMEDIUS_TEST_QUAD") && self.fb_guest != 0 && self.stat.presents < 400 {
+        if env_flag("OTOMEDIUS_TEST_QUAD") && self.fb_guest != 0 && self.stat.presents < 400 {
             if tq.starts_with('2') {
                 let ts = env_str("OTOMEDIUS_TEST_TEX");
                 let tobj = if ts.is_empty() { self.tex0 } else { hexval(&ts) };
@@ -1378,11 +1380,11 @@ impl Renderer {
                 self.draw_up_vertices(5, 2, self.testquad_buf, 28);
             }
         }
-        if !test_done && env_present("OTOMEDIUS_TEST_3D") && self.fb_guest != 0 &&
+        if !test_done && env_flag("OTOMEDIUS_TEST_3D") && self.fb_guest != 0 &&
            self.stat.presents < 600 {
             self.test_3d_draw();
         }
-        if !test_done && env_present("OTOMEDIUS_SHIP_OVERLAY") && self.fb_guest != 0 {
+        if !test_done && env_flag("OTOMEDIUS_SHIP_OVERLAY") && self.fb_guest != 0 {
             self.draw_ship(0);
         }
 

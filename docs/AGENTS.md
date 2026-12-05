@@ -7,12 +7,14 @@ dump.
 
 **The project is 100 % Rust.** Every game, runtime and system-layer module is
 Rust source under `src/`; the generated game code is also Rust and is the only
-build path. All tooling lives in `agent_tools/`: the recompiler, PE/x86 decoder, Rust
-emitter, dump finder, compile/install orchestration, and the AI-only local
-build. `build.py` is the player-facing wrapper around flatpak-builder (inside
-toolbox/distrobox) and may use `agent_tools/`; the tools never call `build.py`.
-For agent iteration use `agent_tools/test_build.py`, which compiles on the
-host and deliberately avoids flatpak-builder.
+build path. All native build and test tooling lives in `agent_tools/`: the
+recompiler, PE/x86 decoder, Rust emitter, dump finder, native build and the
+AI-only verification/memory guard. `build.py` at the repository root is the
+**only** Flatpak build, for the player who wants to play; it wraps
+flatpak-builder (inside toolbox/distrobox) and calls `--inside-sandbox` from the
+manifest. Agent work never uses it and never invokes Flatpak, flatpak-builder
+or `/app` install steps. For agent iteration use `agent_tools/test_build.py`,
+which compiles natively on the host.
 
 ## Repository layout
 
@@ -20,20 +22,21 @@ Exact locations and what belongs in each one:
 
 | Path | What goes here |
 |---|---|
-| `build.py` | The only player-facing packaging entry point. Runs `flatpak-builder` (inside toolbox/distrobox), prepares the dump and installs the app. It may call `agent_tools/`; no tool calls it back. |
-| `flatpak/` | Flatpak packaging assets only: `io.github.nicobm.OtomediusRecomp.yml`, `.desktop`, `.metainfo.xml`, `.svg`, and the generated `wheels/` directory (ignored by git). |
+| `build.py` | The **only Flatpak build script**, at the repository root and for the final player. Runs `flatpak-builder` (inside toolbox/distrobox), prepares the dump, installs the app, and implements `--inside-sandbox` for the manifest. It may use the native tooling in `agent_tools/`; no tool calls it back. |
+| `flatpak/` | Nothing but the manifest `.yml`, `.desktop`, `.metainfo.xml` and `.svg`. No Python scripts and no generated files: `build.py` stages generated data under `out/`. |
 | `src/` | All game, runtime and system-layer Rust: `Cargo.toml`, `lib.rs`, `abi.rs`, `x87.rs`, `exports.rs`, `game_main.rs`, the functional modules and their `*_wrappers.rs` files. No C files and no `legacy_c/`. |
-| `agent_tools/` | Internal toolchain. Recompiler and code generation: `recomp.py`, `pe.py`, `xdis.py`, `x86_ir.py`, `rust_emit.py`, `seeds.txt`, `exe.sha256`. Build helpers: `find_game.py`, `test_build.py`, `install_app.py`. AI-only: `verify_binary.py`, `memguard.py`. |
+| `agent_tools/` | All native build and test tooling, nothing Flatpak. Recompiler and code generation: `recomp.py`, `pe.py`, `xdis.py`, `x86_ir.py`, `rust_emit.py`, `seeds.txt`, `exe.sha256`. Native build: `find_game.py`, `test_build.py`. AI-only: `verify_binary.py`, `memguard.py`. |
 | `docs/` | `README.md` (public description and build guide), `AGENTS.md` (this file: rules and layout), `HANDOVER_PROMPT.md` (current state, architecture, constraints). |
 | `LICENSE.md` | MIT license text. |
 
 Generated and ignored, never committed: `out/`, `build-dir/`, `repo/`,
-`game.zip`, `data/`, `.flatpak-builder/`, `flatpak/wheels/`, `src/target/`,
+`game.zip`, `data/`, `.flatpak-builder/`, `out/wheels/`, `src/target/`,
 `__pycache__/` and Python bytecode.
 
 There is no `build/`, `native/` or root `recomp/` directory. `agent_tools/` is
-the single toolchain location; a new build script belongs there, while a new
-player-facing command belongs in `build.py`.
+the single native toolchain location; a new native build/test script belongs
+there. Anything Flatpak-related belongs in `build.py` or `flatpak/`, and
+`flatpak/` holds only the four packaging assets listed above.
 
 ## Source of truth
 
@@ -53,22 +56,26 @@ user in **Spanish**.
   native build**: `python3 agent_tools/test_build.py` compiles
   `out/dev/otomedius-recomp` and `python3 agent_tools/verify_binary.py` runs
   it. `python3 build.py` is only the Flatpak **production/package build for
-  players**; it is a wrapper around flatpak-builder inside toolbox/distrobox.
-  Do not use `build.py` or flatpak-builder for agent iteration: use
-  `agent_tools/test_build.py` (default mode), which never invokes
-  flatpak-builder.
+  the final player**; it is a wrapper around flatpak-builder inside
+  toolbox/distrobox, and the manifest calls it as `python3 build.py
+  --inside-sandbox`. Agents must never use `build.py`, flatpak-builder,
+  `flatpak` commands, `/app` install steps or any Flatpak switch. All native
+  build and test scripts live in `agent_tools/`.
   On Fedora it creates a toolbox container for `flatpak-builder`; on other
   distributions it installs distrobox with the host package manager and creates
   a Fedora container. Runtimes, the Rust SDK extension and the app are
   installed through `flatpak --user` in `$HOME`. The host is not modified
   beyond toolbox/distrobox.
-- **Memory guard is mandatory for agent builds:** `agent_tools/memguard.py`
-  monitors every heavy local build step (`test_build.py`), not the
-  player-facing `build.py` Flatpak flow. At 20% free RAM or `/dev/shm` it prints `MEMGUARD: WARNING` and
-  raises a GNOME notification; at 5% it prints `MEMGUARD: ABORT`, notifies, and
-  kills the process. New swap usage warns; more than 128 MB aborts.
-  If you see `MEMGUARD: ABORT`, stop the whole task immediately and tell the
-  user; never restart the build or weaken the guard.
+- **Memory guard is mandatory for agent builds only.** Agents run
+  `OTOMEDIUS_AGENT_BUILD=1 python3 agent_tools/test_build.py ...`; that env
+  variable is what starts `agent_tools/memguard.py`. A user invoking
+  `test_build.py` directly builds without the guard and manages their own
+  memory. The guard never runs in the `build.py` Flatpak flow. At 20% free RAM
+  or `/dev/shm` it prints `MEMGUARD: WARNING` and raises a GNOME notification;
+  at 5% it prints `MEMGUARD: ABORT`, notifies, and kills the process. New swap
+  usage warns; more than 128 MB aborts. If you see `MEMGUARD: ABORT`, stop the
+  whole task immediately and tell the user; never restart the build or weaken
+  the guard. Agents must always set `OTOMEDIUS_AGENT_BUILD=1`.
 - **Always stage the dump in RAM for local builds.** `agent_tools/test_build.py`
   uses `/dev/shm/otomedius-recomp` by default and exposes it as the `out/game`
   symlink; the zip and extracted files must not be written to disk. It falls
@@ -96,6 +103,26 @@ user in **Spanish**.
 - Never run builds in parallel and avoid back-to-back builds: they saturate the
   CPU and RAM, make every iteration slower, and can trip `MEMGUARD: ABORT`.
   Batch changes and test in meaningful steps.
+
+## Fix first, build last (user directive)
+
+- Recompilation is **static, pattern-driven work**: inspect the original
+  executable, the generated code and the Rust runtime, find incorrect or
+  missing patterns, and fix them **blindly** — that is, without executing the
+  game to find out what is wrong. No build, gate or playtest is used as a
+  discovery tool while implementing.
+- Do **not** run builds, verification gates or playtests while investigating or
+  fixing. Apply the fixes in a batch first. Builds happen **only at the very
+  end**, when we want to test that batch.
+- The closing test is a build followed by a **windowed, real-time playtest run
+  by the user**, who watches the game and judges whether the fixes worked. The
+  headless verification gate can accompany it, but the visible playtest is the
+  real acceptance step; it never replaces the static investigation.
+- Discover the problems with every available tool: use REA and all the other
+  MCPs available in the session, plus static analysis and the history of the
+  port, and confirm behaviour from evidence rather than guessing from logs.
+- This overrides the "build cadence" section above for agent work: no builds
+  during discovery or implementation, not even for small edits.
 
 ## Context budget
 

@@ -11,8 +11,8 @@
   <description>
     <p>
       A native Linux recompilation of the 2008 Konami arcade shooter
-      Otomedius. The original 32-bit Windows code is translated to C on your
-      own machine, from your own copy of the game, and runs without Wine,
+      Otomedius. The original 32-bit Windows code is translated into Rust on
+      your own machine, from your own copy of the game, and runs without Wine,
       without an emulator and without an interpreter.
     </p>
     <p>

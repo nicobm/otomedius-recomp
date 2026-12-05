@@ -27,7 +27,12 @@ fn buffers() -> &'static Mutex<Vec<u32>> {
 
 fn debug() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("OTOMEDIUS_DSDBG").is_some())
+    // Same opt-in form as the other diagnostic flags: unset/empty/`0` is off.
+    *ON.get_or_init(|| {
+        std::env::var_os("OTOMEDIUS_DSDBG")
+            .map(|v| { let s = v.to_string_lossy(); !s.is_empty() && !s.starts_with('0') })
+            .unwrap_or(false)
+    })
 }
 
 fn registry_add(obj: u32) {
@@ -66,6 +71,13 @@ fn dsbuffer_clone(src: u32) -> u32 {
     abi::mem_set_u32(obj.wrapping_add(4), 1);
     let mut copy = source;
     copy.refcount = 1;
+    // A duplicate is a fresh, stopped voice.  Share the sample memory and
+    // format with the source, but do not inherit its playback state: the C
+    // version allocated a zeroed object and copied only the format fields.
+    copy.playing = 0;
+    copy.position = 0;
+    copy.phase = 0.0;
+    copy.play_flags = 0;
     abi::set_dsbuffer(obj, &copy);
     registry_add(obj);
     obj
@@ -332,8 +344,9 @@ pub(crate) fn set_frequency() {
 fn mix_buffer(addr: u32, acc: &mut [f32], frames: usize) {
     let mut b = abi::dsbuffer(addr);
     if b.playing == 0 || b.cap == 0 || b.is_primary != 0 { return; }
-    let ch = b.channels.clamp(1, 2);
-    let bits = if b.bits == 8 || b.bits == 16 { b.bits } else { return; };
+    let ch = if b.channels == 0 { 2 } else { b.channels.clamp(1, 2) };
+    let bits = if b.bits == 0 { 16 } else { b.bits };
+    if bits != 8 && bits != 16 { return; }
     let rate = if b.freq != 0 { b.freq } else if b.rate != 0 { b.rate } else { 44100 };
     let bps = bits / 8;
     let bpf = ch * bps;
@@ -441,19 +454,23 @@ pub(crate) fn shutdown() {
     }
 }
 
-fn device_methods() -> [Method; 11] {
+// IDirectSound8 has 12 methods: the IDirectSound `Initialize` at index 10 and
+// IDirectSound8's `VerifyCertification` at index 11.  Dropping one shifted
+// VerifyCertification to 10 and left vtable slot 11 unmapped.
+fn device_methods() -> [Method; 12] {
     [
         Method { func: Some(crate::dsound_wrappers::ds_query_interface), nargs: 3 },
         Method { func: Some(crate::dsound_wrappers::ds_add_ref), nargs: 1 },
         Method { func: Some(crate::dsound_wrappers::ds_release), nargs: 1 },
         Method { func: Some(crate::dsound_wrappers::ds_create_sound_buffer), nargs: 4 },
-        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 2 },
+        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 2 }, // GetCaps
         Method { func: Some(crate::dsound_wrappers::ds_duplicate), nargs: 3 },
-        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 3 },
-        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 2 },
+        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 3 }, // SetCooperativeLevel
+        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 1 }, // Compact(this)
         Method { func: Some(crate::dsound_wrappers::ds_get_speaker), nargs: 2 },
-        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 2 },
-        Method { func: Some(crate::dsound_wrappers::ds_verify), nargs: 2 },
+        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 2 }, // SetSpeakerConfig
+        Method { func: Some(crate::dsound_wrappers::ds_stub), nargs: 2 }, // Initialize
+        Method { func: Some(crate::dsound_wrappers::ds_verify), nargs: 2 }, // VerifyCertification
     ]
 }
 

@@ -561,6 +561,21 @@ unsafe fn write_stderr(text: &[u8]) {
     }
 }
 
+/// Emit the result of `snprintf` without trusting its return value as a
+/// length: on truncation C returns the *would-be* length, which can exceed
+/// the buffer and turn the diagnostic write into an out-of-bounds read.
+fn write_formatted<const N: usize>(buf: &[u8; N], n: i32) {
+    if n <= 0 {
+        return;
+    }
+    // `N - 1` leaves snprintf's trailing NUL out of the write (N is a
+    // non-zero literal buffer size at every call site).
+    let len = (n as usize).min(N - 1);
+    // SAFETY: `len` is bounded by the actual local buffer and only covers
+    // bytes snprintf has written.
+    unsafe { write_stderr(&buf[..len]) };
+}
+
 /// SIGSEGV/SIGBUS/SIGFPE/SIGILL printer.  It mirrors the previous handler: the
 /// emulated registers, the faulting address, the last native import, the
 /// native call site and a backtrace, then exits with 139.
@@ -585,9 +600,7 @@ extern "C" fn fault_handler(sig: i32, si: *mut Siginfo, ctx: *mut c_void) {
             (*c).eip, (*c).eax, (*c).ebx, (*c).ecx, (*c).edx,
             (*c).esi, (*c).edi, (*c).ebp, (*c).esp,
         );
-        if n > 0 {
-            write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
-        }
+        write_formatted(&buf, n);
 
         let fault = if si.is_null() { ptr::null_mut() } else { (*si).addr };
         let offset = if si.is_null() {
@@ -602,9 +615,7 @@ extern "C" fn fault_handler(sig: i32, si: *mut Siginfo, ctx: *mut c_void) {
             c"    faulting address: %p  MEM=%p  offset=%08x\n".as_ptr(),
             fault, MEM as *const c_void, offset,
         );
-        if n > 0 {
-            write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
-        }
+        write_formatted(&buf, n);
 
         let index = cpu_idx_get();
         let import = if (0..64).contains(&index) {
@@ -619,9 +630,7 @@ extern "C" fn fault_handler(sig: i32, si: *mut Siginfo, ctx: *mut c_void) {
             c"    last import: %s\n".as_ptr(),
             if import.is_null() { c"-".as_ptr() } else { import },
         );
-        if n > 0 {
-            write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
-        }
+        write_formatted(&buf, n);
 
         if !ctx.is_null() {
             let uc = ctx as *const UContext;
@@ -633,9 +642,7 @@ extern "C" fn fault_handler(sig: i32, si: *mut Siginfo, ctx: *mut c_void) {
                 (*uc).uc_mcontext.gregs[REG_RIP],
                 (*uc).uc_mcontext.gregs[REG_RSP],
             );
-            if n > 0 {
-                write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
-            }
+            write_formatted(&buf, n);
         }
 
         let mut frames = [ptr::null_mut(); 24];
@@ -658,9 +665,7 @@ extern "C" fn dump_handler(sig: i32) {
             c"[dump] %llu dispatches\n".as_ptr(),
             crate::x86rt::dispatch_count(),
         );
-        if n > 0 {
-            write_stderr(std::slice::from_raw_parts(buf.as_ptr(), n as usize));
-        }
+        write_formatted(&buf, n);
         trace_dump();
         if sig == SIGTERM {
             _exit(0);
@@ -1732,6 +1737,16 @@ const SDL_EVENT_PEN_UP: u32 = 0x1303;
 const SDL_EVENT_PEN_MOTION: u32 = 0x1306;
 const SDLK_ESCAPE: u32 = 0x1b;
 const SDLK_F11: u32 = 0x4000_0044;
+/* SDL3 keycodes are `SDLK_SCANCODE_MASK | scancode`, i.e. the mask bit
+ * 0x4000_0000 plus the SDL scancode (UP=0x52, RIGHT=0x4F, KP_ENTER=0x58).
+ * `key_down()` passes these to SDL_GetScancodeFromKey(), so using raw
+ * scancodes or another layout's numbers here silently checks the wrong row
+ * of the keyboard state array. */
+const SDLK_UP: u32 = 0x4000_0052;
+const SDLK_DOWN: u32 = 0x4000_0051;
+const SDLK_LEFT: u32 = 0x4000_0050;
+const SDLK_RIGHT: u32 = 0x4000_004F;
+const SDLK_KP_ENTER: u32 = 0x4000_0058;
 
 const SDL_INIT_AUDIO: u32 = 0x10;
 const SDL_INIT_VIDEO: u32 = 0x20;
@@ -1997,11 +2012,11 @@ pub fn poll() -> Option<OtoEvent> {
 }
 pub fn key_down(name: &str) -> bool {
     let key = match name {
-        "up" => 0x4000_0092, "w" => 119, "down" => 0x4000_0091, "s" => 115,
-        "left" => 0x4000_0090, "a" => 97, "right" => 0x4000_008F, "d" => 100,
+        "up" => SDLK_UP, "w" => 119, "down" => SDLK_DOWN, "s" => 115,
+        "left" => SDLK_LEFT, "a" => 97, "right" => SDLK_RIGHT, "d" => 100,
         "z" => 122, "j" => 106, "x" => 120, "k" => 107,
         "c" => 99, "l" => 108, "v" => 118, "i" => 105,
-        "return" => 13, "kp_enter" => 0x4000_00A8, "5" => 53, "6" => 54,
+        "return" => 13, "kp_enter" => SDLK_KP_ENTER, "5" => 53, "6" => 54,
         "f1" => 0x4000_003A, "f2" => 0x4000_003B, "f3" => 0x4000_003C,
         _ => return false,
     };

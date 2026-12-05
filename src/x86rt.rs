@@ -1429,16 +1429,17 @@ pub(crate) fn sse_unpck(c: &mut Cpu, r: i32, v: u64, high: i32, dwords: i32) {
     }
 }
 
-pub(crate) fn shufpd(c: &mut Cpu, r: i32, v: u64, imm: i32) {
+pub(crate) fn shufpd(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64, imm: i32) {
     let idx = r as usize;
+    // SHUFPD takes the low result qword from DEST and the high one from SRC.
     let lo = if imm & 1 != 0 { c.xmm[idx][1] } else { c.xmm[idx][0] };
-    let hi = if imm & 2 != 0 { v } else { c.xmm[idx][1] };
+    let hi = if imm & 2 != 0 { v_hi } else { v_lo };
     c.xmm[idx][0] = lo;
     c.xmm[idx][1] = hi;
 }
 
-pub(crate) fn pshufd(c: &mut Cpu, r: i32, imm: i32, src: u64) {
-    let full = [src, 0u64];
+pub(crate) fn pshufd(c: &mut Cpu, r: i32, imm: i32, src_lo: u64, src_hi: u64) {
+    let full = [src_lo, src_hi];
     let mut out = [0u64, 0u64];
     for i in 0..4usize {
         let idx = ((imm as u32 >> (i * 2)) & 3) as usize;
@@ -1451,7 +1452,7 @@ pub(crate) fn pshufd(c: &mut Cpu, r: i32, imm: i32, src: u64) {
 
 pub(crate) fn psrlq(c: &mut Cpu, r: i32, cnt: i32) {
     let idx = r as usize;
-    if cnt > 63 {
+    if cnt < 0 || cnt > 63 {
         c.xmm[idx][0] = 0;
         c.xmm[idx][1] = 0;
         return;
@@ -1460,14 +1461,14 @@ pub(crate) fn psrlq(c: &mut Cpu, r: i32, cnt: i32) {
     if sh == 0 {
         return;
     }
-    let (lo, hi) = (c.xmm[idx][0], c.xmm[idx][1]);
-    c.xmm[idx][0] = (lo >> sh) | (hi << (64 - sh));
-    c.xmm[idx][1] = hi >> sh;
+    // PSRLQ shifts each 64-bit element independently: no cross-lane borrow.
+    c.xmm[idx][0] >>= sh;
+    c.xmm[idx][1] >>= sh;
 }
 
 pub(crate) fn psllq(c: &mut Cpu, r: i32, cnt: i32) {
     let idx = r as usize;
-    if cnt > 63 {
+    if cnt < 0 || cnt > 63 {
         c.xmm[idx][0] = 0;
         c.xmm[idx][1] = 0;
         return;
@@ -1476,14 +1477,110 @@ pub(crate) fn psllq(c: &mut Cpu, r: i32, cnt: i32) {
     if sh == 0 {
         return;
     }
-    let (lo, hi) = (c.xmm[idx][0], c.xmm[idx][1]);
-    c.xmm[idx][1] = (hi << sh) | (lo >> (64 - sh));
-    c.xmm[idx][0] = lo << sh;
+    // PSLLQ shifts each 64-bit element independently: no cross-lane borrow.
+    c.xmm[idx][0] <<= sh;
+    c.xmm[idx][1] <<= sh;
+}
+
+pub(crate) fn psrld(c: &mut Cpu, r: i32, cnt: i32) {
+    let idx = r as usize;
+    if cnt < 0 || cnt > 31 {
+        c.xmm[idx][0] = 0;
+        c.xmm[idx][1] = 0;
+        return;
+    }
+    let sh = cnt as u32;
+    if sh == 0 {
+        return;
+    }
+    for i in 0..2usize {
+        let lo = c.xmm[idx][i] as u32;
+        let hi = (c.xmm[idx][i] >> 32) as u32;
+        c.xmm[idx][i] = (lo >> sh) as u64 | (((hi >> sh) as u64) << 32);
+    }
+}
+
+pub(crate) fn pslld(c: &mut Cpu, r: i32, cnt: i32) {
+    let idx = r as usize;
+    if cnt < 0 || cnt > 31 {
+        c.xmm[idx][0] = 0;
+        c.xmm[idx][1] = 0;
+        return;
+    }
+    let sh = cnt as u32;
+    if sh == 0 {
+        return;
+    }
+    for i in 0..2usize {
+        let lo = c.xmm[idx][i] as u32;
+        let hi = (c.xmm[idx][i] >> 32) as u32;
+        c.xmm[idx][i] = ((lo << sh) as u64) | (((hi << sh) as u64) << 32);
+    }
+}
+
+/// PADDD/PSUBD/PADDQ/PSUBQ: operate on every element, not just the low dword.
+pub(crate) fn sse_padd(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64, dwords: i32, sub: i32) {
+    let idx = r as usize;
+    let src = [v_lo, v_hi];
+    let count = if dwords != 0 { 4usize } else { 2usize };
+    for i in 0..count {
+        // Each qword is a separate array lane; qword elements never need a
+        // 64-bit shift inside a lane (that would overflow the shift amount).
+        let half = if dwords != 0 { i / 2 } else { i };
+        let shift = if dwords != 0 { ((i & 1) * 32) as u32 } else { 0u32 };
+        let mask = if dwords != 0 { 0xffff_ffffu64 } else { u64::MAX };
+        let a = (c.xmm[idx][half] >> shift) & mask;
+        let b = (src[half] >> shift) & mask;
+        let value = if sub != 0 { a.wrapping_sub(b) } else { a.wrapping_add(b) } & mask;
+        c.xmm[idx][half] = (c.xmm[idx][half] & !(mask << shift)) | (value << shift);
+    }
+}
+
+pub(crate) fn psrlw(c: &mut Cpu, r: i32, cnt: i32) {
+    let idx = r as usize;
+    if cnt < 0 || cnt > 15 {
+        c.xmm[idx][0] = 0;
+        c.xmm[idx][1] = 0;
+        return;
+    }
+    let sh = cnt as u32;
+    if sh == 0 {
+        return;
+    }
+    for i in 0..4usize {
+        let half = i / 2;
+        let shift = ((i & 1) * 32) as u32;
+        let v = (c.xmm[idx][half] >> shift) as u16;
+        let res = v >> sh;
+        c.xmm[idx][half] = (c.xmm[idx][half] & !(0xffffu64 << shift)) | ((res as u64) << shift);
+    }
+}
+
+pub(crate) fn psllw(c: &mut Cpu, r: i32, cnt: i32) {
+    let idx = r as usize;
+    if cnt < 0 || cnt > 15 {
+        c.xmm[idx][0] = 0;
+        c.xmm[idx][1] = 0;
+        return;
+    }
+    let sh = cnt as u32;
+    if sh == 0 {
+        return;
+    }
+    for i in 0..4usize {
+        let half = i / 2;
+        let shift = ((i & 1) * 32) as u32;
+        let v = (c.xmm[idx][half] >> shift) as u16;
+        let res = v << sh;
+        c.xmm[idx][half] = (c.xmm[idx][half] & !(0xffffu64 << shift)) | ((res as u64) << shift);
+    }
 }
 
 pub(crate) fn psraw(c: &mut Cpu, r: i32, cnt: i32) {
     let idx = r as usize;
-    let sh = (cnt & 15) as u32;
+    // x86 saturates the count at the operand width; masking it would turn a
+    // shift of 16 or 32 into a shift of 0.
+    let sh = cnt.max(0).min(15) as u32;
     for i in 0..4usize {
         let half = i / 2;
         let shift = ((i & 1) * 32) as u32;
@@ -1495,7 +1592,7 @@ pub(crate) fn psraw(c: &mut Cpu, r: i32, cnt: i32) {
 
 pub(crate) fn psrad(c: &mut Cpu, r: i32, cnt: i32) {
     let idx = r as usize;
-    let sh = (cnt & 31) as u32;
+    let sh = cnt.max(0).min(31) as u32;
     for i in 0..2usize {
         let v = (c.xmm[idx][i] >> 32) as u32 as i32;
         let lo = c.xmm[idx][i] as u32 as i32;

@@ -34,6 +34,8 @@ CC = {
     "g": "(!cpu->zf && cpu->sf == cpu->of)", "nle": "(!cpu->zf && cpu->sf == cpu->of)",
 }
 JCC = {"j" + k: v for k, v in CC.items()}
+JCC["jecxz"] = "cpu->ecx == 0"
+JCC["jcxz"] = "(cpu->ecx & 0xffffu) == 0"
 SETCC = dict(CC)
 
 ALU = {"add": "x86_add", "or": "x86_or", "adc": "x86_adc", "sbb": "x86_sbb",
@@ -625,7 +627,11 @@ class Emitter:
                  "fdiv", "fdivp", "fdivr", "fdivrp", "fiadd", "fisub", "fisubr", "fimul",
                  "fidiv", "fidivr"):
             return [self.fpu_arith(insn)]
-        if m in ("fcom", "fcomp", "fcompp", "fucom", "fucomp", "fucompp", "ftst"):
+        if m == "ftst":
+            # The negative index selects +0.0 as the right operand of
+            # x86_fpu_cmp, which is exactly FTST (ST(0) vs +0.0).
+            return ["x86_fpu_cmp(cpu, -1, 0);"]
+        if m in ("fcom", "fcomp", "fcompp", "fucom", "fucomp", "fucompp"):
             if memop:
                 return ["x86_fpu_cmp_mem(cpu, %s, %d, %d);" % (
                     self.ea(memop), memop[2] * 8, int(m in ("fcomp",)))]
@@ -706,6 +712,18 @@ class Emitter:
             return "x86_sse_load(cpu, %s, %d)" % (self.ea(op), size)
         return self.read(insn, op, size)
 
+    def sse_read_full(self, insn, op):
+        """Both qwords of an m128 source, as Rust expressions (low, high)."""
+        if op[0] == "reg" and op[1].startswith("xmm"):
+            r = XMM.index(op[1])
+            return ("x86_xmm_get(cpu, %d, 2)" % r,
+                    "x86_xmm_get64(cpu, %d, 1)" % r)
+        if op[0] == "mem":
+            ea = self.ea(op)
+            return ("x86_sse_load(cpu, %s, 2)" % ea,
+                    "x86_sse_load(cpu, %s + 8u, 2)" % ea)
+        return (self.read(insn, op, 4), "0u64")
+
     def sse_dst(self, insn, op, expr, size):
         if op[0] == "reg" and op[1].startswith("xmm"):
             return "x86_xmm_set(cpu, %d, %d, (uint64_t)(%s));" % (XMM.index(op[1]), size, expr)
@@ -759,8 +777,9 @@ class Emitter:
                 {"pxor": 0, "por": 1, "pand": 2, "pandn": 3, "pcmpeqd": 4,
                  "pcmpeqb": 5, "pcmpeqw": 6}[m])]
         if m == "pshufd":
-            return ["x86_pshufd(cpu, %d, %d, %s);" % (XMM.index(ops[0][1]), ops[2][1],
-                                                      self.sse_read(insn, ops[1], 4))]
+            lo, hi = self.sse_read_full(insn, ops[1])
+            return ["x86_pshufd(cpu, %d, %d, %s, %s);" % (
+                XMM.index(ops[0][1]), ops[2][1], lo, hi)]
         if m in ("psrlq", "psllq", "psrld", "pslld", "psraw", "psrad", "psrlw", "psllw"):
             o = ops[1]
             if o[0] == "imm":
@@ -779,12 +798,21 @@ class Emitter:
             return ["x86_pinsrw(cpu, %d, %d, %s);" % (XMM.index(ops[0][1]), ops[2][1],
                                                       self.sse_read(insn, ops[1], 2))]
         if m in ("unpcklpd", "unpckhpd", "punpckldq", "punpcklqdq", "punpckhdq", "punpckhqdq"):
+            if m == "unpckhpd" and ops[1][0] == "reg":
+                # x86_xmm_get always returns the low qword; the high form of
+                # UNPCKHPD needs the source's second qword instead.
+                src = "x86_xmm_get64(cpu, %d, 1)" % XMM.index(ops[1][1])
+            elif m == "unpckhpd" and ops[1][0] == "mem":
+                src = "x86_sse_load(cpu, %s + 8u, 2)" % self.ea(ops[1])
+            else:
+                src = self.sse_read(insn, ops[1], 4)
             return ["x86_sse_unpck(cpu, %d, %s, %d, %d);" % (
-                XMM.index(ops[0][1]), self.sse_read(insn, ops[1], 4),
+                XMM.index(ops[0][1]), src,
                 int("h" in m[:7]), {"unpcklpd": 2, "unpckhpd": 2}.get(m, 1))]
         if m == "shufpd":
-            return ["x86_shufpd(cpu, %d, %s, %d);" % (XMM.index(ops[0][1]),
-                                                      self.sse_read(insn, ops[1], 2), ops[2][1])]
+            lo, hi = self.sse_read_full(insn, ops[1])
+            return ["x86_shufpd(cpu, %d, %s, %s, %d);" % (
+                XMM.index(ops[0][1]), lo, hi, ops[2][1])]
         if m == "stmxcsr":
             return ["M32(%s) = cpu->mxcsr;" % self.ea(ops[0])]
         if m == "ldmxcsr":
@@ -818,12 +846,18 @@ class Emitter:
             return ["x86_xmm_set(cpu, %d, 2, (uint64_t)x86_sqrt(x86_xmm_get(cpu, %d, 2)));" % (
                 XMM.index(ops[0][1]), XMM.index(ops[1][1]))]
         if m == "cvtdq2pd":
-            return ["x86_xmm_set(cpu, %d, 2, (uint64_t)(double)(int32_t)x86_xmm_lo32(cpu, %d));" % (
-                XMM.index(ops[0][1]), XMM.index(ops[0][1]))]
+            src = self.sse_read(insn, ops[1], 4)
+            dst = XMM.index(ops[0][1])
+            # Convert both low dwords of SOURCE into the two destination qwords.
+            # x86_xmm_set(size==2) only writes xmm[r][0], so set each half.
+            return ["x86_xmm_set64(cpu, %d, 0, (uint64_t)x86_i2d((uint32_t)(%s)));" % (dst, src),
+                    "x86_xmm_set64(cpu, %d, 1, (uint64_t)x86_i2d((uint32_t)((%s) >> 32)));" % (
+                        dst, src)]
         if m in ("psubd", "paddd", "psubq", "paddq"):
-            return ["x86_xmm_set_lo32(cpu, %d, x86_xmm_lo32(cpu, %d) %s x86_xmm_lo32(cpu, %d));" % (
-                XMM.index(ops[0][1]), XMM.index(ops[0][1]),
-                "-" if m.startswith("psub") else "+", XMM.index(ops[1][1]))]
+            lo, hi = self.sse_read_full(insn, ops[1])
+            return ["x86_sse_padd(cpu, %d, %s, %s, %d, %d);" % (
+                XMM.index(ops[0][1]), lo, hi,
+                int(m.endswith("d")), int(m.startswith("psub")))]
         if m in ("pmaxsw", "pminsw", "pmulhw", "pmaddwd"):
             return ["x86_%s(cpu, %d, %s);" % (m, XMM.index(ops[0][1]),
                                               self.sse_read(insn, ops[1], 4))]

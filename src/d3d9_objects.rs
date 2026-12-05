@@ -378,7 +378,15 @@ pub(crate) fn texture_argb(obj: u32) -> Option<(u32, u32, u32)> {
                         out.push((a * 17) << 24 | (r * 17) << 16 | (g * 17) << 8 | b * 17);
                     },
                     TF_R5G6B5 => for i in 0..count {
-                        out.push(rgb565(bytes[i * 2] as u32 | ((bytes[i * 2 + 1] as u32) << 8)));
+                        // C texture_argb() scales each channel by 255/n; the
+                        // bit-replication rgb565() helper (used for DXT blocks)
+                        // rounds differently and gives wrong 16bpp texels.
+                        let v = bytes[i * 2] as u32 | ((bytes[i * 2 + 1] as u32) << 8);
+                        let r = (v >> 11) & 0x1f;
+                        let g = (v >> 5) & 0x3f;
+                        let b = v & 0x1f;
+                        out.push(0xff00_0000 | ((r * 255 / 31) << 16)
+                                 | ((g * 255 / 63) << 8) | (b * 255 / 31));
                     },
                     TF_R8G8B8 => for i in 0..count {
                         let p = i * 3;

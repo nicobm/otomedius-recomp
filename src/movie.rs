@@ -217,6 +217,14 @@ pub(crate) fn movie_finished() -> i32 {
     i32::from(s.eof && s.serial == s.shown)
 }
 
+/// True when the decoder is not running or exited without delivering a frame.
+/// Used to skip the intro instead of showing seconds of black when no codec is
+/// available; unlike an `ffmpeg -decoders` probe this observes the real pipe.
+pub(crate) fn movie_failed() -> i32 {
+    let s = movie().state.lock().unwrap_or_else(|e| e.into_inner());
+    i32::from(!s.run || (s.eof && s.serial == 0))
+}
+
 pub(crate) fn movie_wmv3_available() -> i32 {
     static CACHED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
     use std::sync::atomic::Ordering;

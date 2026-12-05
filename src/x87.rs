@@ -47,10 +47,6 @@ const TWO: F80 = F80([
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
     0x00, 0x40, 0, 0, 0, 0, 0, 0,
 ]);
-const HALF: F80 = F80([
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
-    0xfe, 0x3f, 0, 0, 0, 0, 0, 0,
-]);
 // `fldpi`, `fldlg2`, `fldln2`, `fldl2e` constants as the original literals.
 const PI: F80 = F80([
     0x35, 0xc2, 0x68, 0x21, 0xa2, 0xda, 0x0f, 0xc9,
@@ -342,7 +338,6 @@ unsafe extern "C" {
     fn powl();
     fn ldexpl();
     fn nearbyintl();
-    fn truncl();
     fn frexpl();
     fn sqrtl();
 }
@@ -453,10 +448,6 @@ unsafe fn libm_int(f: *const (), x: &F80, n: i32) -> F80 {
 
 unsafe fn round80(x: &F80) -> F80 {
     unsafe { libm1(nearbyintl as *const (), x) }
-}
-
-unsafe fn trunc80(x: &F80) -> F80 {
-    unsafe { libm1(truncl as *const (), x) }
 }
 
 /* ----------------------------------------------------------- memory loads */
@@ -671,17 +662,29 @@ pub extern "C" fn x86_fist_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32) {
     // SAFETY: see `x86_st_get`.
     unsafe {
         let value = round80(&get(c, 0));
-        let mut integer: i64 = 0;
-        asm!(
-            "fld tbyte ptr [{v}]",
-            "fistp qword ptr [{o}]",
-            v = in(reg) &value, o = in(reg) &mut integer,
-            options(nostack, preserves_flags),
-        );
+        let p = mem_ptr(ea);
+        // Do the conversion at the destination width: narrowing an i64 in
+        // Rust truncates, while x87 stores the integer indefinite value when
+        // the result does not fit the 16/32-bit destination.
         match bits {
-            16 => ptr::write_unaligned(mem_ptr(ea) as *mut i16, integer as i16),
-            32 => ptr::write_unaligned(mem_ptr(ea) as *mut i32, integer as i32),
-            _ => ptr::write_unaligned(mem_ptr(ea) as *mut i64, integer),
+            16 => asm!(
+                "fld tbyte ptr [{v}]",
+                "fistp word ptr [{p}]",
+                v = in(reg) &value, p = in(reg) p,
+                options(nostack, preserves_flags),
+            ),
+            32 => asm!(
+                "fld tbyte ptr [{v}]",
+                "fistp dword ptr [{p}]",
+                v = in(reg) &value, p = in(reg) p,
+                options(nostack, preserves_flags),
+            ),
+            _ => asm!(
+                "fld tbyte ptr [{v}]",
+                "fistp qword ptr [{p}]",
+                v = in(reg) &value, p = in(reg) p,
+                options(nostack, preserves_flags),
+            ),
         }
         if pop != 0 {
             fpu_pop(c);
@@ -820,7 +823,9 @@ pub extern "C" fn x86_fpu_cmp(c: *mut Cpu, i: i32, pop2: i32) {
     // SAFETY: see `x86_st_get`.
     unsafe {
         let a = get(c, 0);
-        let b = get(c, i);
+        // A negative index is the FTST sentinel: compare ST(0) with +0.0
+        // without pushing a temporary or changing the stack depth.
+        let b = if i < 0 { ZERO } else { get(c, i) };
         if is_nan(&a) || is_nan(&b) {
             set_cc(c, true, false, true, true);
         } else {
@@ -844,7 +849,14 @@ pub extern "C" fn x86_fpu_cmp_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32) {
     // SAFETY: see `x86_st_get`.
     unsafe {
         let a = get(c, 0);
-        let b = if bits == 32 { load_f32(ea) } else { load_f64(ea) };
+        // Only FICOM/FICOMP have a 16-bit memory form, and it is an integer.
+        // bits == 32 stays ambiguous (m32fp or m32int) and keeps the old
+        // float interpretation until the decoder distinguishes them.
+        let b = match bits {
+            16 => load_i16(ea),
+            32 => load_f32(ea),
+            _ => load_f64(ea),
+        };
         // The original memory form had no unordered branch: NaN compared
         // "equal" because both `>` and `<` were false.
         if is_nan(&a) || is_nan(&b) {
@@ -903,6 +915,9 @@ pub extern "C" fn x86_fldenv(c: *mut Cpu, ea: u32) {
         let sw = ptr::read_unaligned(mem_ptr(ea + 4) as *const u32) as u16;
         (*c).fpu_cc = cc & 0x4700;
         (*c).fpu_sw = sw & 0x7f;
+        // FLDENV loads the whole status word, including TOP in bits 11-13;
+        // FRSTOR then indexes its register image relative to that TOP.
+        (*c).top = (((sw >> 11) & 7) as i8);
     }
 }
 
@@ -1052,15 +1067,34 @@ pub extern "C" fn x86_fprem(c: *mut Cpu) {
     unsafe {
         let a = get(c, 0);
         let b = get(c, 1);
-        let quotient = trunc80(&div_checked(&a, &b));
-        let product = mul(&quotient, &b);
-        let remainder = sub(&a, &product);
+        let mut out = ZERO;
+        let mut sw: u16;
+        // FPREM is exact and derives C0/C1/C2/C3 from the truncated
+        // quotient; the host instruction also retries partial reductions via
+        // C2, which the old one-shot approximation never set.  Load b first
+        // so the dividend a is in ST(0) and the divisor b in ST(1).
+        unsafe {
+            asm!(
+                "fld tbyte ptr [{b}]",
+                "fld tbyte ptr [{a}]",
+                "fprem",
+                "fnstsw ax",
+                "fstp tbyte ptr [{out}]",
+                "fstp st(0)",
+                lateout("ax") sw,
+                b = in(reg) &b, a = in(reg) &a, out = in(reg) &mut out,
+                options(nostack),
+            );
+        }
         let top = (*c).top as usize & 7;
-        (*c).st[top] = remainder;
-        let magnitude = fabs(&remainder);
-        let half_divisor = mul(&fabs(&b), &HALF);
-        let c3 = cmp80(&magnitude, &half_divisor) < 0;
-        set_cc(c, false, false, false, c3);
+        (*c).st[top] = out;
+        set_cc(
+            c,
+            sw & FPU_C0 != 0,
+            sw & FPU_C1 != 0,
+            sw & FPU_C2 != 0,
+            sw & FPU_C3 != 0,
+        );
     }
 }
 
@@ -1069,14 +1103,32 @@ pub extern "C" fn x86_fxam(c: *mut Cpu) {
     // SAFETY: see `x86_st_get`.
     unsafe {
         let value = get(c, 0);
-        if is_zero(&value) {
-            set_cc(c, false, false, false, true);
-        } else if is_nan(&value) {
-            set_cc(c, true, false, true, true);
+        let (mant, se) = parts(&value);
+        let exp = se & 0x7fff;
+        let sign = se & 0x8000 != 0;
+        let integer_bit = mant & 0x8000_0000_0000_0000 != 0;
+        // FXAM puts the sign in C1 (not C0) and encodes the class in
+        // C3,C2,C0: NaN 001, infinity 011, zero 100, denormal 110.
+        let (c0, c2, c3) = if exp == 0x7fff {
+            if !integer_bit {
+                (false, false, false) // unsupported (pseudo-NaN/infinity)
+            } else if mant == 0x8000_0000_0000_0000 {
+                (true, true, false) // infinity
+            } else {
+                (true, false, false) // NaN
+            }
+        } else if exp == 0 {
+            if mant == 0 {
+                (false, false, true) // zero
+            } else {
+                (false, true, true) // denormal
+            }
+        } else if integer_bit {
+            (false, true, false) // normal
         } else {
-            let negative = is_negative(&value);
-            set_cc(c, negative, false, false, false);
-        }
+            (false, false, false) // unsupported (unnormal)
+        };
+        set_cc(c, c0, sign, c2, c3);
     }
 }
 
@@ -1085,13 +1137,37 @@ pub extern "C" fn x86_fxtract(c: *mut Cpu) {
     // SAFETY: see `x86_st_get`.
     unsafe {
         let value = get(c, 0);
+        let (mant, se) = parts(&value);
+        let infinite = (se & 0x7fff) == 0x7fff && mant == 0x8000_0000_0000_0000;
+        if is_zero(&value) || infinite {
+            // With the divide-by-zero exception masked, FXTRACT(0) yields a
+            // -inf exponent and a signed zero; FXTRACT(inf) preserves the inf
+            // in both halves.  frexpl() does not produce those exponents.
+            let exponent = if infinite {
+                POS_INF
+            } else {
+                from_parts(0x8000_0000_0000_0000, 0xffff)
+            };
+            let sign = if is_negative(&value) { 0x8000u16 } else { 0 };
+            let significand = if infinite { value } else { from_parts(0, sign) };
+            let top = (*c).top as usize & 7;
+            (*c).st[top] = exponent;
+            let top = ((*c).top as i32 - 1) & 7;
+            (*c).top = top as i8;
+            put(c, top as usize, &significand);
+            return;
+        }
         let mut exponent: i32 = 0;
         let mut mantissa = ZERO;
         call_ld_ptr(&mut exponent, frexpl as *const (), &value, &mut mantissa);
+        // frexpl() gives 0.5 <= |m| < 1 with value = m * 2^e, but FXTRACT
+        // requires 1 <= |significand| < 2 with exponent field 3FFFH, so the
+        // significand must be doubled and the true exponent decremented.
+        let significand = add(&mantissa, &mantissa);
         let top = (*c).top as usize & 7;
-        (*c).st[top] = from_i64(exponent as i64);
+        (*c).st[top] = from_i64(exponent as i64 - 1);
         let top = ((*c).top as i32 - 1) & 7;
         (*c).top = top as i8;
-        put(c, top as usize, &mantissa);
+        put(c, top as usize, &significand);
     }
 }

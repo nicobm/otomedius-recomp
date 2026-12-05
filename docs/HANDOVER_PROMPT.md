@@ -27,13 +27,14 @@ Both gates pass on the default build:
 - `src/d3d9.rs`, `src/d3dx9.rs`, `src/render.rs`, `src/platform_sdl.rs`,
   `src/kernel32.rs`, `src/x86rt.rs`, `src/entry_helpers.rs` — the functional
   modules behind `src/exports.rs`.
-- `agent_tools/` — the project toolchain: recompiler (`recomp.py`), PE reader,
-  x86 decoder (`pe.py`, `xdis.py`), shared IR (`x86_ir.py`), Rust emitter
-  (`rust_emit.py`), dump finder, compile/install orchestration, plus the
-  `test_build.py` (local and production builds; the default mode avoids
-  flatpak-builder), `verify_binary.py` (gate) and `memguard.py`.
-- `build.py` — Flatpak packaging for players; a wrapper around
-  flatpak-builder inside toolbox/distrobox.
+- `agent_tools/` — the **native-only** toolchain: recompiler (`recomp.py`), PE
+  reader, x86 decoder (`pe.py`, `xdis.py`), shared IR (`x86_ir.py`), Rust emitter
+  (`rust_emit.py`), dump finder (`find_game.py`), native build (`test_build.py`),
+  `verify_binary.py` (gate) and `memguard.py`. No Flatpak code lives here.
+- `build.py` — the only Flatpak build, at the repository root, for the final
+  player: flatpak-builder inside toolbox/distrobox, plus `--inside-sandbox`
+  for the manifest; the `/app` install step lives here too. `flatpak/` holds
+  only the manifest, desktop, metainfo and SVG assets.
 
 ## Safety and architecture rules
 
@@ -62,7 +63,8 @@ keep the proof surface small.
 
 `python3 agent_tools/recomp.py --lang rust --out <dir>` emits a complete Rust crate
 for the 4 884 functions and the 73 756-entry dispatch table. It is the default
-and only build path: `agent_tools/test_build.py --production` always generates Rust. `cargo check`
+and only build path: both `agent_tools/test_build.py` (native agent build) and
+`build.py --inside-sandbox` (the player's Flatpak build) generate Rust. `cargo check`
 on the generated crate passes with 0 errors and the local gate passes with the
 whole game running from Rust, including the full rendered gate. The generated
 crate builds at `opt-level=1` with `codegen-units=256` and `panic="abort"` to
@@ -109,4 +111,35 @@ pass; ask the user instead.
 - The signal handler reads the per-thread CPU index from thread-local state and
   must remain signal-safe.
 - The renderer and the generated crate are the memory peak during a build;
-  never bypass `agent_tools/memguard.py` for agent builds.
+  agent builds must set `OTOMEDIUS_AGENT_BUILD=1` so `agent_tools/memguard.py`
+  runs, and must never bypass it. User-invoked builds have no guard.
+- The intro is skipped only when `OTOMEDIUS_NOMOVIE` is set or the ffmpeg
+  decoder produced no frames; probing `ffmpeg -decoders` is not reliable in
+  the Flatpak. WMV3 playback needs `org.freedesktop.Platform.codecs-extra`,
+  installed by `build.py`.
+- `agent_tools/` is native only: agents build and verify with
+  `agent_tools/test_build.py` and `agent_tools/verify_binary.py`. `build.py`
+  at the repository root is the only Flatpak build and the manifest calls it
+  with `--inside-sandbox`; it never runs during agent work.
+- SDL3 keycodes are `SDLK_SCANCODE_MASK | scancode`; `key_down()` in
+  `src/abi.rs` must use the real keycodes (`0x4000_0052` etc.). Wrong values
+  silently check the wrong row of `SDL_GetKeyboardState()` and break the
+  arrow keys, i.e. ship movement. The AVS switch table at `0x5c30a0` maps
+  `up/down/left/right/b1/b2/b3/start` to `0x40/0x20/0x10/0x08/0x02/0x01/0x04/0x80`.
+
+## Playtest checklist (final user test)
+
+Run the native binary in a window with the game directory as its argument.
+The game is silent by default; set `OTOMEDIUS_LOG=1` for diagnostics.
+
+1. Intro after the logos: should play the WMV. If it is skipped, check for a
+   `movie: intro disabled or decoder produced no frames` line; with
+   `OTOMEDIUS_MOVIE_DBG=1` the frame uploads are logged. `OTOMEDIUS_NOMOVIE`
+   must be unset.
+2. Movement: arrow keys and WASD, then gamepad D-pad/stick. The old keycode
+   bug only affected the arrows, so compare both.
+3. Coins and start: `5`/`6` insert a credit (the coin edge detector was
+   broken), `Enter`/`kp_enter` or gamepad Start starts play.
+4. Ship/model rendering: `OTOMEDIUS_NO_SHIP` must be unset or not `0`.
+5. If the Flatpak package is used instead of the native binary, confirm the
+   `org.freedesktop.Platform.codecs-extra//26.08-extra` runtime is installed.

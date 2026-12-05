@@ -84,10 +84,11 @@ Local development builds compile on the host and stage the dump in RAM:
 python3 agent_tools/test_build.py "/path/to/otomedius.zip"
 ```
 
-The local development build uses a memory guard (`agent_tools/memguard.py`)
-that watches RAM and `/dev/shm`: it warns at 20% free and aborts at 5%, and it also warns on any new
-swap and aborts above 128 MB. An agent seeing `MEMGUARD: ABORT` must stop
-immediately.
+The optional memory guard (`agent_tools/memguard.py`) is for unattended AI
+builds only: agents set `OTOMEDIUS_AGENT_BUILD=1`, which watches RAM and
+`/dev/shm`, warns at 20% free, aborts at 5%, and aborts on more than 128 MB of
+new swap. A user running `test_build.py` directly builds without it. An agent
+seeing `MEMGUARD: ABORT` must stop immediately.
 
 Local builds stage the dump and all extracted game files in RAM
 (`/dev/shm/otomedius-recomp`), exposed to the verification test as the
@@ -123,9 +124,9 @@ Local builds stage the dump and all extracted game files in RAM
 |---|---|
 | `src/` | Rust game runtime, Win32/D3D9/D3DX9 layer, renderer, SDL3 backend, x86 dispatcher |
 | `src/Cargo.toml` | Rust `staticlib` manifest |
-| `agent_tools/` | project toolchain used by `build.py`: dump finder, PE reader, x86 decoder, Rust emitter, compiler and `/app` installer; plus the AI-only local test build, gate and memory guard |
-| `build.py` | Flatpak packaging: dump check, runtime/SDK, capstone wheel, `flatpak-builder`, install |
-| `flatpak/` | Flatpak manifest (`io.github.nicobm.OtomediusRecomp.yml`), desktop/metainfo/icon |
+| `agent_tools/` | native-only build and test tooling: dump finder, PE reader, x86 decoder, Rust emitter, native compiler, gate and memory guard |
+| `build.py` | the only Flatpak build (root of the repo): dump check, runtime/SDK, capstone wheel, `flatpak-builder`, install and the in-sandbox build step |
+| `flatpak/` | only the manifest (`io.github.nicobm.OtomediusRecomp.yml`), desktop, metainfo and icon |
 | `docs/` | this file, agent rules and the current handover |
 | `LICENSE.md` | MIT license |
 

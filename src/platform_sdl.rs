@@ -76,6 +76,16 @@ fn env(name: &str) -> Option<String> {
     std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())
 }
 
+/// Switch-style variable: an explicit `0` disables it, like an unset value.
+fn flag(name: &str) -> bool {
+    env(name).map(|v| !v.is_empty() && v.as_str() != "0").unwrap_or(false)
+}
+
+/// Path-style variable: `0` means "do not write a dump".
+fn path_env(name: &str) -> Option<String> {
+    env(name).filter(|v| !v.is_empty() && v.as_str() != "0")
+}
+
 fn running_in_vm() -> bool {
     DMI_PATHS.iter().any(|path| {
         std::fs::read_to_string(path).map(|s| {
@@ -223,7 +233,7 @@ fn touch_map(state: &State, wx: f32, wy: f32) -> (f32, f32) {
 }
 
 fn dump_on_exit() {
-    if let Some(path) = env("OTOMEDIUS_DUMP_FB") {
+    if let Some(path) = path_env("OTOMEDIUS_DUMP_FB") {
         abi::render_dump_fb(&format!("{path}.quit"));
     }
 }
@@ -243,7 +253,7 @@ fn pump_events(st: &mut State) {
 
 fn bezel_dump(state: &mut State) {
     if state.bezel_dump_done { return; }
-    let Some(path) = env("OTOMEDIUS_BEZEL_DUMP") else { return };
+    let Some(path) = path_env("OTOMEDIUS_BEZEL_DUMP") else { return };
     if path.is_empty() { return; }
     if let Some(at) = env("OTOMEDIUS_BEZEL_DUMP_AT") {
         if state.presents < at.parse::<u32>().unwrap_or(0) { return; }
@@ -316,7 +326,7 @@ pub(crate) fn init() -> i32 {
         st.bezel_h = h;
         st.bezel = abi::bezel_texture(ptr(st.ren), surface) as usize;
     }
-    st.fullscreen = env("OTOMEDIUS_WINDOWED").is_none() || env("OTOMEDIUS_FULLSCREEN").is_some();
+    st.fullscreen = !flag("OTOMEDIUS_WINDOWED") || flag("OTOMEDIUS_FULLSCREEN");
     if st.fullscreen { abi::window_fullscreen(ptr(st.win), true); }
     let name = abi::renderer_name(ptr(st.ren));
     log(&format!("platform: {name} renderer (requested {driver}) window {win_w}x{win_h}"));
@@ -388,8 +398,10 @@ fn handle_event(st: &mut State, ev: OtoEvent) {
 
 pub(crate) fn present() {
     let Some((fb, fw, fh)) = abi::framebuffer_ptr() else {
-        let st = state().lock().unwrap_or_else(|e| e.into_inner());
-        if !st.ready { return; }
+        // The C backend pumps every time, even when there is no frame yet:
+        // Esc/close must work on loading screens too.
+        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        if st.ready { pump_events(&mut st); }
         return;
     };
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -412,11 +424,14 @@ pub(crate) fn present() {
         if st.tex != 0 { let slice = abi::host_slice(fb as *const u8, (fw * fh * 4) as usize);
         abi::texture_update(ptr(st.tex), slice, (fw * 4) as i32); }
     }
+    // Read the composed back buffer before present_frame(), which submits
+    // SDL_RenderPresent() and may discard it; the original C module did this
+    // in the same order.
+    bezel_dump(&mut st);
     abi::present_frame(ptr(st.ren), ptr(st.tex), ptr(st.bezel),
                        (st.game_dst.x, st.game_dst.y, st.game_dst.w, st.game_dst.h),
                        (st.bezel_dst.x, st.bezel_dst.y, st.bezel_dst.w, st.bezel_dst.h),
                        st.overlay, st.clear);
-    bezel_dump(&mut st);
     st.presents += 1;
 }
 
@@ -464,7 +479,7 @@ pub(crate) fn audio_write(data: &[u8]) {
         let limit = st.audio_rate * st.audio_channels * 2 / 5;
         if abi::audio_queued(ptr(st.audio)) <= limit {
             abi::audio_put(ptr(st.audio), data);
-            if let Some(path) = env("OTOMEDIUS_AUDIO_STREAM_DUMP") {
+            if let Some(path) = path_env("OTOMEDIUS_AUDIO_STREAM_DUMP") {
                 if st.audio_dump.is_none() {
                     st.audio_dump = OpenOptions::new().create(true).append(true).open(&path).ok();
                 }

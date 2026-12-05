@@ -247,11 +247,11 @@ def find_exe_in_folder(folder):
     direct = folder / EXE_NAME
     if direct.is_file():
         return direct
-    for depth in range(1, 3):
-        pattern = "*/" * depth + EXE_NAME
-        for path in folder.glob(pattern):
-            if path.is_file():
-                return path
+    # Use the same depth and case-insensitive name as the archive search:
+    # dumps often keep the exe a few folders below the directory passed in.
+    for path in walk_files(folder, MAX_SEARCH_DEPTH):
+        if path.name.lower() == EXE_NAME:
+            return path
     return None
 
 
