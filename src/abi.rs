@@ -670,6 +670,13 @@ pub fn call_stdcall(target: u32, args: &[u32]) -> u32 {
 pub fn fake_model_iface() -> u32 { unsafe { oto_fake_model_iface() } }
 
 pub fn framebuffer_guest() -> u32 { unsafe { oto_render_framebuffer_guest() } }
+pub fn framebuffer_ptr() -> Option<(usize, u32, u32)> {
+    let mut w = 0i32;
+    let mut h = 0i32;
+    let p = unsafe { oto_render_framebuffer(&mut w, &mut h) };
+    if p.is_null() { None } else { Some((p as usize, w.max(0) as u32, h.max(0) as u32)) }
+}
+
 pub fn framebuffer() -> Option<(u32, u32)> {
     let mut w = 0i32;
     let mut h = 0i32;
@@ -916,3 +923,130 @@ pub fn method_at(methods: *const Method, i: usize) -> Method {
 pub fn native_register(func: Option<unsafe extern "C" fn()>, nargs: i32) -> u32 {
     crate::imports::native_register(func, nargs, "")
 }
+
+/* ------------------------------------------------------------ platform/SDL */
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct OtoEvent {
+    pub kind: i32, pub key: i32, pub x: f32, pub y: f32,
+    pub button: i32, pub which: u32,
+}
+
+unsafe extern "C" {
+    fn oto_sdl_init() -> i32;
+    fn oto_sdl_quit();
+    fn oto_sdl_error() -> *const c_char;
+    fn oto_window_create(w: i32, h: i32) -> *mut c_void;
+    fn oto_window_destroy(win: *mut c_void);
+    fn oto_window_set_size(win: *mut c_void, w: i32, h: i32);
+    fn oto_window_fullscreen(win: *mut c_void, on: i32);
+    fn oto_window_center(win: *mut c_void);
+    fn oto_window_sizes(win: *mut c_void, pw: *mut i32, ph: *mut i32, lw: *mut i32, lh: *mut i32);
+    fn oto_renderer_create(win: *mut c_void, driver: *const c_char) -> *mut c_void;
+    fn oto_renderer_destroy(ren: *mut c_void);
+    fn oto_renderer_name(ren: *mut c_void) -> *const c_char;
+    fn oto_bezel_surface(path: *const c_char, w: *mut i32, h: *mut i32,
+                         pitch: *mut i32, px: *mut *const u8) -> *mut c_void;
+    fn oto_bezel_texture(ren: *mut c_void, surface: *mut c_void) -> *mut c_void;
+    fn oto_surface_destroy(surface: *mut c_void);
+    fn oto_stream_texture(ren: *mut c_void, w: i32, h: i32) -> *mut c_void;
+    fn oto_texture_destroy(tex: *mut c_void);
+    fn oto_texture_update(tex: *mut c_void, fb: *const u8, w: i32, pitch: i32);
+    fn oto_present_frame(ren: *mut c_void, tex: *mut c_void, bezel: *mut c_void,
+                         gx: f32, gy: f32, gw: f32, gh: f32,
+                         bx: f32, by: f32, bw: f32, bh: f32,
+                         overlay: i32, color: u32);
+    fn oto_render_read(ren: *mut c_void, w: *mut i32, h: *mut i32,
+                       pitch: *mut i32, px: *mut *const u8) -> *mut c_void;
+    fn oto_poll(out: *mut OtoEvent) -> i32;
+    fn oto_key_down(name: *const c_char) -> i32;
+    fn oto_gamepad_open(which: u32) -> *mut c_void;
+    fn oto_gamepad_button(pad: *mut c_void, button: i32) -> i32;
+    fn oto_gamepad_axis(pad: *mut c_void, axis: i32) -> i32;
+    fn oto_audio_open_stream(rate: i32, channels: i32) -> *mut c_void;
+    fn oto_audio_close_stream(stream: *mut c_void);
+    fn oto_audio_queued(stream: *mut c_void) -> i32;
+    fn oto_audio_put(stream: *mut c_void, data: *const u8, len: i32);
+    fn oto_sleep_ms(ms: i32);
+    fn oto_wait_event(ms: i32) -> i32;
+    #[link_name = "render_dump_fb"] fn c_render_dump_fb(path: *const c_char);
+    #[link_name = "movie_close"] fn c_movie_close();
+    #[link_name = "win_request_quit"] fn c_win_request_quit();
+}
+
+pub fn sdl_init() -> bool { unsafe { oto_sdl_init() == 0 } }
+pub fn sdl_quit() { unsafe { oto_sdl_quit() } }
+pub fn sdl_error() -> String {
+    unsafe { CStr::from_ptr(oto_sdl_error()).to_string_lossy().into_owned() }
+}
+pub fn window_create(w: i32, h: i32) -> *mut c_void { unsafe { oto_window_create(w, h) } }
+pub fn window_destroy(win: *mut c_void) { unsafe { oto_window_destroy(win) } }
+pub fn window_set_size(win: *mut c_void, w: i32, h: i32) { unsafe { oto_window_set_size(win, w, h) } }
+pub fn window_fullscreen(win: *mut c_void, on: bool) { unsafe { oto_window_fullscreen(win, i32::from(on)) } }
+pub fn window_center(win: *mut c_void) { unsafe { oto_window_center(win) } }
+pub fn window_sizes(win: *mut c_void) -> (i32, i32, i32, i32) {
+    let (mut pw, mut ph, mut lw, mut lh) = (0, 0, 0, 0);
+    unsafe { oto_window_sizes(win, &mut pw, &mut ph, &mut lw, &mut lh) }
+    (pw, ph, lw, lh)
+}
+pub fn renderer_create(win: *mut c_void, driver: &str) -> *mut c_void {
+    let Ok(text) = CString::new(driver) else { return ptr::null_mut() };
+    unsafe { oto_renderer_create(win, text.as_ptr()) }
+}
+pub fn renderer_destroy(ren: *mut c_void) { unsafe { oto_renderer_destroy(ren) } }
+pub fn renderer_name(ren: *mut c_void) -> String {
+    unsafe { CStr::from_ptr(oto_renderer_name(ren)).to_string_lossy().into_owned() }
+}
+pub fn bezel_surface(path: &str) -> Option<(*mut c_void, i32, i32, i32, *const u8)> {
+    let Ok(text) = CString::new(path) else { return None };
+    let (mut w, mut h, mut pitch, mut px) = (0, 0, 0, ptr::null());
+    let surface = unsafe { oto_bezel_surface(text.as_ptr(), &mut w, &mut h, &mut pitch, &mut px) };
+    if surface.is_null() { None } else { Some((surface, w, h, pitch, px)) }
+}
+pub fn bezel_texture(ren: *mut c_void, surface: *mut c_void) -> *mut c_void {
+    unsafe { oto_bezel_texture(ren, surface) }
+}
+pub fn surface_destroy(s: *mut c_void) { unsafe { oto_surface_destroy(s) } }
+pub fn stream_texture(ren: *mut c_void, w: i32, h: i32) -> *mut c_void {
+    unsafe { oto_stream_texture(ren, w, h) }
+}
+pub fn texture_destroy(tex: *mut c_void) { unsafe { oto_texture_destroy(tex) } }
+pub fn texture_update(tex: *mut c_void, fb: &[u8], pitch: i32) {
+    unsafe { oto_texture_update(tex, fb.as_ptr(), fb.len() as i32 / pitch.max(1), pitch) }
+}
+pub fn present_frame(ren: *mut c_void, tex: *mut c_void, bezel: *mut c_void,
+                     game: (f32, f32, f32, f32), art: (f32, f32, f32, f32),
+                     overlay: bool, color: u32) {
+    unsafe { oto_present_frame(ren, tex, bezel, game.0, game.1, game.2, game.3,
+                              art.0, art.1, art.2, art.3, i32::from(overlay), color) }
+}
+pub fn render_read(ren: *mut c_void) -> Option<(*mut c_void, i32, i32, i32, *const u8)> {
+    let (mut w, mut h, mut pitch, mut px) = (0, 0, 0, ptr::null());
+    let surface = unsafe { oto_render_read(ren, &mut w, &mut h, &mut pitch, &mut px) };
+    if surface.is_null() { None } else { Some((surface, w, h, pitch, px)) }
+}
+pub fn poll() -> Option<OtoEvent> {
+    let mut ev = OtoEvent::default();
+    if unsafe { oto_poll(&mut ev) } != 0 { Some(ev) } else { None }
+}
+pub fn key_down(name: &str) -> bool {
+    let Ok(text) = CString::new(name) else { return false };
+    unsafe { oto_key_down(text.as_ptr()) != 0 }
+}
+pub fn gamepad_open(which: u32) -> *mut c_void { unsafe { oto_gamepad_open(which) } }
+pub fn gamepad_button(pad: *mut c_void, button: i32) -> bool { unsafe { oto_gamepad_button(pad, button) != 0 } }
+pub fn gamepad_axis(pad: *mut c_void, axis: i32) -> i32 { unsafe { oto_gamepad_axis(pad, axis) } }
+pub fn platform_audio_stream(rate: i32, channels: i32) -> *mut c_void { unsafe { oto_audio_open_stream(rate, channels) } }
+pub fn platform_audio_stream_close(stream: *mut c_void) { unsafe { oto_audio_close_stream(stream) } }
+pub fn audio_queued(stream: *mut c_void) -> i32 { unsafe { oto_audio_queued(stream) } }
+pub fn audio_put(stream: *mut c_void, data: &[u8]) { unsafe { oto_audio_put(stream, data.as_ptr(), data.len() as i32) } }
+pub fn sleep_ms(ms: i32) { unsafe { oto_sleep_ms(ms) } }
+pub fn wait_event(ms: i32) { unsafe { oto_wait_event(ms) }; }
+
+pub fn render_dump_fb(path: &str) {
+    let Ok(text) = CString::new(path) else { return };
+    unsafe { c_render_dump_fb(text.as_ptr()) }
+}
+pub fn movie_close() { unsafe { c_movie_close() } }
+pub fn request_quit() { unsafe { c_win_request_quit() } }
+pub fn read_touch_state() -> TouchState { let mut out = TouchState::default(); unsafe { oto_read_touch(&mut out) }; out }

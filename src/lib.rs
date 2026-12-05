@@ -32,6 +32,7 @@ mod kernel32_wrappers;
 mod imports;
 mod memory;
 mod movie;
+mod platform_sdl;
 mod patches;
 mod sandbox;
 mod user32;

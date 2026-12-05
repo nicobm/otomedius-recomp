@@ -18,6 +18,7 @@
 #include <sys/mman.h>
 #include <sys/time.h>
 #include <time.h>
+#include <SDL3/SDL.h>
 #include <pthread.h>
 
 /* From entry_helpers.c; no public header yet. */
@@ -331,3 +332,209 @@ uint32_t oto_thread_id(void) { return (uint32_t)(uintptr_t)pthread_self(); }
 
 /* Owned copy for C callers that free() the result themselves. */
 char *oto_strdup_c(const char *s) { return strdup(s ? s : ""); }
+
+
+/* ----------------------------------------------------------- platform/SDL bridge
+ * Only SDL API calls live here; layout, input mapping and audio policy are Rust. */
+typedef struct {
+    int type;       /* 0 none, 1 quit, 2 esc, 3 f11, 4 gpad, 5 pendown,
+                       6 penmotion, 7 penup, 8 mousemove, 9 mousebtn, 10 mouseup */
+    int key;
+    float x, y;
+    int button;
+    uint32_t which;
+} oto_event_t;
+
+int oto_sdl_init(void)
+{
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return -1;
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { /* optional */ }
+    return 0;
+}
+void oto_sdl_quit(void) { SDL_Quit(); }
+const char *oto_sdl_error(void) { return SDL_GetError(); }
+
+void *oto_window_create(int w, int h)
+{
+    return SDL_CreateWindow("Otomedius", w, h,
+                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+}
+void oto_window_destroy(void *win) { SDL_DestroyWindow((SDL_Window *)win); }
+void oto_window_set_size(void *win, int w, int h) { SDL_SetWindowSize((SDL_Window *)win, w, h); }
+void oto_window_fullscreen(void *win, int on) { SDL_SetWindowFullscreen((SDL_Window *)win, on ? true : false); }
+void oto_window_center(void *win)
+{
+    SDL_SetWindowPosition((SDL_Window *)win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
+void oto_window_sizes(void *win, int *pw, int *ph, int *lw, int *lh)
+{
+    SDL_GetWindowSizeInPixels((SDL_Window *)win, pw, ph);
+    SDL_GetWindowSize((SDL_Window *)win, lw, lh);
+}
+
+void *oto_renderer_create(void *win, const char *driver)
+{
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, driver);
+    SDL_Renderer *r = SDL_CreateRenderer((SDL_Window *)win, NULL);
+    if (!r) {
+        SDL_ResetHint(SDL_HINT_RENDER_DRIVER);
+        r = SDL_CreateRenderer((SDL_Window *)win, NULL);
+    }
+    if (r) SDL_SetRenderVSync(r, 1);
+    return r;
+}
+void oto_renderer_destroy(void *r) { SDL_DestroyRenderer((SDL_Renderer *)r); }
+const char *oto_renderer_name(void *r) { return SDL_GetRendererName((SDL_Renderer *)r); }
+
+void *oto_bezel_surface(const char *path, int *w, int *h, int *pitch, const uint8_t **px)
+{
+    SDL_Surface *s = SDL_LoadPNG(path);
+    if (!s) return NULL;
+    SDL_Surface *argb = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888);
+    SDL_DestroySurface(s);
+    if (!argb) return NULL;
+    *w = argb->w; *h = argb->h; *pitch = argb->pitch;
+    *px = (const uint8_t *)argb->pixels;
+    return argb;
+}
+void *oto_bezel_texture(void *ren, void *surface)
+{
+    SDL_Texture *t = SDL_CreateTextureFromSurface((SDL_Renderer *)ren,
+                                                  (SDL_Surface *)surface);
+    SDL_DestroySurface((SDL_Surface *)surface);
+    if (t) {
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+    }
+    return t;
+}
+void oto_surface_destroy(void *s) { SDL_DestroySurface((SDL_Surface *)s); }
+
+void *oto_stream_texture(void *ren, int w, int h)
+{
+    SDL_Texture *t = SDL_CreateTexture((SDL_Renderer *)ren, SDL_PIXELFORMAT_ARGB8888,
+                                       SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (t) SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+    return t;
+}
+void oto_texture_destroy(void *t) { SDL_DestroyTexture((SDL_Texture *)t); }
+void oto_texture_update(void *t, const uint8_t *fb, int w, int pitch)
+{
+    SDL_UpdateTexture((SDL_Texture *)t, NULL, fb, pitch);
+}
+void oto_present_frame(void *ren, void *tex, void *bezel,
+                       float gx, float gy, float gw, float gh,
+                       float bx, float by, float bw, float bh,
+                       int overlay, uint32_t color)
+{
+    SDL_FRect g = {gx, gy, gw, gh}, b = {bx, by, bw, bh};
+    SDL_SetRenderDrawColor((SDL_Renderer *)ren, (color >> 16) & 0xFF,
+                           (color >> 8) & 0xFF, color & 0xFF, 255);
+    SDL_RenderClear((SDL_Renderer *)ren);
+    if (bezel && !overlay) SDL_RenderTexture((SDL_Renderer *)ren, (SDL_Texture *)bezel, NULL, &b);
+    if (tex) SDL_RenderTexture((SDL_Renderer *)ren, (SDL_Texture *)tex, NULL, bezel ? &g : NULL);
+    if (bezel && overlay) SDL_RenderTexture((SDL_Renderer *)ren, (SDL_Texture *)bezel, NULL, &b);
+    SDL_RenderPresent((SDL_Renderer *)ren);
+}
+void *oto_render_read(void *ren, int *w, int *h, int *pitch, const uint8_t **px)
+{
+    SDL_Surface *s = SDL_RenderReadPixels((SDL_Renderer *)ren, NULL);
+    if (!s) return NULL;
+    SDL_Surface *argb = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888);
+    SDL_DestroySurface(s);
+    if (!argb) return NULL;
+    *w = argb->w; *h = argb->h; *pitch = argb->pitch;
+    *px = (const uint8_t *)argb->pixels;
+    return argb;
+}
+
+int oto_poll(oto_event_t *out)
+{
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        out->type = 0; out->key = 0; out->x = out->y = 0;
+        out->button = 0; out->which = 0;
+        switch (ev.type) {
+        case SDL_EVENT_QUIT: out->type = 1; break;
+        case SDL_EVENT_KEY_DOWN:
+            if (ev.key.key == SDLK_ESCAPE) out->type = 2;
+            else if (ev.key.key == SDLK_F11) out->type = 3;
+            else continue;
+            break;
+        case SDL_EVENT_GAMEPAD_ADDED: out->type = 4; out->which = ev.gdevice.which; break;
+        case SDL_EVENT_PEN_DOWN: out->type = 5; out->x = ev.ptouch.x; out->y = ev.ptouch.y; break;
+        case SDL_EVENT_PEN_MOTION: out->type = 6; out->x = ev.ptouch.x; out->y = ev.ptouch.y; break;
+        case SDL_EVENT_PEN_UP: out->type = 7; out->x = ev.ptouch.x; out->y = ev.ptouch.y; break;
+        case SDL_EVENT_MOUSE_MOTION: out->type = 8; out->x = ev.motion.x; out->y = ev.motion.y; break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            out->type = 9; out->button = ev.button.button; out->x = ev.button.x; out->y = ev.button.y; break;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            out->type = 10; out->button = ev.button.button; out->x = ev.button.x; out->y = ev.button.y; break;
+        default: continue;
+        }
+        return 1;
+    }
+    return 0;
+}
+int oto_key_down(const char *name)
+{
+    SDL_Keycode k;
+    if (!strcmp(name, "up")) k = SDLK_UP;
+    else if (!strcmp(name, "w")) k = SDLK_W;
+    else if (!strcmp(name, "down")) k = SDLK_DOWN;
+    else if (!strcmp(name, "s")) k = SDLK_S;
+    else if (!strcmp(name, "left")) k = SDLK_LEFT;
+    else if (!strcmp(name, "a")) k = SDLK_A;
+    else if (!strcmp(name, "right")) k = SDLK_RIGHT;
+    else if (!strcmp(name, "d")) k = SDLK_D;
+    else if (!strcmp(name, "z")) k = SDLK_Z;
+    else if (!strcmp(name, "j")) k = SDLK_J;
+    else if (!strcmp(name, "x")) k = SDLK_X;
+    else if (!strcmp(name, "k")) k = SDLK_K;
+    else if (!strcmp(name, "c")) k = SDLK_C;
+    else if (!strcmp(name, "l")) k = SDLK_L;
+    else if (!strcmp(name, "v")) k = SDLK_V;
+    else if (!strcmp(name, "i")) k = SDLK_I;
+    else if (!strcmp(name, "return")) k = SDLK_RETURN;
+    else if (!strcmp(name, "kp_enter")) k = SDLK_KP_ENTER;
+    else if (!strcmp(name, "5")) k = SDLK_5;
+    else if (!strcmp(name, "6")) k = SDLK_6;
+    else if (!strcmp(name, "f1")) k = SDLK_F1;
+    else if (!strcmp(name, "f2")) k = SDLK_F2;
+    else if (!strcmp(name, "f3")) k = SDLK_F3;
+    else return 0;
+    const bool *state = SDL_GetKeyboardState(NULL);
+    return state ? state[SDL_GetScancodeFromKey(k, NULL)] : 0;
+}
+void *oto_gamepad_open(uint32_t which) { return SDL_OpenGamepad((SDL_JoystickID)which); }
+int oto_gamepad_button(void *pad, int button)
+{
+    return SDL_GetGamepadButton((SDL_Gamepad *)pad, (SDL_GamepadButton)button) ? 1 : 0;
+}
+int oto_gamepad_axis(void *pad, int axis)
+{
+    return SDL_GetGamepadAxis((SDL_Gamepad *)pad, (SDL_GamepadAxis)axis);
+}
+
+/* Simplified audio-device setup; the queue policy stays in Rust. */
+void *oto_audio_open_stream(int rate, int channels)
+{
+    SDL_AudioSpec spec;
+    SDL_zero(spec);
+    spec.format = SDL_AUDIO_S16LE;
+    spec.channels = channels;
+    spec.freq = rate;
+    SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+                                                  &spec, NULL, NULL);
+    if (!s) return NULL;
+    SDL_ResumeAudioStreamDevice(s);
+    return s;
+}
+void oto_audio_close_stream(void *s) { SDL_DestroyAudioStream((SDL_AudioStream *)s); }
+int oto_audio_queued(void *s) { return SDL_GetAudioStreamQueued((SDL_AudioStream *)s); }
+void oto_audio_put(void *s, const void *data, int len)
+{
+    SDL_PutAudioStreamData((SDL_AudioStream *)s, data, len);
+}
+void oto_sleep_ms(int ms) { SDL_Delay(ms); }
+int oto_wait_event(int ms) { return SDL_WaitEventTimeout(NULL, ms) ? 1 : 0; }

@@ -839,3 +839,59 @@ pub extern "C" fn com_method_name(thunk: u32) -> *const std::ffi::c_char {
         buf.as_ptr() as *const std::ffi::c_char
     })
 }
+
+/* ------------------------------------------------------------ platform/SDL */
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_init() -> i32 { crate::platform_sdl::init() }
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_shutdown() { crate::platform_sdl::shutdown() }
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_set_size(w: i32, h: i32) { crate::platform_sdl::set_size(w, h) }
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_clear(flags: u32, color: u32) { crate::platform_sdl::clear(flags, color) }
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_present() { crate::platform_sdl::present() }
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_wait() { crate::platform_sdl::wait() }
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_audio_open(rate: i32, channels: i32) -> i32 { crate::platform_sdl::audio_open(rate, channels) }
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_audio_write(data: *const u8, len: i32) {
+    if data.is_null() || len <= 0 { return; }
+    crate::platform_sdl::audio_write(abi::host_slice(data, len as usize));
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_audio_close() { crate::platform_sdl::audio_close() }
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_read_pad(out: *mut abi::PadState) {
+    if out.is_null() { return; }
+    crate::platform_sdl::read_pad(unsafe { &mut *out });
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_read_touch(out: *mut abi::TouchState) {
+    if out.is_null() { return; }
+    crate::platform_sdl::read_touch(unsafe { &mut *out });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_viewport(_x: i32, _y: i32, _w: i32, _h: i32) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_transform(_state: u32, _matrix: *const std::ffi::c_void) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_state(_state: u32, _value: u32) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_sampler(_stage: u32, _ty: u32, _value: u32) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_texture(_stage: u32, _tex: u32) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_stream(_stream: u32, _vb: u32, _offset: u32, _stride: u32) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_indices(_ib: u32, _base: u32) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_pixel_shader(_ps: u32) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_draw(_prim: u32, _base: u32, _min: u32, _num: u32,
+                                _start: u32, _indexed: i32, _count: u32) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn platform_draw_up(_prim: u32, _count: u32, _data: u32,
+                                   _stride: u32, _fvf: u32) {}
