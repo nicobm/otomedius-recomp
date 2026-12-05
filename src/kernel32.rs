@@ -710,7 +710,7 @@ pub(crate) fn k_create_file_a() {
 }
 
 fn guest_range(addr: u32, len: u32) -> bool {
-    addr.checked_add(len).map(|end| end <= 0xFFFF_FFFF).unwrap_or(false)
+    addr.checked_add(len).is_some()
 }
 
 pub(crate) fn k_read_file() {

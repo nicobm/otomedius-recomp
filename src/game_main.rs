@@ -13,6 +13,15 @@ const RET_SENTINEL: u32 = 0xffff_fff1;
 
 /// Program body; the exported ABI wrapper lives in `exports.rs`.
 pub(crate) fn run(argc: i32, argv: *const *const c_char) -> i32 {
+    // Silent by default: the game must not spend time writing to the terminal.
+    // OTOMEDIUS_LOG=1..3 enables diagnostics; the verification gate sets
+    // OTOMEDIUS_BOOTDBG and needs its progress lines.
+    let level = match std::env::var("OTOMEDIUS_LOG") {
+        Ok(value) => value.parse::<i32>().unwrap_or(1),
+        Err(_) if std::env::var_os("OTOMEDIUS_BOOTDBG").is_some() => 1,
+        Err(_) => 0,
+    };
+    abi::set_verbose(level);
     let args = if argc > 0 { abi::read_c_argv(argv) } else { Vec::new() };
 
     let mut buffer = [0 as c_char; 4096];

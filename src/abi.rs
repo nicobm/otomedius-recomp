@@ -1220,6 +1220,8 @@ pub fn load_image(path: &str) -> i32 {
 pub fn config_load() { crate::config::game_config_load() }
 /// Logger verbosity (`g_verbose`).
 pub fn verbose() -> i32 { unsafe { g_verbose } }
+
+pub fn set_verbose(level: i32) { unsafe { g_verbose = level } }
 pub fn state_init() { crate::config::game_state_init() }
 pub fn platform_init() -> i32 { crate::platform_sdl::init() }
 pub fn platform_shutdown() { crate::platform_sdl::shutdown() }

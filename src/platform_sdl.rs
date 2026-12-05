@@ -232,6 +232,14 @@ fn quit_game() {
     dump_on_exit();
     abi::movie_close();
     abi::request_quit();
+    // Close immediately instead of waiting for the game's message loop.
+    std::process::exit(0);
+}
+
+fn pump_events(st: &mut State) {
+    while let Some(ev) = abi::poll() {
+        handle_event(st, ev);
+    }
 }
 
 fn bezel_dump(state: &mut State) {
@@ -396,7 +404,7 @@ pub(crate) fn present() {
     }
     let (fb_w, fb_h) = (st.fb_w, st.fb_h);
     layout(&mut st, pw, ph, fb_w, fb_h);
-    while let Some(ev) = abi::poll() { handle_event(&mut st, ev); }
+    pump_events(&mut st);
     if fw > 0 && fh > 0 {
         if st.tex == 0 || st.fb_w != fw as i32 || st.fb_h != fh as i32 {
             if st.tex != 0 { abi::texture_destroy(ptr(st.tex)); }
@@ -414,7 +422,13 @@ pub(crate) fn present() {
 }
 
 pub(crate) fn wait() {
-    if state().lock().unwrap_or_else(|e| e.into_inner()).ready { abi::wait_event(1); }
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    if !st.ready { return; }
+    // Pump here too: Esc/window close must work even on frames that do not
+    // present (loading screens, stalls).
+    pump_events(&mut st);
+    drop(st);
+    abi::wait_event(1);
 }
 
 pub(crate) fn audio_open(rate: i32, channels: i32) -> i32 {
