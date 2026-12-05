@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 use crate::abi::{self, Method};
-use crate::{movie, win32_misc};
+use crate::movie;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 

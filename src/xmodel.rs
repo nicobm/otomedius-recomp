@@ -173,7 +173,7 @@ impl<'a> Parser<'a> {
     }
 
     fn fail(&mut self, why: &str) {
-        if !self.err {
+        if !self.err && self.verbose {
             eprintln!("xmodel: {why} at 0x{:x}", self.pos);
         }
         self.err = true;

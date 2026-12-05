@@ -376,8 +376,8 @@ pub(crate) fn glyph_outline(handle: u32, ch: u32, format: u32, gm: u32,
     if !abi::ft_load(face, gi, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) { return 0; }
     let m = abi::ft_metrics(face);
     if gm != 0 {
-        abi::mem_set_u16(gm, (((m.width + 63) >> 6) as u16));
-        abi::mem_set_u16(gm + 2, (((m.glyph_height + 63) >> 6) as u16));
+        abi::mem_set_u16(gm, ((m.width + 63) >> 6) as u16);
+        abi::mem_set_u16(gm + 2, ((m.glyph_height + 63) >> 6) as u16);
         abi::mem_set_u32(gm + 4, ((m.bearing_x >> 6) as i32) as u32);
         abi::mem_set_u32(gm + 8, ((m.bearing_y >> 6) as i32) as u32);
         let advance = ((m.adv_x + 32) >> 6) as u16;

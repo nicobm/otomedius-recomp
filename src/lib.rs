@@ -8,6 +8,8 @@
 //! `agent_tools/verify_binary.py` is the acceptance gate.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+// Compatibility stubs and Win32 export names are kept intentionally.
+#![allow(dead_code, non_snake_case)]
 
 mod abi;
 mod avs;

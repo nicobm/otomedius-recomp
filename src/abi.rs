@@ -13,6 +13,7 @@
 
 use core::ffi::c_void;
 use std::ffi::{CStr, CString, c_char};
+use std::os::fd::AsRawFd;
 use std::ptr;
 
 /// ABI import descriptor, used by the static user32 import table below.
@@ -1222,6 +1223,21 @@ pub fn config_load() { crate::config::game_config_load() }
 pub fn verbose() -> i32 { unsafe { g_verbose } }
 
 pub fn set_verbose(level: i32) { unsafe { g_verbose = level } }
+
+unsafe extern "C" {
+    fn dup2(oldfd: i32, newfd: i32) -> i32;
+}
+
+/// Redirect stdout and stderr to /dev/null.  Used when running without
+/// diagnostics so no module can write to the terminal.
+pub fn silence_output() {
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+        let fd = file.as_raw_fd();
+        // SAFETY: dup2 only duplicates the open descriptor onto the standard
+        // streams; `file` stays alive for the duration of the call.
+        unsafe { dup2(fd, 1); dup2(fd, 2); }
+    }
+}
 pub fn state_init() { crate::config::game_state_init() }
 pub fn platform_init() -> i32 { crate::platform_sdl::init() }
 pub fn platform_shutdown() { crate::platform_sdl::shutdown() }

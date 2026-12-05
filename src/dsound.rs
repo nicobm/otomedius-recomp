@@ -227,6 +227,7 @@ pub(crate) fn get_status() {
     abi::ret32(0);
 }
 
+#[allow(unused_mut)]
 pub(crate) fn lock() {
     let obj = abi::arg32(0);
     let mut b = abi::dsbuffer(obj);

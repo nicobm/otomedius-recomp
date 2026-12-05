@@ -467,7 +467,7 @@ pub(crate) fn k_get_drive_type_a() { ret(3); }
 pub(crate) fn k_get_full_path_name_a() {
     let name = cstr(0);
     let buf = arg(1);
-    let mut size = arg(2);
+    let size = arg(2);
     if name.is_empty() || buf == 0 || size == 0 { ret(0); return; }
     let mut n = name.len() as u32;
     if n >= size { n = size - 1; }
@@ -589,7 +589,6 @@ pub(crate) fn k_wide_char_to_multi_byte() {
         .map(|i| abi::mem_u16(src_addr + i * 2)).collect();
 
     if cp == 65001 {
-        let mut out: Vec<u8> = Vec::new();
         let mut n = 0i32;
         for (i, unit) in units.iter().enumerate() {
             if *unit == 0 {

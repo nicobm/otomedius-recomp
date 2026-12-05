@@ -230,9 +230,8 @@ fn dump_on_exit() {
 
 fn quit_game() {
     dump_on_exit();
-    abi::movie_close();
-    abi::request_quit();
-    // Close immediately instead of waiting for the game's message loop.
+    // Close immediately.  Waiting for movie threads or the game message loop
+    // here deadlocks: the platform lock is held while the decoder wants it.
     std::process::exit(0);
 }
 

@@ -22,6 +22,7 @@ pub(crate) fn run(argc: i32, argv: *const *const c_char) -> i32 {
         Err(_) => 0,
     };
     abi::set_verbose(level);
+    if level == 0 { abi::silence_output(); }
     let args = if argc > 0 { abi::read_c_argv(argv) } else { Vec::new() };
 
     let mut buffer = [0 as c_char; 4096];

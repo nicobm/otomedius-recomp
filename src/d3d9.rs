@@ -4,8 +4,6 @@
 #![forbid(unsafe_code)]
 
 use crate::abi::{self, Method};
-use std::ffi::c_char;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 const RT_OFF: u32 = 120;
