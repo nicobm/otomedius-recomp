@@ -18,11 +18,18 @@
 #include <sys/mman.h>
 #include <sys/time.h>
 #include <time.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <execinfo.h>
+#include <ucontext.h>
+#include <unistd.h>
 #include <SDL3/SDL.h>
 #include <pthread.h>
 
 /* From entry_helpers.c; no public header yet. */
 int x86_thread_exit(void);
+extern volatile int x86_cpu_dead[];
+extern __thread int x86_cpu_idx;
 void x86_tls_set(uint32_t idx, uint32_t v);
 uint32_t x86_tls_get(uint32_t idx);
 
@@ -538,3 +545,174 @@ void oto_audio_put(void *s, const void *data, int len)
 }
 void oto_sleep_ms(int ms) { SDL_Delay(ms); }
 int oto_wait_event(int ms) { return SDL_WaitEventTimeout(NULL, ms) ? 1 : 0; }
+
+/* C-only runtime helpers moved from entry_helpers.c.
+ * Signals, setjmp/longjmp and ucontext cannot be expressed in safe Rust. */
+static void fault_handler(int sig, siginfo_t *si, void *ctx)
+{
+    cpu_t *c = x86_cpu();
+    (void)ctx;
+    char buf[512];
+    int n = snprintf(buf, sizeof(buf),
+                     "\n*** otomedius-recomp: %s at recompiled address %08x\n"
+                     "    eax=%08x ebx=%08x ecx=%08x edx=%08x\n"
+                     "    esi=%08x edi=%08x ebp=%08x esp=%08x\n",
+                     sig == SIGSEGV ? "SIGSEGV" : sig == SIGFPE ? "SIGFPE" : "signal",
+                     c->eip, c->eax, c->ebx, c->ecx, c->edx,
+                     c->esi, c->edi, c->ebp, c->esp);
+    {
+        char b2[128];
+        int n2 = snprintf(b2, sizeof(b2), "    faulting address: %p  MEM=%p  "
+                          "offset=%08x\n", si ? si->si_addr : NULL, (void *)MEM,
+                          si ? (uint32_t)((uintptr_t)si->si_addr - (uintptr_t)MEM) : 0);
+        if (n2 > 0)
+            write(2, b2, (size_t)n2);
+    }
+    if (n > 0)
+        write(2, buf, (size_t)n);
+    {
+        extern __thread int x86_cpu_idx;
+        extern const char *x86_import_name[];
+        char b3[160];
+        int n3 = snprintf(b3, sizeof(b3), "    last import: %s\n",
+                          (x86_cpu_idx >= 0 && x86_cpu_idx < 64 &&
+                           x86_import_name[x86_cpu_idx])
+                              ? x86_import_name[x86_cpu_idx] : "-");
+        if (n3 > 0)
+            write(2, b3, (size_t)n3);
+    }
+    if (ctx) {
+        ucontext_t *uc = (ucontext_t *)ctx;
+        char b3[160];
+        int n3 = snprintf(b3, sizeof(b3), "    native rip=%llx rsp=%llx\n",
+                          (unsigned long long)uc->uc_mcontext.gregs[REG_RIP],
+                          (unsigned long long)uc->uc_mcontext.gregs[REG_RSP]);
+        if (n3 > 0)
+            write(2, b3, (size_t)n3);
+    }
+    /* Native backtrace (addresses resolved with `nm`/`addr2line`), so a fault
+     * inside a recompiled function can be traced to the generated block. */
+    {
+        void *bt[24];
+        int nb = backtrace(bt, 24);
+        if (nb > 0)
+            backtrace_symbols_fd(bt, nb, 2);
+    }
+    x86_trace_dump();
+    _exit(139);
+}
+
+static void dump_handler(int sig)
+{
+    (void)sig;
+    fprintf(stderr, "[dump] %llu dispatches\n",
+            (unsigned long long)x86_dispatch_count());
+    x86_trace_dump();
+    if (sig == SIGTERM)
+        _exit(0);
+}
+
+void oto_install_fault_handler(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = fault_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+    sa.sa_handler = dump_handler;
+    sigaction(SIGUSR1, &sa, NULL);
+    sa.sa_handler = dump_handler;
+    sigaction(SIGTERM, &sa, NULL);
+}
+
+extern void x86_dump_threads(void);
+
+static void *watchdog(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        sleep(2);
+        fprintf(stderr, "[watchdog] %llu dispatches, main targets:",
+                (unsigned long long)x86_dispatch_count());
+        x86_trace_dump();
+        x86_dump_threads();
+    }
+    return NULL;
+}
+
+void oto_start_watchdog(void)
+{
+    pthread_t t;
+    pthread_create(&t, NULL, watchdog, NULL);
+}
+
+/* ExitThread has to unwind through the dispatcher.  Calling pthread_exit()
+ * from inside a native import leaves glibc's cleanup stuck in this build (the
+ * thread stays alive and pthread_tryjoin_np keeps returning EBUSY), which
+ * deadlocks any loader that waits for its worker to finish.  Each emulated
+ * thread therefore arms a jmp_buf and ExitThread longjmps to it. */
+static __thread jmp_buf t_exit_jmp;
+static __thread int t_exit_armed;
+
+int x86_thread_exit(void)
+{
+    if (t_exit_armed)
+        longjmp(t_exit_jmp, 1);
+    return 0;
+}
+
+/* Every game thread gets its own CPU state (thread local), its own TEB and
+ * its own stack inside the emulated address space. */
+int x86_thread_begin(uint32_t start, uint32_t param, uint32_t stack_top, uint32_t teb)
+{
+    cpu_t *c = x86_cpu();
+    c->teb = teb;
+    memset(MEM + teb, 0, 0x2000);
+    M32(teb + 0x00) = 0xFFFFFFFFu;
+    M32(teb + 0x04) = stack_top;
+    M32(teb + 0x08) = stack_top - X86_THREAD_STACK_SIZE;
+    M32(teb + 0x18) = teb;
+    M32(teb + 0x1C) = 0x7FFDF000u;
+    M32(teb + 0x28) = teb;
+    M32(teb + 0x2C) = teb + 0x1000;
+    c->esp = stack_top - 0x100;
+    c->ebp = c->esp;
+    /* a thread entry is a normal call: arguments first, return address last,
+     * so the callee sees [esp] = ret and [esp+4] = param */
+    x86_push32(c, param);
+    x86_push32(c, X86_RET_SENTINEL);
+    if (g_verbose)
+        fprintf(stderr, "x86: thread start %08x param %08x esp %08x\n", start,
+                param, c->esp);
+    extern volatile int x86_cpu_dead[];
+    extern __thread int x86_cpu_idx;
+    t_exit_armed = 1;
+    if (setjmp(t_exit_jmp) != 0) {
+        t_exit_armed = 0;
+        if (x86_cpu_idx >= 0 && x86_cpu_idx < 64)
+            x86_cpu_dead[x86_cpu_idx] = 1;
+        if (g_verbose)
+            fprintf(stderr, "x86: thread end   %08x (ExitThread)\n", start);
+        return 0;
+    }
+    x86_dispatch(start);
+    x86_run();
+    if (x86_cpu_idx >= 0 && x86_cpu_idx < 64)
+        x86_cpu_dead[x86_cpu_idx] = 1;
+    t_exit_armed = 0;
+    if (g_verbose)
+        fprintf(stderr, "x86: thread end   %08x eip %08x\n", start, c->eip);
+    /* a thread that ends with eip == 0 unwound its stack and died silently;
+     * that is how an async loader can leave its state machine "loading"
+     * forever, so say so loudly. */
+    if (c->eip != X86_RET_SENTINEL) {
+        fprintf(stderr,
+                "x86: thread %08x ended abnormally (eip=%08x esp=%08x "
+                "entry=%08x ret=%08x)\n", start, c->eip, c->esp, c->entry_esp,
+                c->esp ? M32(c->esp) : 0);
+    }
+    return 0;
+}

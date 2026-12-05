@@ -56,10 +56,12 @@ Order: smallest/least entangled first, always delete the C file after verify.
 1. `card.c` ✅, `memory.c` ✅, `win32_user32.c` ✅, `config.c` ✅,
    `imports.c` ✅, `avs.c` ✅, `movie.c` ✅, `win32_misc.c` ✅, `patches.c` ✅,
    `main.c` ✅, `dsound.c` ✅, `dshow.c` ✅, `xmodel.c` ✅, `font.c` ✅,
-   `win32_kernel32.c` ✅, `d3d9.c` ✅, `platform_sdl.c` ✅, `render.c` ✅
-   (18 C files deleted; verify still passes, 300 imports bound).
-    `main()` now lives in `src/game_main.rs`; signal handlers, setjmp-based
-   thread exit and TLS stay temporarily in `src/legacy_c/entry_helpers.c`.
+   `win32_kernel32.c` ✅, `d3d9.c` ✅, `platform_sdl.c` ✅, `render.c` ✅,
+   `entry_helpers.c` ✅ (19 C files deleted; verify still passes, 300 imports bound).
+    `main()` now lives in `src/game_main.rs`; `entry_helpers.c` is now
+   `src/entry_helpers.rs` for TLS bounds checks, game-directory lookup, tick
+   and hinstance, while the signal/setjmp/ucontext shims stay in
+   `src/legacy_c/rust_abi.c`.
    `font.c` is now `src/font.rs`; the raw FreeType calls live in shims in
    `src/legacy_c/rust_abi.c` behind `src/abi.rs`.
    `win32_kernel32.c` is now `src/kernel32.rs` + `src/kernel32_wrappers.rs`;

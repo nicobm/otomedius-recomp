@@ -997,3 +997,17 @@ pub extern "C" fn render_draw_up(prim: u32, count: u32, data: u32, stride: u32, 
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn render_presents() -> u32 { crate::render::presents() }
+
+/* ---------------------------------------------------------- entry helpers */
+#[unsafe(no_mangle)]
+pub extern "C" fn oto_find_game_dir(out: *mut std::ffi::c_char, cap: usize) -> i32 {
+    crate::entry_helpers::find_game_dir(out, cap)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_tls_set(idx: u32, value: u32) { crate::entry_helpers::tls_set(idx, value) }
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_tls_get(idx: u32) -> u32 { crate::entry_helpers::tls_get(idx) }
+#[unsafe(no_mangle)]
+pub extern "C" fn win_tick(out: *mut u32) { crate::entry_helpers::tick(out) }
+#[unsafe(no_mangle)]
+pub extern "C" fn win_hinstance() -> u32 { crate::entry_helpers::hinstance() }

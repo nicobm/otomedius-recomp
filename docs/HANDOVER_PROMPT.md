@@ -65,7 +65,9 @@ the index, then §16 and the latest session §32). Repo:
   and `src/legacy_c/patches.c` -> `src/patches.rs` (call-site patches and boot
   debug traces), and `src/legacy_c/main.c` -> `src/game_main.rs` (entry point;
   `main` is exported from the Rust staticlib). C helpers that need setjmp /
-  ucontext / signals remain in `src/legacy_c/entry_helpers.c`.
+  ucontext / signals remain as C shims in `src/legacy_c/rust_abi.c`;
+  the portable helpers (TLS, directory lookup, tick, hinstance) are in
+  `src/entry_helpers.rs` (`entry_helpers.c` deleted).
   Also ported: `src/legacy_c/dsound.c` -> `src/dsound.rs` (DirectSound COM
   objects and the 48 kHz mixer thread), `src/legacy_c/dshow.c` ->
   `src/dshow.rs` (DirectShow COM filter graph and movie texture tick), and
@@ -97,7 +99,7 @@ the index, then §16 and the latest session §32). Repo:
 - Rust migration: `agent_tools/recomp.py --lang rust` emits a full Rust crate for the
   4 884 generated functions + 73 756-entry table and `cargo check` passes with
   0 errors. Next: port the remaining `src/legacy_c/*.c` modules (dispatcher).
-  Eighteen C modules have been deleted so far.
+  Nineteen C modules have been deleted so far.
 - Built but not exercised: the system switches (§4.17). `F1` should open the
   game's test mode (INPUT CHECK), `F2` should grant a service credit, `F3`
   reports the coin mech. `pad_state_t` gained `test/service/coinmech`, filled

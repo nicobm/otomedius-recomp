@@ -104,7 +104,7 @@ Rust migration (in progress; target 100 % of the translation and the system
 layer, memory-safe):
 
 ```
-rust migration [███████████████████░]  99%*   generated functions, entry point, D3D9, SDL, fonts, kernel32, .x parser, renderer and native modules ported
+rust migration [███████████████████░]  99%*   generated functions, entry point, D3D9, SDL, fonts, kernel32, .x parser, renderer, runtime helpers and native modules ported
 ```
 The generated game code itself is 100% Rust and the verification gate passes with it;
 the remaining 1% is the large native modules (`d3dx9.c`, `d3d9_objects.c`,
