@@ -10,9 +10,10 @@ Rust source under `src/`; the generated game code is also Rust and is the only
 build path. All native build and test tooling lives in `agent_tools/`: the
 recompiler, PE/x86 decoder, Rust emitter, dump finder, native build and the
 AI-only verification/memory guard. `build.py` at the repository root is the
-**only** Flatpak build, for the player who wants to play; it wraps
-flatpak-builder (inside toolbox/distrobox) and calls `--inside-sandbox` from the
-manifest. Agent work never uses it and never invokes Flatpak, flatpak-builder
+**only** Flatpak build, for the player who wants to play; it uses
+flatpak-builder directly when the host has it, or inside toolbox/distrobox
+otherwise, and calls `--inside-sandbox` from the manifest. Agent work never
+uses it and never invokes Flatpak, flatpak-builder
 or `/app` install steps. For agent iteration use `agent_tools/test_build.py`,
 which compiles natively on the host.
 
@@ -22,7 +23,7 @@ Exact locations and what belongs in each one:
 
 | Path | What goes here |
 |---|---|
-| `build.py` | The **only Flatpak build script**, at the repository root and for the final player. Runs `flatpak-builder` (inside toolbox/distrobox), prepares the dump, installs the app, and implements `--inside-sandbox` for the manifest. It may use the native tooling in `agent_tools/`; no tool calls it back. |
+| `build.py` | The **only Flatpak build script**, at the repository root and for the final player. Runs `flatpak-builder` (the host binary, or inside toolbox/distrobox when it is missing), prepares the dump, installs the app, and implements `--inside-sandbox` for the manifest. It may use the native tooling in `agent_tools/`; no tool calls it back. |
 | `flatpak/` | Nothing but the manifest `.yml`, `.desktop`, `.metainfo.xml` and `.svg`. No Python scripts and no generated files: `build.py` stages generated data under `out/`. |
 | `src/` | All game, runtime and system-layer Rust: `Cargo.toml`, `lib.rs`, `abi.rs`, `x87.rs`, `exports.rs`, `game_main.rs`, the functional modules and their `*_wrappers.rs` files. No C files and no `legacy_c/`. |
 | `agent_tools/` | All native build and test tooling, nothing Flatpak. Recompiler and code generation: `recomp.py`, `pe.py`, `xdis.py`, `x86_ir.py`, `rust_emit.py`, `seeds.txt`, `exe.sha256`. Native build: `find_game.py`, `test_build.py`. AI-only: `verify_binary.py`, `memguard.py`. |
@@ -56,15 +57,18 @@ user in **Spanish**.
   native build**: `python3 agent_tools/test_build.py` compiles
   `out/dev/otomedius-recomp` and `python3 agent_tools/verify_binary.py` runs
   it. `python3 build.py` is only the Flatpak **production/package build for
-  the final player**; it is a wrapper around flatpak-builder inside
-  toolbox/distrobox, and the manifest calls it as `python3 build.py
+  the final player**; it is a wrapper around flatpak-builder (the host
+  binary, or inside toolbox/distrobox when it is missing), and the manifest
+  calls it as `python3 build.py
   --inside-sandbox`. Agents must never use `build.py`, flatpak-builder,
   `flatpak` commands, `/app` install steps or any Flatpak switch. All native
   build and test scripts live in `agent_tools/`.
-  On Fedora it creates a toolbox container for `flatpak-builder`; on other
-  distributions it installs distrobox with the host package manager and creates
-  a Fedora container. Runtimes, the Rust SDK extension and the app are
-  installed through `flatpak --user` in `$HOME`. The host is not modified
+  If the host already has `flatpak-builder`, it is used directly. Otherwise an
+  available `toolbox` (or `distrobox`) container is created and flatpak-builder
+  is installed inside it; when neither exists, the script prints the two
+  supported install paths (native package manager or distrobox) and exits.
+  Runtimes, the Rust SDK extension and the app are installed through
+  `flatpak --user` in `$HOME`. The host is not modified by the container path
   beyond toolbox/distrobox.
 - **Memory guard is mandatory for agent builds only.** Agents run
   `OTOMEDIUS_AGENT_BUILD=1 python3 agent_tools/test_build.py ...`; that env

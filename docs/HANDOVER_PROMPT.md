@@ -32,7 +32,8 @@ Both gates pass on the default build:
   (`rust_emit.py`), dump finder (`find_game.py`), native build (`test_build.py`),
   `verify_binary.py` (gate) and `memguard.py`. No Flatpak code lives here.
 - `build.py` — the only Flatpak build, at the repository root, for the final
-  player: flatpak-builder inside toolbox/distrobox, plus `--inside-sandbox`
+  player: flatpak-builder (host binary, or inside toolbox/distrobox when it is
+  missing), plus `--inside-sandbox`
   for the manifest; the `/app` install step lives here too. `flatpak/` holds
   only the manifest, desktop, metainfo and SVG assets.
 

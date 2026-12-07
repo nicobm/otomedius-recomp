@@ -3,14 +3,15 @@
 
 This is the only build: the game is compiled inside the Freedesktop SDK, never
 on the host.  Paths are resolved against the repository, so the script can run
-from anywhere.  On Fedora it creates a dedicated toolbox container; on other
-distributions it installs distrobox with the host package manager and creates a
-Fedora container.  `flatpak-builder` runs inside that container, so the host is
-never polluted with build packages.  Flatpak runtimes, the Rust SDK extension
-and the app itself are installed through flatpak in the user installation,
-which the host also sees. The `flatpak/` directory holds only the manifest and
-its desktop/metainfo/icon assets; every generated file, including the capstone
-wheel, goes under `out/`.
+from anywhere.  If `flatpak-builder` is already installed, that binary is used
+directly.  Otherwise an available `toolbox` (or `distrobox`) container is used
+and `flatpak-builder` is installed inside it, so the host is never polluted
+with build packages.  When neither is available, the script explains how to
+install `flatpak-builder` natively or through distrobox and stops.  Flatpak
+runtimes, the Rust SDK extension and the app itself are installed through
+flatpak in the user installation, which the host also sees. The `flatpak/`
+directory holds only the manifest and its desktop/metainfo/icon assets; every
+generated file, including the capstone wheel, goes under `out/`.
 
     python3 build.py [--debug] "/path/to/your/game/dump.zip"
     python3 build.py [--debug] /path/to/dump.rar
@@ -122,33 +123,10 @@ def os_name():
     return "your distribution"
 
 
-def is_fedora():
-    release = Path("/etc/os-release")
-    if not release.is_file():
-        return False
-    for line in release.read_text(errors="replace").splitlines():
-        if line == "ID=fedora":
-            return True
-    return False
-
-
 def in_toolbox():
     if os.environ.get(IN_TOOLBOX_ENV) == "1":
         return True
     return Path("/run/.toolboxenv").exists() or Path("/.toolboxenv").exists()
-
-
-def graphical_session():
-    return bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
-
-
-def as_root(command):
-    """Run a host package-manager command, asking for the password."""
-    if graphical_session() and have("pkexec"):
-        return ["pkexec", *command]
-    if have("sudo"):
-        return ["sudo", *command]
-    die("this step needs administrator rights; run it as root or install the package manually")
 
 
 def in_distrobox():
@@ -161,44 +139,14 @@ def in_build_container():
     return in_toolbox() or in_distrobox()
 
 
-def package_install_command(package):
-    """Return the host package-manager command that installs `package`."""
-    managers = (
-        ("apt", ["apt", "install", "-y", package]),
-        ("apt-get", ["apt-get", "install", "-y", package]),
-        ("dnf", ["dnf", "install", "-y", package]),
-        ("yum", ["yum", "install", "-y", package]),
-        ("pacman", ["pacman", "-S", "--noconfirm", package]),
-        ("zypper", ["zypper", "install", "-y", package]),
-        ("apk", ["apk", "add", package]),
-        ("xbps-install", ["xbps-install", "-y", package]),
-        ("eopkg", ["eopkg", "install", "-y", package]),
-        ("emerge", ["emerge", "--ask=n", "app-containers/" + package]),
-        ("nix-env", ["nix-env", "-iA", "nixpkgs." + package]),
-        ("guix", ["guix", "install", package]),
-    )
-    for manager, command in managers:
-        if have(manager):
-            return manager, command
-    return None, None
-
-
 def ensure_distrobox():
-    """Install distrobox if needed and create the build container."""
-    if not have("distrobox"):
-        manager, command = package_install_command("distrobox")
-        if command is None:
-            print("error: distrobox is not installed and no package manager was detected", file=sys.stderr)
-            print("  install distrobox (and podman or docker) with your system's package manager", file=sys.stderr)
-            raise SystemExit(1)
-        say("Installing distrobox with %s (administrator password may be requested)..." % manager)
-        needs_root = command[0] not in ("nix-env", "guix")
-        result = run(as_root(command) if needs_root else command, check=False)
-        if result.returncode != 0:
-            die("could not install distrobox with %s" % manager)
-    if not have("distrobox"):
-        die("distrobox is still unavailable after installation")
+    """Create the distrobox build container and install flatpak-builder inside.
 
+    distrobox itself must already be installed: when it is missing, main()
+    prints the install hints and exits without touching the host.
+    """
+    if not have("distrobox"):
+        die("distrobox is not installed")
     # distrobox needs a container engine; the package usually pulls one in.
     if not (have("podman") or have("docker")):
         die("distrobox needs podman or docker; install one and run this again")
@@ -292,13 +240,11 @@ def reexec_in_toolbox(argv):
 
 
 def print_install_hint():
+    """Explain the two supported ways to provide flatpak-builder."""
     say("  Detected: %s" % os_name())
-    if is_fedora():
-        say("  This script prepares its own toolbox container and never runs dnf on the host.")
-        say("  Run it again once 'toolbox' is available.")
-        return
-    say("  This script prepares its own distrobox container and installs the")
-    say("  build tools there, without changing your host packages beyond distrobox.")
+    say("  Install flatpak-builder in one of these two ways, then run this script again:")
+    say("")
+    say("  1. Natively, with your distribution's package manager:")
     hints = (
         ("apt", "sudo apt install flatpak flatpak-builder"),
         ("apt-get", "sudo apt-get install flatpak flatpak-builder"),
@@ -315,18 +261,22 @@ def print_install_hint():
     )
     for manager, command in hints:
         if have(manager):
-            say("  Install them with:")
-            say("    " + command)
-            say("  Then run this script again.")
-            return
-    say("  Install the packages 'flatpak' and 'flatpak-builder' with your")
-    say("  distribution's package manager.")
-    say("  Then run this script again.")
+            say("       " + command)
+            break
+    else:
+        say("       install the packages 'flatpak' and 'flatpak-builder'")
+    say("")
+    say("  2. With distrobox (the build then runs inside a Fedora container):")
+    say("       install distrobox and podman (or docker) with your package manager;")
+    say("       this script creates the container and installs flatpak-builder")
+    say("       inside it, so your host packages stay unchanged.")
+    say("")
+    say("  toolbox is also picked up automatically when it is installed.")
 
 
-# --deps: report the host dependencies and install the missing ones.  The
-# Flatpak build itself runs in the SDK, so the host needs only flatpak,
-# flatpak-builder and python3.
+# --deps: report the host dependencies and explain how to install the missing
+# ones.  The Flatpak build itself runs in the SDK, so a direct host build needs
+# only flatpak, flatpak-builder and python3.
 def flatpak_deps():
     missing = []
     say("Host dependencies for the Flatpak build:")
@@ -695,7 +645,7 @@ def main(argv):
     parser.add_argument(
         "--deps",
         action="store_true",
-        help="report (and on Fedora install) host dependencies, then exit",
+        help="report host dependencies and how to install the missing ones, then exit",
     )
     parser.add_argument(
         "--inside-sandbox",
@@ -712,20 +662,28 @@ def main(argv):
         sandbox_install()
         return
 
-    if not in_build_container():
-        if is_fedora():
-            ensure_toolbox()
-            reexec_in_toolbox(argv)
-        else:
-            ensure_distrobox()
-            reexec_in_distrobox(argv)
-
     if args.deps:
         flatpak_deps()
         return
 
-    # 1. Flatpak tooling.  Nothing is installed on the host: be explicit when
-    #    a required command is missing.
+    # Prefer a native flatpak-builder; otherwise build inside a container.
+    # Nothing is installed on the host here: the hints name both supported
+    # ways to provide flatpak-builder when neither is available.
+    if not in_build_container():
+        if have("flatpak-builder"):
+            say("Using the system flatpak-builder.")
+        elif have("toolbox"):
+            ensure_toolbox()
+            reexec_in_toolbox(argv)
+        elif have("distrobox"):
+            ensure_distrobox()
+            reexec_in_distrobox(argv)
+        else:
+            say("No flatpak-builder was found and no toolbox or distrobox is installed.")
+            print_install_hint()
+            raise SystemExit(1)
+
+    # 1. Flatpak tooling.  Be explicit when a required command is missing.
     for command in ("flatpak", "flatpak-builder"):
         if not have(command):
             print("error: %s is not installed." % command, file=sys.stderr)

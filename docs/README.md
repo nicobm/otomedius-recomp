@@ -29,16 +29,18 @@ Then open **Otomedius** from your application menu, or run:
 flatpak run io.github.nicobm.OtomediusRecomp
 ```
 
-The first build takes a few minutes. How the build tools are isolated depends
-on your distribution:
+The first build takes a few minutes. The first available build tool is used:
 
-- **Fedora Workstation and Fedora Silverblue:** everything is built for your
-  user inside a dedicated **toolbox** container. Nothing is installed on the
-  host with dnf.
-- **Ubuntu, Linux Mint, Debian, Void, Arch, openSUSE, Alpine and others:** the
-  script installs **distrobox** with your system's package manager (it asks for
-  your administrator password), creates a Fedora container and builds there.
-  Apart from distrobox, your host packages are not changed.
+- If **`flatpak-builder`** is already installed, the script uses that binary
+  directly.
+- Otherwise, if **`toolbox`** is available (Fedora Workstation and Silverblue),
+  it creates a dedicated toolbox container and installs flatpak-builder inside
+  it. Nothing is installed on the host with dnf.
+- Otherwise, if **`distrobox`** is available, it creates a Fedora container and
+  builds there, again without changing your host packages.
+- If none of them is available, the script stops and explains two ways to get
+  flatpak-builder: install it natively with your package manager, or install
+  distrobox (the script then creates the container for you).
 
 The Flatpak runtimes, the Rust SDK extension and the app itself are installed
 through `flatpak --user`, so they live in your home and the host can run the
