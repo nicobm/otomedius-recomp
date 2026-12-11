@@ -19,7 +19,7 @@ generated file, including the capstone wheel, goes under `out/`.
 
 With no path it searches the XDG Downloads and Documents folders.  The dump
 may be a .zip, .rar, .7z or an extracted folder: the script looks inside it
-for otomedius.exe, checks its SHA-256 against agent_tools/exe.sha256 and writes a
+for otomedius.exe, checks its SHA-256 against tools/exe.sha256 and writes a
 normalized game.zip for the manifest.  A path with spaces may be passed
 unquoted: the words are joined again.
 
@@ -29,10 +29,10 @@ not needed to play, so it is not installed by default.
 
 The manifest uses this directory as its source tree and a generic game.zip
 for the game data: the repository never hardcodes the name of a particular
-dump, and no source snapshot is needed.  agent_tools/find_game.py does the
+dump, and no source snapshot is needed.  tools/find_game.py does the
 searching, hash check and zip normalization.  `build.py --inside-sandbox` does
 the translation, compile/link and /app install inside the sandbox, reusing the
-native pipeline in agent_tools/test_build.py.  The Freedesktop Platform
+native pipeline in tools/test_build.py.  The Freedesktop Platform
 and SDK 26.08 are installed automatically if they are missing, and the Python
 build dependency is downloaded into out/wheels/ on the first run; the
 Flatpak build itself has no network access.
@@ -445,9 +445,9 @@ def stale_origins():
 def game_zip(dump):
     command = [
         sys.executable,
-        str(ROOT / "agent_tools" / "find_game.py"),
+        str(ROOT / "tools" / "find_game.py"),
         "--sha256-file",
-        str(ROOT / "agent_tools" / "exe.sha256"),
+        str(ROOT / "tools" / "exe.sha256"),
         "--output",
         str(ROOT / "game.zip"),
     ]
@@ -583,11 +583,11 @@ def build_and_install(with_debug, origins):
 
 # --inside-sandbox: the only Flatpak build entry point. The manifest runs this
 # in the SDK sandbox; every command here is native. Agent builds use
-# agent_tools/test_build.py instead and never touch build.py.
+# tools/test_build.py instead and never touch build.py.
 
 def sandbox_build():
     """Translate and compile the game with the shared native pipeline."""
-    sys.path.insert(0, str(ROOT / "agent_tools"))
+    sys.path.insert(0, str(ROOT / "tools"))
     import test_build as native
 
     game = ROOT / "data"
@@ -607,7 +607,7 @@ def sandbox_install():
     data = share / "otomedius-recomp"
     files = (
         (ROOT / "out" / "otomedius-recomp", app / "bin" / "otomedius-recomp", 0o755),
-        (ROOT / "agent_tools" / "exe.sha256", data / "exe.sha256", 0o644),
+        (ROOT / "tools" / "exe.sha256", data / "exe.sha256", 0o644),
         (ROOT / "flatpak" / (APP_ID + ".desktop"),
          share / "applications" / (APP_ID + ".desktop"), 0o644),
         (ROOT / "flatpak" / (APP_ID + ".svg"),

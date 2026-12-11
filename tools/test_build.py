@@ -9,7 +9,7 @@ Flatpak build is `build.py --inside-sandbox`.
 The AI-only memory guard runs when `OTOMEDIUS_AGENT_BUILD=1` is set; a user
 running the script directly builds without it.
 
-    python3 agent_tools/test_build.py ["/path/to/dump"]
+    python3 tools/test_build.py ["/path/to/dump"]
 """
 
 import argparse
@@ -28,9 +28,9 @@ DEV_GEN = DEV / "gen"
 DEV_OBJ = DEV / "obj"
 DEV_BIN = DEV / "otomedius-recomp"
 
-SHA256_FILE = ROOT / "agent_tools" / "exe.sha256"
-FIND_GAME = ROOT / "agent_tools" / "find_game.py"
-RECOMP = ROOT / "agent_tools" / "recomp.py"
+SHA256_FILE = ROOT / "tools" / "exe.sha256"
+FIND_GAME = ROOT / "tools" / "find_game.py"
+RECOMP = ROOT / "tools" / "recomp.py"
 RUST_MANIFEST = ROOT / "src" / "Cargo.toml"
 SDK_CARGO = Path("/usr/lib/sdk/rust-stable/bin/cargo")
 
@@ -340,7 +340,7 @@ def main(argv):
     say('  "%s" "%s"' % (binary, game))
     say("Verify it:")
     say(
-        '  OTOMEDIUS_BIN="%s" OTOMEDIUS_DIR="%s" python3 agent_tools/verify_binary.py'
+        '  OTOMEDIUS_BIN="%s" OTOMEDIUS_DIR="%s" python3 tools/verify_binary.py'
         % (binary, game)
     )
 

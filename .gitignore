@@ -8,13 +8,15 @@ build-dir/
 repo/
 .flatpak-builder/
 
-# Generated code and build products
-recomp/gen/
+# Rust / Cargo & generated code
 /target/
-/src/target/
-/src/Cargo.lock
+recomp/gen/
 *.a
 *.so
+*.rs.bk
+*.log
+
+# Python tooling caches
 __pycache__/
 *.pyc
 
