@@ -424,10 +424,12 @@ impl Renderer {
 
     fn zbuf_bind(&mut self) {
         let n = (self.fb_w.max(0) as usize).saturating_mul(self.fb_h.max(0) as usize);
-        if n > self.zbuf.len() { self.zbuf.resize(n, 1.0); }
-        self.zb_w = self.fb_w;
-        self.zb_h = self.fb_h;
-        for z in self.zbuf.iter_mut() { *z = 1.0; }
+        if self.zb_w != self.fb_w || self.zb_h != self.fb_h || self.zbuf.len() != n {
+            self.zbuf.resize(n, 1.0);
+            self.zb_w = self.fb_w;
+            self.zb_h = self.fb_h;
+            for z in self.zbuf.iter_mut() { *z = 1.0; }
+        }
     }
 
     fn fb_fill(&mut self, color: u32) {
@@ -438,8 +440,11 @@ impl Renderer {
     }
 
     /// Write one pixel into the bound render target (with alpha test/blend).
-    fn fb_write(&mut self, x: i32, y: i32, src: u32) {
-        if self.fb_guest == 0 || x < 0 || y < 0 || x >= self.fb_w || y >= self.fb_h { return; }
+    /// Returns `true` if the pixel was written (passed bounds and alpha test).
+    fn fb_write(&mut self, x: i32, y: i32, src: u32) -> bool {
+        if self.fb_guest == 0 || x < 0 || y < 0 || x >= self.fb_w || y >= self.fb_h {
+            return false;
+        }
         if self.rs[RS_ALPHATESTENABLE] != 0 {
             let a = src >> 24;
             let r = self.rs[RS_ALPHAREF] & 255;
@@ -447,14 +452,14 @@ impl Renderer {
                 1 => false, 2 => a < r, 3 => a == r, 4 => a <= r,
                 5 => a > r, 6 => a != r, 7 => a >= r, _ => true,
             };
-            if !pass { return; }
+            if !pass { return false; }
         }
         let at = self.fb_guest + (y as u32) * (self.fb_w as u32) * 4 + (x as u32) * 4;
         self.stat.px += 1;
         if self.in_model { self.stat.px_model += 1; }
         if self.rs[RS_ALPHABLENDENABLE] == 0 {
             abi::mem_set_u32(at, src | 0xFF00_0000);
-            return;
+            return true;
         }
         let dd = abi::mem_u32(at);
         let mut out = 0xFF00_0000u32;
@@ -465,6 +470,7 @@ impl Renderer {
             out |= clamp255((v / 255) as i32) << sh;
         }
         abi::mem_set_u32(at, out);
+        true
     }
 
     fn draw_tri(&mut self, a: &Svtx, b: &Svtx, c: &Svtx,
@@ -523,9 +529,9 @@ impl Renderer {
                     (a.u * l0 + b.u * l1 + c.u * l2,
                      a.v * l0 + b.v * l1 + c.v * l2)
                 };
+                let zi = (y as usize) * (self.fb_w as usize) + (x as usize);
+                let z = if depth { a.z * l0 + b.z * l1 + c.z * l2 } else { 1.0 };
                 if depth {
-                    let zi = (y as usize) * (self.fb_w as usize) + (x as usize);
-                    let z = a.z * l0 + b.z * l1 + c.z * l2;
                     if self.rs[RS_ZENABLE] != 0 && !self.zbuf.is_empty() && zi < self.zbuf.len() {
                         let zf = self.zbuf[zi];
                         /* D3DCMP_* 1..8.  The old table was shifted by one, so
@@ -538,9 +544,6 @@ impl Renderer {
                             _ => true,
                         };
                         if !pass { continue; }
-                    }
-                    if self.rs[RS_ZWRITEENABLE] != 0 && zi < self.zbuf.len() {
-                        self.zbuf[zi] = z;
                     }
                 }
 
@@ -579,7 +582,10 @@ impl Renderer {
                     };
                     (r, a)
                 };
-                self.fb_write(x, y, (ares & 0xFF00_0000) | (res & 0x00FF_FFFF));
+                let wrote = self.fb_write(x, y, (ares & 0xFF00_0000) | (res & 0x00FF_FFFF));
+                if depth && wrote && self.rs[RS_ZWRITEENABLE] != 0 && zi < self.zbuf.len() {
+                    self.zbuf[zi] = z;
+                }
             }
         }
     }
@@ -660,8 +666,8 @@ impl Renderer {
             out.z = cz / cw;
             out.iw = 1.0 / cw;
             if fi.ntex > 0 {
-                out.u = mf32(v + fi.tex_off) * out.iw;
-                out.v = mf32(v + fi.tex_off + 4) * out.iw;
+                out.u = mf32(v + fi.tex_off);
+                out.v = mf32(v + fi.tex_off + 4);
             }
             return out;
         }
@@ -906,6 +912,11 @@ impl Renderer {
 
     /* ------------------------------------------------------------ HLE ship */
     fn draw_ship(&mut self, world: u32) {
+        let wp = if world != 0 { read_matrix(world) } else { ident() };
+        self.draw_ship_mat(&wp);
+    }
+
+    fn draw_ship_mat(&mut self, world_mat: &[f32; 16]) {
         const SHIP: [(f32, f32, f32, u32); 48] = [
             (0.0,0.0,2.2,0xFFC8D8F0), (0.45,0.35,0.3,0xFFC8D8F0), (0.45,-0.35,0.3,0xFFC8D8F0),
             (0.0,0.0,2.2,0xFFC8D8F0), (0.45,-0.35,0.3,0xFFC8D8F0), (-0.45,-0.35,0.3,0xFFC8D8F0),
@@ -935,7 +946,7 @@ impl Renderer {
         }
         let view = if have_view { self.xform[0] } else { default_view() };
         let proj = if have_proj { self.xform[1] } else { default_proj(self.fb_w, self.fb_h) };
-        let mut wp = if world != 0 { read_matrix(world) } else { ident() };
+        let mut wp = *world_mat;
         /* The game's shader VIEW is not captured; centre the node's world
          * matrix so the model is visible. OTOMEDIUS_SHIP_CENTER=0 disables it. */
         let center_off = env_present("OTOMEDIUS_SHIP_CENTER") &&
@@ -986,6 +997,11 @@ impl Renderer {
 
     /// Draw a mesh parsed from the game's own .x file.
     fn draw_model(&mut self, world: u32, mesh: i32) {
+        let wp = if world != 0 { read_matrix(world) } else { ident() };
+        self.draw_model_mat(&wp, mesh);
+    }
+
+    fn draw_model_mat(&mut self, world_mat: &[f32; 16], mesh: i32) {
         if self.fb_guest == 0 || mesh < 0 { return; }
         self.stat.model_draws += 1;
         if self.order_on() {
@@ -1019,7 +1035,7 @@ impl Renderer {
         /* The engine zeroes the device VIEW: absent VIEW means identity. */
         let view = if have_view { self.xform[0] } else { ident() };
         let proj = if have_proj { self.xform[1] } else { default_proj(self.fb_w, self.fb_h) };
-        let wp = if world != 0 { read_matrix(world) } else { ident() };
+        let wp = *world_mat;
         let wv = mat_mul_row(&wp, &view);
         let wvp = mat_mul_row(&wv, &proj);
         if env_present("OTOMEDIUS_3DDBG") && self.model_dbg < 4 {
@@ -1524,8 +1540,10 @@ pub(crate) fn has_view() -> i32 {
 }
 
 pub(crate) fn draw_ship(world: u32) { lock().draw_ship(world) }
+pub(crate) fn draw_ship_mat(world: &[f32; 16]) { lock().draw_ship_mat(world) }
 pub(crate) fn set_effect_light(which: &str, m: u32) { lock().set_effect_light(which, m) }
 pub(crate) fn draw_model(world: u32, mesh: i32) { lock().draw_model(world, mesh) }
+pub(crate) fn draw_model_mat(world: &[f32; 16], mesh: i32) { lock().draw_model_mat(world, mesh) }
 pub(crate) fn present() {
     let do_present = lock().present();
     if do_present { abi::platform_present(); }

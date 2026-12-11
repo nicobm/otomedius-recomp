@@ -193,7 +193,7 @@ pub static k32_imports: [ImportDef; 108] = [
     ImportDef { dll: c"kernel32.dll".as_ptr(), name: c"ReleaseSemaphore".as_ptr(), func: Some(t_releasesemaphore), nargs: 3 },
     ImportDef { dll: c"kernel32.dll".as_ptr(), name: c"InterlockedDecrement".as_ptr(), func: Some(t_interlockeddecrement), nargs: 1 },
     ImportDef { dll: c"kernel32.dll".as_ptr(), name: c"InterlockedIncrement".as_ptr(), func: Some(t_interlockedincrement), nargs: 1 },
-    ImportDef { dll: c"kernel32.dll".as_ptr(), name: c"WaitForMultipleObjects".as_ptr(), func: Some(t_waitformultipleobjects), nargs: 5 },
+    ImportDef { dll: c"kernel32.dll".as_ptr(), name: c"WaitForMultipleObjects".as_ptr(), func: Some(t_waitformultipleobjects), nargs: 4 },
     ImportDef { dll: c"kernel32.dll".as_ptr(), name: c"MulDiv".as_ptr(), func: Some(t_muldiv), nargs: 3 },
     ImportDef { dll: c"kernel32.dll".as_ptr(), name: c"ResetEvent".as_ptr(), func: Some(t_resetevent), nargs: 1 },
     ImportDef { dll: c"kernel32.dll".as_ptr(), name: c"SetEvent".as_ptr(), func: Some(t_setevent), nargs: 1 },

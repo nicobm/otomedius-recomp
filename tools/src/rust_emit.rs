@@ -494,6 +494,21 @@ pub fn convert_line(line: &str, blocks: &HashMap<u32, usize>) -> Option<String> 
         (out.as_str(), "")
     };
 
+    if let Some(no_semi) = write_expr.strip_suffix(';') {
+        if let Some((lhs, rhs)) = no_semi.split_once(" = ") {
+            if let Some((cond, branches)) = rhs.split_once(" ? ") {
+                if let Some((t_br, f_br)) = branches.split_once(" : ") {
+                    let bcond = boolify(strip_outer_parens(cond));
+                    return Some(format!(
+                        "{prefix}{lhs} = if {bcond} {{ {} }} else {{ {} }};{suffix}",
+                        t_br.trim(),
+                        f_br.trim()
+                    ));
+                }
+            }
+        }
+    }
+
     for fn_name in ["mem_u8", "mem_u16", "mem_u32", "mem_u64", "mem_f32", "mem_f64"] {
         let pat = format!("{fn_name}(");
         if let Some(rest_m) = write_expr.strip_prefix(&pat) {
@@ -518,7 +533,7 @@ pub const RUNTIME_EXTERNS: &str = r#"    pub fn oto_x86_adc(c: *mut Cpu, a: u32,
     pub fn x86_bad_target(addr: u32);
     pub fn oto_x86_bt(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
     pub fn oto_x86_bts(c: *mut Cpu, a: u32, bit: u32, size: i32) -> u32;
-    pub fn x86_call_stdcall(target: u32, args: *mut u32, nargs: i32) -> u32;
+    pub fn x86_call_stdcall(target: u32, args: *const u32, nargs: i32) -> u32;
     pub fn oto_x86_cmp(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
     pub fn x86_cpu() -> *mut Cpu;
     pub fn x86_cpuid(c: *mut Cpu);
@@ -534,6 +549,7 @@ pub const RUNTIME_EXTERNS: &str = r#"    pub fn oto_x86_adc(c: *mut Cpu, a: u32,
     pub fn x86_fcos(c: *mut Cpu);
     pub fn x86_fild(c: *mut Cpu, ea: u32, bits: i32);
     pub fn x86_fist_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32);
+    pub fn x86_fistt_mem(c: *mut Cpu, ea: u32, bits: i32);
     pub fn x86_fld(c: *mut Cpu, v: f64);
     pub fn x86_fld_const(c: *mut Cpu, which: i32);
     pub fn x86_fld_mem(c: *mut Cpu, ea: u32, bits: i32);
@@ -542,11 +558,14 @@ pub const RUNTIME_EXTERNS: &str = r#"    pub fn oto_x86_adc(c: *mut Cpu, a: u32,
     pub fn x86_fldenv(c: *mut Cpu, ea: u32);
     pub fn x86_fpatan(c: *mut Cpu);
     pub fn x86_fprem(c: *mut Cpu);
+    pub fn x86_fprem1(c: *mut Cpu);
     pub fn x86_fptan(c: *mut Cpu);
     pub fn x86_fpu_arith(c: *mut Cpu, op: i32, a: i32, b: i32, rev: i32, pop: i32);
     pub fn x86_fpu_arith_mem(c: *mut Cpu, op: i32, ea: u32, bits: i32, rev: i32, pop: i32);
+    pub fn x86_fpu_iarith_mem(c: *mut Cpu, op: i32, ea: u32, bits: i32, rev: i32);
     pub fn x86_fpu_cmp(c: *mut Cpu, i: i32, pop2: i32);
     pub fn x86_fpu_cmp_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32);
+    pub fn x86_fpu_icmp_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32);
     pub fn x86_fpu_sw(c: *mut Cpu) -> u32;
     pub fn x86_frndint(c: *mut Cpu);
     pub fn x86_frstor(c: *mut Cpu, ea: u32);
@@ -573,7 +592,8 @@ pub const RUNTIME_EXTERNS: &str = r#"    pub fn oto_x86_adc(c: *mut Cpu, a: u32,
     pub fn x86_gs_write16(c: *mut Cpu, ea: u32, v: u32);
     pub fn x86_gs_write32(c: *mut Cpu, ea: u32, v: u32);
     pub fn x86_gs_write8(c: *mut Cpu, ea: u32, v: u32);
-    pub fn x86_i2d(v: u32) -> f64;
+    pub fn x86_i2d(v: u32) -> u64;
+    pub fn x86_i2f(v: u32) -> u32;
     pub fn x86_idiv(c: *mut Cpu, src: u32, size: i32);
     pub fn x86_imul1(c: *mut Cpu, src: u32, size: i32);
     pub fn oto_x86_imul2(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
@@ -582,24 +602,22 @@ pub const RUNTIME_EXTERNS: &str = r#"    pub fn oto_x86_adc(c: *mut Cpu, a: u32,
     pub fn oto_x86_jump(c: *mut Cpu, target: u32);
     pub fn x86_lahf(c: *mut Cpu);
     pub fn x86_leave(c: *mut Cpu);
-    pub fn x86_mask(v: u32, size: i32) -> u32;
     pub fn x86_mul(c: *mut Cpu, src: u32, size: i32);
     pub fn x86_native_call(slot: u32);
     pub fn x86_native_entry(thunk: u32) -> u32;
     pub fn x86_native_invoke(thunk: u32);
-    pub fn x86_native_register(nargs: i32) -> u32;
+    pub fn x86_native_register(func: Option<unsafe extern "C" fn()>, nargs: i32) -> u32;
     pub fn x86_native_tail(slot: u32);
     pub fn oto_x86_neg(c: *mut Cpu, a: u32, size: i32) -> u32;
     pub fn oto_x86_or(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
-    pub fn x86_parity(c: *mut Cpu, v: u32);
     pub fn oto_x86_peek32(c: *mut Cpu) -> u32;
     pub fn x86_pextrw(c: *mut Cpu, r: i32, idx: i32) -> u32;
     pub fn x86_pinsrw_raw(c: *mut Cpu, r: i32, idx: i32, v: u64);
-    pub fn x86_pmaddwd(c: *mut Cpu, r: i32, v: u64);
-    pub fn x86_pmaxsw(c: *mut Cpu, r: i32, v: u64);
-    pub fn x86_pminsw(c: *mut Cpu, r: i32, v: u64);
+    pub fn x86_pmaddwd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64);
+    pub fn x86_pmaxsw(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64);
+    pub fn x86_pminsw(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64);
     pub fn x86_pmovmskb(c: *mut Cpu, r: i32) -> u32;
-    pub fn x86_pmulhw(c: *mut Cpu, r: i32, v: u64);
+    pub fn x86_pmulhw(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64);
     pub fn x86_pop32(c: *mut Cpu, dst: *mut u32);
     pub fn x86_popad(c: *mut Cpu);
     pub fn x86_popfd(c: *mut Cpu);
@@ -617,39 +635,37 @@ pub const RUNTIME_EXTERNS: &str = r#"    pub fn oto_x86_adc(c: *mut Cpu, a: u32,
     pub fn x86_pushfd(c: *mut Cpu);
     pub fn oto_x86_r8(c: *mut Cpu, i: i32) -> u32;
     pub fn oto_x86_r8_set(c: *mut Cpu, i: i32, v: u32);
-    pub fn x86_rcl(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
+    pub fn oto_x86_rcl(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
     pub fn oto_x86_rcr(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
     pub fn x86_rdtsc(c: *mut Cpu);
     pub fn oto_x86_ret_from(c: *mut Cpu, at: u32) -> u32;
-    pub fn x86_retaddr(c: *mut Cpu) -> u32;
     pub fn oto_x86_rol(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
     pub fn oto_x86_ror(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
     pub fn x86_run();
     pub fn x86_sahf(c: *mut Cpu);
     pub fn oto_x86_sar(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
     pub fn oto_x86_sbb(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
-    pub fn x86_shadow_pop(c: *mut Cpu) -> u32;
-    pub fn x86_shadow_push(c: *mut Cpu, ret: u32);
     pub fn oto_x86_shl(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
     pub fn oto_x86_shld(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32;
     pub fn oto_x86_shr(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32;
     pub fn oto_x86_shrd(c: *mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32;
     pub fn x86_shufpd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, imm: i32);
     pub fn oto_x86_signext(v: u32, bits: i32) -> u32;
-    pub fn x86_sqrt(bits: u64) -> f64;
+    pub fn x86_sqrt(bits: u64) -> u64;
     pub fn x86_sse_comis(c: *mut Cpu, a: u64, b: u64);
+    pub fn x86_sse_comiss(c: *mut Cpu, a: u64, b: u64);
     pub fn x86_sse_copy(c: *mut Cpu, d: i32, s: i32, size: i32);
-    pub fn x86_sse_intop(c: *mut Cpu, r: i32, v: u64, op: i32);
+    pub fn x86_sse_intop(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, op: i32);
     pub fn x86_sse_padd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, dwords: i32, sub: i32);
+    pub fn x86_sse_pd_op(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, op: i32);
     pub fn x86_sse_load(c: *mut Cpu, ea: u32, size: i32) -> u64;
     pub fn x86_sse_load_xmm(c: *mut Cpu, r: i32, ea: u32, size: i32);
     pub fn x86_sse_setop(c: *mut Cpu, r: i32, size: i32, a: u64, b: u64, op: i32);
     pub fn x86_sse_store_xmm(c: *mut Cpu, r: i32, ea: u32, size: i32);
-    pub fn x86_sse_unpck(c: *mut Cpu, r: i32, v: u64, high: i32, dwords: i32);
+    pub fn x86_sse_unpck(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, high: i32, qwords: i32);
     pub fn x86_st_get(c: *mut Cpu, i: i32) -> f64;
     pub fn x86_string(c: *mut Cpu, kind: i32, size: i32, rep: i32);
     pub fn oto_x86_sub(c: *mut Cpu, a: u32, b: u32, size: i32) -> u32;
-    pub fn x86_szp(c: *mut Cpu, v: u32, size: i32);
     pub fn oto_x86_test(c: *mut Cpu, a: u32, b: u32, size: i32);
     pub fn x86_trace_dump();
     pub fn x86_unimpl(c: *mut Cpu, addr: u32, what: *const i8);
@@ -689,6 +705,7 @@ pub unsafe fn x86_peek32(c: *mut Cpu) -> u32 { oto_x86_peek32(c) }
 pub unsafe fn x86_push32(c: *mut Cpu, v: u32) { oto_x86_push32(c, v) }
 pub unsafe fn x86_r8(c: *mut Cpu, i: i32) -> u32 { oto_x86_r8(c, i) }
 pub unsafe fn x86_r8_set(c: *mut Cpu, i: i32, v: u32) { oto_x86_r8_set(c, i, v) }
+pub unsafe fn x86_rcl(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_rcl(c, a, cnt, size) }
 pub unsafe fn x86_rcr(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_rcr(c, a, cnt, size) }
 pub unsafe fn x86_ret_from(c: *mut Cpu, at: u32) -> u32 { oto_x86_ret_from(c, at) }
 pub unsafe fn x86_rol(c: *mut Cpu, a: u32, cnt: u32, size: i32) -> u32 { oto_x86_rol(c, a, cnt, size) }
@@ -941,9 +958,85 @@ pub fn write_all(
     fs::write(out_dir.join("lib.rs"), lib_rs)?;
 
     let cargo_toml = "[package]\nname = \"otomedius-gen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+        [workspace]\n\n\
         [lib]\nname = \"otomedius_gen\"\npath = \"lib.rs\"\ncrate-type = [\"staticlib\"]\n\n\
         [profile.release]\nopt-level = 1\ndebug = false\nlto = false\ncodegen-units = 256\npanic = \"abort\"\n";
     fs::write(out_dir.join("Cargo.toml"), cargo_toml)?;
 
     Ok((modules.len(), table.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pe::PE;
+    use crate::xdis::{decode_one, Program};
+    use std::collections::HashSet;
+
+    fn make_dummy_prog(bytes: &[u8]) -> Program {
+        let mut pe_bytes = vec![0u8; 0x1000];
+        pe_bytes[0] = b'M';
+        pe_bytes[1] = b'Z';
+        pe_bytes[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        let off = 0x80;
+        pe_bytes[off..off + 4].copy_from_slice(b"PE\0\0");
+        pe_bytes[off + 4..off + 6].copy_from_slice(&0x14Cu16.to_le_bytes());
+        pe_bytes[off + 6..off + 8].copy_from_slice(&1u16.to_le_bytes());
+        pe_bytes[off + 20..off + 22].copy_from_slice(&0xE0u16.to_le_bytes());
+        let opt = off + 24;
+        pe_bytes[opt..opt + 2].copy_from_slice(&0x10Bu16.to_le_bytes());
+        pe_bytes[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes());
+        pe_bytes[opt + 28..opt + 32].copy_from_slice(&0x0040_0000u32.to_le_bytes());
+        pe_bytes[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes());
+        pe_bytes[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes());
+        pe_bytes[opt + 56..opt + 60].copy_from_slice(&0x2000u32.to_le_bytes());
+        pe_bytes[opt + 60..opt + 64].copy_from_slice(&0x200u32.to_le_bytes());
+        let sec = opt + 0xE0;
+        pe_bytes[sec..sec + 5].copy_from_slice(b".text");
+        pe_bytes[sec + 8..sec + 12].copy_from_slice(&0x1000u32.to_le_bytes());
+        pe_bytes[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        pe_bytes[sec + 16..sec + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        pe_bytes[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        pe_bytes[sec + 36..sec + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        pe_bytes[0x200..0x200 + bytes.len()].copy_from_slice(bytes);
+        let pe = PE::from_bytes(pe_bytes).unwrap();
+        Program::new(pe, HashSet::new())
+    }
+
+    fn emit_one(bytes: &[u8]) -> String {
+        let prog = make_dummy_prog(bytes);
+        let insn = decode_one(&prog.image, 0x0040_1000).expect("decode failed");
+        let mut em = Emitter::new(&prog);
+        let own = HashSet::from([0x0040_1000]);
+        let blocks = HashMap::new();
+        em.translate(&insn, &own)
+            .into_iter()
+            .filter_map(|l| convert_line(&l, &blocks))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn emits_key_x86_sse_x87_patterns() {
+        assert_eq!(emit_one(&[0xF3, 0xA5]), "x86_string(cpu, 0, 4, 1);"); // rep movsd
+        assert_eq!(emit_one(&[0xF3, 0xAA]), "x86_string(cpu, 1, 1, 1);"); // rep stosb
+        assert!(emit_one(&[0x99]).contains("cpu.edx = if")); // cdq
+        assert!(emit_one(&[0x66, 0x98]).contains("0xFFu32")); // cbw
+        assert!(emit_one(&[0xD1, 0xE0]).contains("x86_shl")); // sal eax, 1
+        assert!(emit_one(&[0xD1, 0xD0]).contains("x86_rcl")); // rcl eax, 1
+        let s = emit_one(&[0xF2, 0x0F, 0x10, 0x00]);
+        assert!(s.contains("x86_sse_load_xmm(cpu, 0,") && s.contains("cpu.eax") && s.contains(", 2)"), "got: {s}"); // movsd xmm0, [eax]
+        let s = emit_one(&[0xF2, 0x0F, 0x11, 0x00]);
+        assert!(s.contains("x86_sse_store_xmm(cpu, 0,") && s.contains("cpu.eax") && s.contains(", 2)"), "got: {s}"); // movsd [eax], xmm0
+        let s = emit_one(&[0x0F, 0x29, 0x00]);
+        assert!(s.contains("x86_sse_store_xmm(cpu, 0,") && s.contains("cpu.eax") && s.contains(", 4)"), "got: {s}"); // movaps [eax], xmm0
+        assert!(emit_one(&[0xF2, 0x0F, 0x2A, 0xC0]).contains("x86_i2d")); // cvtsi2sd xmm0, eax
+        assert!(emit_one(&[0xF3, 0x0F, 0x2A, 0xC0]).contains("x86_i2f")); // cvtsi2ss xmm0, eax
+        assert!(emit_one(&[0xF2, 0x0F, 0x51, 0xC0]).contains("x86_sqrt")); // sqrtsd xmm0, xmm0
+        assert!(emit_one(&[0x0F, 0x2F, 0xC1]).contains("x86_sse_comiss")); // comiss xmm0, xmm1
+        assert_eq!(emit_one(&[0x66, 0x0F, 0xD7, 0xC8]), "cpu.ecx = (x86_pmovmskb(cpu, 0)) as u32;"); // pmovmskb ecx, xmm0
+        assert_eq!(emit_one(&[0x66, 0x0F, 0xC5, 0xD0, 0x02]), "cpu.edx = (x86_pextrw(cpu, 0, 2)) as u32;"); // pextrw edx, xmm0, 2
+        assert!(emit_one(&[0xDA, 0x00]).contains("x86_fpu_iarith_mem")); // fiadd dword ptr [eax]
+        assert!(emit_one(&[0xD8, 0xD1]).contains("x86_fpu_cmp(cpu, 1, 0)")); // fcom st(1)
+    }
 }

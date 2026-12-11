@@ -252,11 +252,7 @@ unsafe fn raw_op(x: &F80, y: &F80, op: Arith, out: *mut F80) {
     }
 }
 
-/// The original shim returned `HUGE_VALL` for every zero denominator.
 unsafe fn div_checked(x: &F80, y: &F80) -> F80 {
-    if is_zero(y) {
-        return POS_INF;
-    }
     let mut out = ZERO;
     unsafe { raw_op(x, y, Arith::Div, &mut out) };
     out
@@ -581,6 +577,19 @@ pub extern "C" fn x86_fld_const(c: *mut Cpu, which: i32) {
         2 => PI,
         3 => LG2,
         4 => LN2,
+        6 => {
+            let mut l2t = ZERO;
+            // SAFETY: `l2t` is a valid aligned stack buffer for 10-byte F80 store.
+            unsafe {
+                asm!(
+                    "fldl2t",
+                    "fstp tbyte ptr [{o}]",
+                    o = in(reg) &mut l2t,
+                    options(nostack, preserves_flags),
+                );
+            }
+            l2t
+        }
         _ => L2E,
     };
     // SAFETY: see `x86_st_get`.
@@ -693,6 +702,41 @@ pub extern "C" fn x86_fist_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn x86_fistt_mem(c: *mut Cpu, ea: u32, bits: i32) {
+    // SAFETY: see `x86_st_get`.
+    unsafe {
+        let value = get(c, 0);
+        let p = mem_ptr(ea);
+        let mut hw: u16 = 0;
+        asm!("fnstcw word ptr [{p}]", p = in(reg) &mut hw, options(nostack, preserves_flags));
+        let trunc_cw = hw | 0x0c00;
+        asm!("fldcw word ptr [{p}]", p = in(reg) &trunc_cw, options(nostack, preserves_flags));
+        match bits {
+            16 => asm!(
+                "fld tbyte ptr [{v}]",
+                "fistp word ptr [{p}]",
+                v = in(reg) &value, p = in(reg) p,
+                options(nostack, preserves_flags),
+            ),
+            32 => asm!(
+                "fld tbyte ptr [{v}]",
+                "fistp dword ptr [{p}]",
+                v = in(reg) &value, p = in(reg) p,
+                options(nostack, preserves_flags),
+            ),
+            _ => asm!(
+                "fld tbyte ptr [{v}]",
+                "fistp qword ptr [{p}]",
+                v = in(reg) &value, p = in(reg) p,
+                options(nostack, preserves_flags),
+            ),
+        }
+        asm!("fldcw word ptr [{p}]", p = in(reg) &hw, options(nostack, preserves_flags));
+        fpu_pop(c);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn x86_fst_st(c: *mut Cpu, i: i32, pop: i32) {
     // SAFETY: see `x86_st_get`.  FST/FSTP ST(i) copies the top *before* the
     // pop, so a popping form leaves the copy at ST(i-1) in the new numbering.
@@ -718,6 +762,9 @@ pub extern "C" fn x86_fxch(c: *mut Cpu, i: i32) {
         let value = (*c).st[first];
         (*c).st[first] = (*c).st[other];
         (*c).st[other] = value;
+        let tag = (*c).tag[first];
+        (*c).tag[first] = (*c).tag[other];
+        (*c).tag[other] = tag;
     }
 }
 
@@ -819,6 +866,38 @@ pub extern "C" fn x86_fpu_arith_mem(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn x86_fpu_iarith_mem(
+    c: *mut Cpu,
+    op: i32,
+    ea: u32,
+    bits: i32,
+    rev: i32,
+) {
+    // SAFETY: see `x86_st_get`.
+    unsafe {
+        let first = get(c, 0);
+        let second = match bits {
+            16 => load_i16(ea),
+            _ => load_i32(ea),
+        };
+        let (x, y) = if rev != 0 {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        let result = match op {
+            0 => add(&x, &y),
+            1 => sub(&x, &y),
+            2 => mul(&x, &y),
+            _ => div_checked(&x, &y),
+        };
+        let top = (*c).top as usize & 7;
+        (*c).st[top] = result;
+        (*c).tag[top] = 1;
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn x86_fpu_cmp(c: *mut Cpu, i: i32, pop2: i32) {
     // SAFETY: see `x86_st_get`.
     unsafe {
@@ -857,10 +936,32 @@ pub extern "C" fn x86_fpu_cmp_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32) {
             32 => load_f32(ea),
             _ => load_f64(ea),
         };
-        // The original memory form had no unordered branch: NaN compared
-        // "equal" because both `>` and `<` were false.
         if is_nan(&a) || is_nan(&b) {
-            set_cc(c, false, false, false, true);
+            set_cc(c, true, false, true, true);
+        } else {
+            match cmp80(&a, &b) {
+                1 => set_cc(c, false, false, false, false),
+                -1 => set_cc(c, true, false, false, false),
+                _ => set_cc(c, false, false, false, true),
+            }
+        }
+        if pop != 0 {
+            fpu_pop(c);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_fpu_icmp_mem(c: *mut Cpu, ea: u32, bits: i32, pop: i32) {
+    // SAFETY: see `x86_st_get`.
+    unsafe {
+        let a = get(c, 0);
+        let b = match bits {
+            16 => load_i16(ea),
+            _ => load_i32(ea),
+        };
+        if is_nan(&a) || is_nan(&b) {
+            set_cc(c, true, false, true, true);
         } else {
             match cmp80(&a, &b) {
                 1 => set_cc(c, false, false, false, false),
@@ -897,11 +998,30 @@ pub extern "C" fn x86_fstenv(c: *mut Cpu, ea: u32) {
     // SAFETY: see `x86_st_get`.
     unsafe {
         let sw = x86_fpu_sw(c);
+        let mut tw = 0u16;
+        for r in 0..8usize {
+            let code = if (*c).tag[r] == 0 {
+                3u16
+            } else {
+                let (mant, se) = parts(&(*c).st[r]);
+                let exp = se & 0x7fff;
+                if exp == 0 && mant == 0 {
+                    1
+                } else if exp == 0x7fff || exp == 0 || (mant & 0x8000_0000_0000_0000) == 0 {
+                    2
+                } else {
+                    0
+                }
+            };
+            tw |= code << (r * 2);
+        }
         ptr::write_unaligned(mem_ptr(ea) as *mut u32, (*c).fpu_cw as u32);
         ptr::write_unaligned(mem_ptr(ea + 4) as *mut u32, sw);
-        ptr::write_unaligned(mem_ptr(ea + 8) as *mut u32, (*c).fpu_cc as u32);
+        ptr::write_unaligned(mem_ptr(ea + 8) as *mut u32, tw as u32);
         ptr::write_unaligned(mem_ptr(ea + 12) as *mut u32, 0);
         ptr::write_unaligned(mem_ptr(ea + 16) as *mut u32, 0);
+        ptr::write_unaligned(mem_ptr(ea + 20) as *mut u32, 0);
+        ptr::write_unaligned(mem_ptr(ea + 24) as *mut u32, 0);
     }
 }
 
@@ -911,13 +1031,16 @@ pub extern "C" fn x86_fldenv(c: *mut Cpu, ea: u32) {
     unsafe {
         let cw = ptr::read_unaligned(mem_ptr(ea) as *const u32);
         x86_fldcw(c, cw);
-        let cc = ptr::read_unaligned(mem_ptr(ea + 8) as *const u32) as u16;
         let sw = ptr::read_unaligned(mem_ptr(ea + 4) as *const u32) as u16;
-        (*c).fpu_cc = cc & 0x4700;
+        let tw = ptr::read_unaligned(mem_ptr(ea + 8) as *const u32) as u16;
+        (*c).fpu_cc = sw & 0x4700;
         (*c).fpu_sw = sw & 0x7f;
         // FLDENV loads the whole status word, including TOP in bits 11-13;
         // FRSTOR then indexes its register image relative to that TOP.
-        (*c).top = (((sw >> 11) & 7) as i8);
+        (*c).top = ((sw >> 11) & 7) as i8;
+        for r in 0..8usize {
+            (*c).tag[r] = u8::from(((tw >> (r * 2)) & 3) != 3);
+        }
     }
 }
 
@@ -936,6 +1059,14 @@ pub extern "C" fn x86_fsave(c: *mut Cpu, ea: u32) {
                 10,
             );
         }
+        // FSAVE re-initializes the FPU (FINIT) after saving state.
+        (*c).top = 0;
+        (*c).tag = [0; 8];
+        (*c).st = [ZERO; 8];
+        (*c).fpu_cw = 0x037f;
+        (*c).fpu_sw = 0;
+        (*c).fpu_cc = 0;
+        apply_rounding(0x037f);
     }
 }
 
@@ -961,7 +1092,7 @@ pub extern "C" fn x86_fsin(c: *mut Cpu) {
         let value = libm1(sinl as *const (), &get(c, 0));
         let top = (*c).top as usize & 7;
         (*c).st[top] = value;
-        set_cc(c, false, false, true, false);
+        set_cc(c, false, false, false, false);
     }
 }
 
@@ -972,7 +1103,7 @@ pub extern "C" fn x86_fcos(c: *mut Cpu) {
         let value = libm1(cosl as *const (), &get(c, 0));
         let top = (*c).top as usize & 7;
         (*c).st[top] = value;
-        set_cc(c, false, false, true, false);
+        set_cc(c, false, false, false, false);
     }
 }
 
@@ -981,14 +1112,13 @@ pub extern "C" fn x86_fptan(c: *mut Cpu) {
     // SAFETY: see `x86_st_get`.
     unsafe {
         let value = libm1(tanl as *const (), &get(c, 0));
-        // FPTAN always pushes a 1.0 above the tangent.
-        let top = ((*c).top as i32 - 1) & 7;
-        (*c).top = top as i8;
-        put(c, top as usize, &value);
-        let top = ((*c).top as i32 - 1) & 7;
-        (*c).top = top as i8;
-        put(c, top as usize, &ONE);
-        set_cc(c, false, false, true, false);
+        // FPTAN replaces ST(0) with tan(ST(0)), then pushes 1.0 onto the stack.
+        let top0 = (*c).top as usize & 7;
+        put(c, top0, &value);
+        let top1 = ((*c).top as i32 - 1) & 7;
+        (*c).top = top1 as i8;
+        put(c, top1 as usize, &ONE);
+        set_cc(c, false, false, false, false);
     }
 }
 
@@ -996,14 +1126,15 @@ pub extern "C" fn x86_fptan(c: *mut Cpu) {
 pub extern "C" fn x86_fpatan(c: *mut Cpu) {
     // SAFETY: see `x86_st_get`.
     unsafe {
-        let y = get(c, 0);
-        let x = get(c, 1);
+        // FPATAN computes atan2(ST(1), ST(0)) and pops the stack.
+        let y = get(c, 1);
+        let x = get(c, 0);
         let value = libm2(atan2l as *const (), &y, &x);
         fpu_pop(c);
         let top = (*c).top as usize & 7;
         (*c).st[top] = value;
         (*c).tag[top] = 1;
-        set_cc(c, false, false, true, false);
+        set_cc(c, false, false, false, false);
     }
 }
 
@@ -1011,8 +1142,9 @@ pub extern "C" fn x86_fpatan(c: *mut Cpu) {
 pub extern "C" fn x86_fyl2x(c: *mut Cpu) {
     // SAFETY: see `x86_st_get`.
     unsafe {
-        let y = get(c, 0);
-        let x = get(c, 1);
+        // FYL2X computes ST(1) * log2(ST(0)) and pops the stack.
+        let y = get(c, 1);
+        let x = get(c, 0);
         let log = libm1(log2l as *const (), &x);
         let value = mul(&y, &log);
         fpu_pop(c);
@@ -1073,19 +1205,48 @@ pub extern "C" fn x86_fprem(c: *mut Cpu) {
         // quotient; the host instruction also retries partial reductions via
         // C2, which the old one-shot approximation never set.  Load b first
         // so the dividend a is in ST(0) and the divisor b in ST(1).
-        unsafe {
-            asm!(
-                "fld tbyte ptr [{b}]",
-                "fld tbyte ptr [{a}]",
-                "fprem",
-                "fnstsw ax",
-                "fstp tbyte ptr [{out}]",
-                "fstp st(0)",
-                lateout("ax") sw,
-                b = in(reg) &b, a = in(reg) &a, out = in(reg) &mut out,
-                options(nostack),
-            );
-        }
+        asm!(
+            "fld tbyte ptr [{b}]",
+            "fld tbyte ptr [{a}]",
+            "fprem",
+            "fnstsw ax",
+            "fstp tbyte ptr [{out}]",
+            "fstp st(0)",
+            lateout("ax") sw,
+            b = in(reg) &b, a = in(reg) &a, out = in(reg) &mut out,
+            options(nostack),
+        );
+        let top = (*c).top as usize & 7;
+        (*c).st[top] = out;
+        set_cc(
+            c,
+            sw & FPU_C0 != 0,
+            sw & FPU_C1 != 0,
+            sw & FPU_C2 != 0,
+            sw & FPU_C3 != 0,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_fprem1(c: *mut Cpu) {
+    // SAFETY: see `x86_st_get`.
+    unsafe {
+        let a = get(c, 0);
+        let b = get(c, 1);
+        let mut out = ZERO;
+        let mut sw: u16;
+        asm!(
+            "fld tbyte ptr [{b}]",
+            "fld tbyte ptr [{a}]",
+            "fprem1",
+            "fnstsw ax",
+            "fstp tbyte ptr [{out}]",
+            "fstp st(0)",
+            lateout("ax") sw,
+            b = in(reg) &b, a = in(reg) &a, out = in(reg) &mut out,
+            options(nostack),
+        );
         let top = (*c).top as usize & 7;
         (*c).st[top] = out;
         set_cc(
@@ -1102,10 +1263,15 @@ pub extern "C" fn x86_fprem(c: *mut Cpu) {
 pub extern "C" fn x86_fxam(c: *mut Cpu) {
     // SAFETY: see `x86_st_get`.
     unsafe {
+        let top_idx = (*c).top as usize & 7;
         let value = get(c, 0);
         let (mant, se) = parts(&value);
         let exp = se & 0x7fff;
         let sign = se & 0x8000 != 0;
+        if (*c).tag[top_idx] == 0 {
+            set_cc(c, true, sign, false, true); // empty: C3=1, C2=0, C0=1
+            return;
+        }
         let integer_bit = mant & 0x8000_0000_0000_0000 != 0;
         // FXAM puts the sign in C1 (not C0) and encodes the class in
         // C3,C2,C0: NaN 001, infinity 011, zero 100, denormal 110.
@@ -1137,6 +1303,12 @@ pub extern "C" fn x86_fxtract(c: *mut Cpu) {
     // SAFETY: see `x86_st_get`.
     unsafe {
         let value = get(c, 0);
+        if is_nan(&value) {
+            let top = ((*c).top as i32 - 1) & 7;
+            (*c).top = top as i8;
+            put(c, top as usize, &value);
+            return;
+        }
         let (mant, se) = parts(&value);
         let infinite = (se & 0x7fff) == 0x7fff && mant == 0x8000_0000_0000_0000;
         if is_zero(&value) || infinite {

@@ -32,7 +32,7 @@ pub(crate) fn run(argc: i32, argv: *const *const c_char) -> i32 {
         let text = prepared.to_string_lossy();
         abi::write_cstr(buffer.as_mut_ptr(), buffer.len(), &text);
         text.into_owned()
-    } else if abi::find_game_dir(buffer.as_mut_ptr(), buffer.len()) == 0 {
+    } else if abi::find_game_dir(buffer.as_mut_ptr(), buffer.len()) > 0 {
         abi::read_cstr(buffer.as_ptr())
     } else {
         abi::log("otomedius-recomp: otomedius.exe not found (set OTOMEDIUS_DIR)");

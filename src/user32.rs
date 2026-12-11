@@ -127,7 +127,7 @@ pub(crate) fn u_peek_message_a() {
         return;
     }
     let msg = queue().lock().unwrap_or_else(|e| e.into_inner())[head];
-    if remove != 0 {
+    if remove & 1 != 0 {
         HEAD.store((head + 1) & 63, Ordering::Relaxed);
     }
     copy_msg(pmsg, msg);
@@ -144,7 +144,7 @@ pub(crate) fn u_get_message_a() {
     let msg = queue().lock().unwrap_or_else(|e| e.into_inner())[head];
     copy_msg(pmsg, msg);
     HEAD.store((head + 1) & 63, Ordering::Relaxed);
-    abi::ret32(1);
+    abi::ret32(if msg[1] == 0x0012 { 0 } else { 1 });
 }
 
 pub(crate) fn u_translate_message() { abi::ret32(0); }

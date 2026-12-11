@@ -74,14 +74,12 @@ pub(crate) fn g_get_glyph_outline_a() {
         if result == 1 { abi::ret32(size_out); return; }
         if result == 2 { abi::ret32(u32::MAX); return; }
         if gm != 0 {
-            abi::mem_set_u16(gm, w as u16);
-            abi::mem_set_u16(gm + 2, h as u16);
-            abi::mem_set_u32(gm + 4, 1);
-            abi::mem_set_u32(gm + 8, 0);
-            abi::mem_set_u16(gm + 12, (w + 1) as u16);
-            abi::mem_set_u16(gm + 14, 0); // gmCellIncY
+            abi::mem_set_u32(gm, w as u32);
+            abi::mem_set_u32(gm + 4, h as u32);
+            abi::mem_set_u32(gm + 8, 1);
+            abi::mem_set_u32(gm + 12, 0);
             abi::mem_set_u16(gm + 16, (w + 1) as u16);
-            abi::mem_set_u16(gm + 18, 0); // CTexFont advance high half
+            abi::mem_set_u16(gm + 18, 0);
         }
         if cb == 0 || buf == 0 { abi::ret32(GLYPH_NATIVE_SIZE as u32); return; }
         if cb < GLYPH_NATIVE_SIZE as u32 { abi::ret32(u32::MAX); return; }
@@ -103,14 +101,12 @@ pub(crate) fn g_get_glyph_outline_a() {
     };
     let size = (stride * h) as usize;
     if gm != 0 {
-        abi::mem_set_u16(gm, w as u16);
-        abi::mem_set_u16(gm + 2, h as u16);
-        abi::mem_set_u32(gm + 4, 1);
-        abi::mem_set_u32(gm + 8, (h - 2) as u32);
-        abi::mem_set_u16(gm + 12, (w + 1) as u16);
-        abi::mem_set_u16(gm + 14, 0); // gmCellIncY
+        abi::mem_set_u32(gm, w as u32);
+        abi::mem_set_u32(gm + 4, h as u32);
+        abi::mem_set_u32(gm + 8, 1);
+        abi::mem_set_u32(gm + 12, (h - 2) as u32);
         abi::mem_set_u16(gm + 16, (w + 1) as u16);
-        abi::mem_set_u16(gm + 18, 0); // CTexFont advance high half
+        abi::mem_set_u16(gm + 18, 0);
     }
     if format != GGO_BITMAP && format != GGO_GRAY8_BITMAP {
         abi::ret32(u32::MAX);

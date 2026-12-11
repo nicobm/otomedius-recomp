@@ -96,31 +96,6 @@ pub struct ShaderObj {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub struct FtMetrics {
-    pub height: i64, pub ascender: i64, pub descender: i64, pub max_advance: i64,
-    pub adv_x: i64, pub bearing_x: i64, pub bearing_y: i64,
-    pub width: i64, pub glyph_height: i64,
-    pub bitmap_left: i32, pub bitmap_top: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct FtBitmap {
-    pub width: u32, pub rows: u32, pub pitch: u32, pub pixel_mode: i32,
-    pub buffer: *const u8,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct FtVector { pub x: i64, pub y: i64 }
-
-pub type FtMove = Option<unsafe extern "C" fn(*const FtVector, *mut c_void) -> i32>;
-pub type FtLine = Option<unsafe extern "C" fn(*const FtVector, *mut c_void) -> i32>;
-pub type FtConic = Option<unsafe extern "C" fn(*const FtVector, *const FtVector, *mut c_void) -> i32>;
-pub type FtCubic = Option<unsafe extern "C" fn(*const FtVector, *const FtVector, *const FtVector, *mut c_void) -> i32>;
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
 pub struct Method {
     pub func: Option<unsafe extern "C" fn()>,
     pub nargs: i32,
@@ -757,9 +732,12 @@ pub extern "C" fn x86_thread_begin(
         mem_set_u32(teb + 0x04, stack_top);
         mem_set_u32(teb + 0x08, stack_top.wrapping_sub(X86_THREAD_STACK_SIZE));
         mem_set_u32(teb + 0x18, teb);
-        mem_set_u32(teb + 0x1c, 0x7ffd_f000);
-        mem_set_u32(teb + 0x28, teb);
+        mem_set_u32(teb + 0x1c, 0);
+        mem_set_u32(teb + 0x20, 1);
+        mem_set_u32(teb + 0x24, thread_id());
+        mem_set_u32(teb + 0x28, 0);
         mem_set_u32(teb + 0x2c, teb.wrapping_add(0x1000));
+        mem_set_u32(teb + 0x30, 0x7ffd_c000);
         (*c).esp = stack_top.wrapping_sub(0x100);
         (*c).ebp = (*c).esp;
         // A thread entry is a normal call: arguments first, return address
@@ -894,13 +872,13 @@ pub fn write_cstr(out: *mut c_char, cap: usize, text: &str) -> i32 {
 
 pub fn read_pad() -> PadState {
     let mut pad = PadState::default();
-    crate::platform_sdl::read_pad(&mut pad);
+    crate::platform::read_pad(&mut pad);
     pad
 }
 
 pub fn read_touch() -> TouchState {
     let mut touch = TouchState::default();
-    crate::platform_sdl::read_touch(&mut touch);
+    crate::platform::read_touch(&mut touch);
     touch
 }
 
@@ -958,247 +936,6 @@ pub fn font_abc_widths(handle: u32, first: u32, last: u32, abc: u32) -> bool {
     crate::font::abc_widths(handle, first, last, abc) != 0
 }
 
-/* ----------------------------------------------------------- FreeType
- * FreeType is an external library, so the structures are mirrored here.  Only the
- * prefix up to the field the port reads is declared; the `const` assertions
- * pin the offsets against FreeType 2.x's stable public ABI. */
-#[repr(C)]
-pub struct FtGeneric {
-    pub data: *mut c_void,
-    pub finalizer: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
-#[repr(C)]
-pub struct FtBBox { pub x_min: i64, pub y_min: i64, pub x_max: i64, pub y_max: i64 }
-
-#[repr(C)]
-pub struct FtFaceRec {
-    num_faces: i64, face_index: i64, face_flags: i64, style_flags: i64,
-    num_glyphs: i64,
-    family_name: *mut c_char, style_name: *mut c_char,
-    num_fixed_sizes: i32, available_sizes: *mut c_void,
-    num_charmaps: i32, charmaps: *mut c_void,
-    generic: FtGeneric, bbox: FtBBox,
-    units_per_em: u16, ascender: i16, descender: i16, height: i16,
-    max_advance_width: i16, max_advance_height: i16,
-    underline_position: i16, underline_thickness: i16,
-    pub glyph: *mut FtGlyphSlotRec, pub size: *mut FtSizeRec,
-    charmap: *mut c_void,
-}
-
-#[repr(C)]
-pub struct FtSizeMetrics {
-    x_ppem: u16, y_ppem: u16,
-    x_scale: i64, y_scale: i64,
-    pub ascender: i64, pub descender: i64,
-    pub height: i64, pub max_advance: i64,
-}
-
-#[repr(C)]
-pub struct FtSizeRec {
-    face: *mut FtFaceRec,
-    generic: FtGeneric,
-    pub metrics: FtSizeMetrics,
-}
-
-#[repr(C)]
-pub struct FtGlyphMetrics {
-    pub width: i64, pub height: i64,
-    pub hori_bearing_x: i64, pub hori_bearing_y: i64,
-    pub hori_advance: i64,
-    vert_bearing_x: i64, vert_bearing_y: i64, vert_advance: i64,
-}
-
-#[repr(C)]
-pub struct FtBitmapRec {
-    pub rows: u32, pub width: u32, pub pitch: i32, pub buffer: *mut u8,
-    num_grays: u16, pub pixel_mode: u8, palette_mode: u8, palette: *mut c_void,
-}
-
-#[repr(C)]
-pub struct FtOutline {
-    n_contours: u16, n_points: u16,
-    points: *mut FtVector, tags: *mut u8, contours: *mut u16, flags: i32,
-}
-
-#[repr(C)]
-pub struct FtGlyphSlotRec {
-    library: *mut c_void,
-    face: *mut FtFaceRec,
-    next: *mut FtGlyphSlotRec,
-    glyph_index: u32,
-    generic: FtGeneric,
-    pub metrics: FtGlyphMetrics,
-    linear_hori_advance: i64,
-    linear_vert_advance: i64,
-    pub advance: FtVector,
-    format: i32,
-    pub bitmap: FtBitmapRec,
-    pub bitmap_left: i32,
-    pub bitmap_top: i32,
-    pub outline: FtOutline,
-}
-
-#[repr(C)]
-pub struct FtOutlineFuncs {
-    move_to: FtMove, line_to: FtLine, conic_to: FtConic, cubic_to: FtCubic,
-    shift: i32, delta: i64,
-}
-
-/* Offsets checked against the installed FreeType headers; these are the
- * invariants the mirror above depends on. */
-const _: () = {
-    assert!(core::mem::offset_of!(FtFaceRec, glyph) == 152);
-    assert!(core::mem::offset_of!(FtFaceRec, size) == 160);
-    assert!(core::mem::offset_of!(FtSizeRec, metrics) == 24);
-    assert!(core::mem::offset_of!(FtSizeMetrics, ascender) == 24);
-    assert!(core::mem::offset_of!(FtSizeMetrics, height) == 40);
-    assert!(core::mem::offset_of!(FtGlyphSlotRec, metrics) == 48);
-    assert!(core::mem::offset_of!(FtGlyphSlotRec, advance) == 128);
-    assert!(core::mem::offset_of!(FtGlyphSlotRec, bitmap) == 152);
-    assert!(core::mem::offset_of!(FtGlyphSlotRec, outline) == 200);
-    assert!(core::mem::offset_of!(FtBitmapRec, pitch) == 8);
-    assert!(core::mem::offset_of!(FtBitmapRec, buffer) == 16);
-    assert!(core::mem::offset_of!(FtOutline, points) == 8);
-    assert!(core::mem::offset_of!(FtOutline, flags) == 32);
-    assert!(core::mem::size_of::<FtOutlineFuncs>() == 48);
-};
-
-unsafe extern "C" {
-    fn FT_Init_FreeType(library: *mut *mut c_void) -> i32;
-    fn FT_Done_FreeType(library: *mut c_void) -> i32;
-    fn FT_New_Face(library: *mut c_void, path: *const c_char, index: i64,
-                   face: *mut *mut FtFaceRec) -> i32;
-    fn FT_New_Memory_Face(library: *mut c_void, data: *const u8, size: i64,
-                          index: i64, face: *mut *mut FtFaceRec) -> i32;
-    fn FT_Done_Face(face: *mut FtFaceRec) -> i32;
-    fn FT_Set_Pixel_Sizes(face: *mut FtFaceRec, width: u32, height: u32) -> i32;
-    fn FT_Get_Char_Index(face: *mut FtFaceRec, ch: u64) -> u32;
-    fn FT_Load_Glyph(face: *mut FtFaceRec, index: u32, flags: i32) -> i32;
-    fn FT_Load_Char(face: *mut FtFaceRec, ch: u64, flags: i32) -> i32;
-    fn FT_Outline_Decompose(outline: *const FtOutline, funcs: *const FtOutlineFuncs,
-                            user: *mut c_void) -> i32;
-}
-
-static FT_LIB: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(ptr::null_mut());
-
-fn ft_lib() -> *mut c_void {
-    FT_LIB.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-pub fn ft_init() -> bool {
-    let mut lib: *mut c_void = ptr::null_mut();
-    // SAFETY: FreeType writes the library handle into `lib`.
-    if unsafe { FT_Init_FreeType(&mut lib) } == 0 {
-        FT_LIB.store(lib, std::sync::atomic::Ordering::Relaxed);
-        true
-    } else {
-        false
-    }
-}
-pub fn ft_done() {
-    let lib = FT_LIB.swap(ptr::null_mut(), std::sync::atomic::Ordering::Relaxed);
-    if !lib.is_null() {
-        // SAFETY: `lib` came from FT_Init_FreeType and is released once.
-        unsafe { FT_Done_FreeType(lib) };
-    }
-}
-pub fn ft_face_file(path: &str) -> u64 {
-    let Ok(text) = CString::new(path) else { return 0 };
-    let mut face: *mut FtFaceRec = ptr::null_mut();
-    // SAFETY: `text` is NUL terminated and outlives the call.
-    if unsafe { FT_New_Face(ft_lib(), text.as_ptr(), 0, &mut face) } == 0 {
-        face as u64
-    } else {
-        0
-    }
-}
-pub fn ft_face_mem(data: &[u8]) -> u64 {
-    let mut face: *mut FtFaceRec = ptr::null_mut();
-    // SAFETY: FreeType borrows `data`, which the caller keeps alive.
-    if unsafe { FT_New_Memory_Face(ft_lib(), data.as_ptr(), data.len() as i64, 0, &mut face) } == 0 {
-        face as u64
-    } else {
-        0
-    }
-}
-pub fn ft_done_face(h: u64) {
-    if h != 0 {
-        // SAFETY: handles come from `ft_face_file`/`ft_face_mem`.
-        unsafe { FT_Done_Face(h as usize as *mut FtFaceRec) };
-    }
-}
-pub fn ft_set_px(h: u64, px: u32) -> bool {
-    unsafe { FT_Set_Pixel_Sizes(h as usize as *mut FtFaceRec, 0, px) == 0 }
-}
-pub fn ft_char_index(h: u64, ch: u32) -> u32 {
-    unsafe { FT_Get_Char_Index(h as usize as *mut FtFaceRec, ch as u64) }
-}
-pub fn ft_load(h: u64, gi: u32, flags: i32) -> bool {
-    unsafe { FT_Load_Glyph(h as usize as *mut FtFaceRec, gi, flags) == 0 }
-}
-pub fn ft_load_char(h: u64, ch: u32, flags: i32) -> bool {
-    unsafe { FT_Load_Char(h as usize as *mut FtFaceRec, ch as u64, flags) == 0 }
-}
-pub fn ft_metrics(h: u64) -> FtMetrics {
-    let mut out = FtMetrics::default();
-    let face = h as usize as *mut FtFaceRec;
-    // SAFETY: `face` is live while the caller holds the font lock.
-    unsafe {
-        let size = (*face).size;
-        if !size.is_null() {
-            let m = &(*size).metrics;
-            out.height = m.height;
-            out.ascender = m.ascender;
-            out.descender = m.descender;
-            out.max_advance = m.max_advance;
-        }
-        let g = (*face).glyph;
-        if !g.is_null() {
-            out.adv_x = (*g).advance.x;
-            out.bearing_x = (*g).metrics.hori_bearing_x;
-            out.bearing_y = (*g).metrics.hori_bearing_y;
-            out.width = (*g).metrics.width;
-            out.glyph_height = (*g).metrics.height;
-            out.bitmap_left = (*g).bitmap_left;
-            out.bitmap_top = (*g).bitmap_top;
-        }
-    }
-    out
-}
-pub fn ft_bitmap(h: u64) -> FtBitmap {
-    let mut out = FtBitmap::default();
-    let face = h as usize as *mut FtFaceRec;
-    // SAFETY: see `ft_metrics`.
-    unsafe {
-        let g = (*face).glyph;
-        if !g.is_null() {
-            let bm = &(*g).bitmap;
-            out.width = bm.width;
-            out.rows = bm.rows;
-            out.pitch = bm.pitch as u32;
-            out.pixel_mode = bm.pixel_mode as i32;
-            out.buffer = bm.buffer;
-        }
-    }
-    out
-}
-pub unsafe fn ft_decompose(h: u64, mv: FtMove, ln: FtLine, cn: FtConic,
-                           cb: FtCubic, user: *mut c_void) -> bool {
-    let face = h as usize as *mut FtFaceRec;
-    let funcs = FtOutlineFuncs {
-        move_to: mv, line_to: ln, conic_to: cn, cubic_to: cb, shift: 0, delta: 0,
-    };
-    // SAFETY: the caller holds the font lock and `face` is live.
-    unsafe {
-        let g = (*face).glyph;
-        if g.is_null() {
-            return false;
-        }
-        FT_Outline_Decompose(&(*g).outline, &funcs, user) == 0
-    }
-}
 
 pub fn font_glyph_outline(h: u32, ch: u32, fmt: u32, gm: u32, cb: u32,
                           buf: u32, size: &mut u32) -> i32 {
@@ -1244,8 +981,8 @@ pub fn silence_output() {
     }
 }
 pub fn state_init() { crate::config::game_state_init() }
-pub fn platform_init() -> i32 { crate::platform_sdl::init() }
-pub fn platform_shutdown() { crate::platform_sdl::shutdown() }
+pub fn platform_init() -> i32 { crate::platform::init() }
+pub fn platform_shutdown() { crate::platform::shutdown() }
 pub fn dsound_shutdown() { crate::dsound::shutdown() }
 pub fn stack_top() -> u32 { crate::memory::x86_stack_top() }
 pub fn entry_address() -> u32 { crate::memory::x86_entry_address() }
@@ -1420,15 +1157,15 @@ guest_struct!(read_shader, write_shader, ShaderObj);
 
 
 pub fn audio_open(rate: i32, channels: i32) -> i32 {
-    crate::platform_sdl::audio_open(rate, channels)
+    crate::platform::audio_open(rate, channels)
 }
 
 pub fn audio_write(data: &[u8]) {
-    crate::platform_sdl::audio_write(data)
+    crate::platform::audio_write(data)
 }
 
 pub fn audio_close() {
-    crate::platform_sdl::audio_close()
+    crate::platform::audio_close()
 }
 
 pub fn com_method_name(thunk: u32) -> Option<String> {
@@ -1436,7 +1173,7 @@ pub fn com_method_name(thunk: u32) -> Option<String> {
 }
 
 pub fn wait_platform() {
-    crate::platform_sdl::wait()
+    crate::platform::wait()
 }
 
 pub fn bind_imports(base: u32) -> i32 {
@@ -1621,446 +1358,11 @@ pub fn native_register(func: Option<unsafe extern "C" fn()>, nargs: i32) -> u32 
     crate::imports::native_register(func, nargs, "")
 }
 
-/* ------------------------------------------------------------ platform/SDL
- * SDL3 is linked into the binary, so the calls go straight to it.  The only
- * public struct read here is SDL_Surface (a documented, stable layout); event
- * decoding is mirrored here because `SDL_Event` is a union. */
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct OtoEvent {
-    pub kind: i32, pub key: i32, pub x: f32, pub y: f32,
-    pub button: i32, pub which: u32,
-}
-
-/// Prefix of `SDL_Surface`; only the read-only fields used by the bezels and
-/// the screenshot path are named.
-#[repr(C)]
-pub struct SdlSurface {
-    pub flags: u32,
-    pub format: i32,
-    pub w: i32,
-    pub h: i32,
-    pub pitch: i32,
-    pub pixels: *mut c_void,
-    pub refcount: i32,
-    pub reserved: *mut c_void,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SdlFRect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
-
-#[repr(C)]
-pub struct SdlAudioSpec { pub format: u16, pub channels: i32, pub freq: i32 }
-
-/* SDL_Event members read by `oto_poll`.  The layouts come from the installed
- * SDL3 headers; the offset assertions below fail the build if a future SDL
- * release reorders them.  Everything not named here is ignored. */
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SdlKeyboardEvent {
-    type_: u32, reserved: u32, timestamp: u64,
-    window_id: u32, which: u32,
-    scancode: u32, key: u32, mod_: u16, raw: u16, down: bool, repeat: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SdlMouseMotionEvent {
-    type_: u32, reserved: u32, timestamp: u64,
-    window_id: u32, which: u32, state: u32,
-    x: f32, y: f32, xrel: f32, yrel: f32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SdlMouseButtonEvent {
-    type_: u32, reserved: u32, timestamp: u64,
-    window_id: u32, which: u32,
-    button: u8, down: bool, clicks: u8, padding: u8,
-    x: f32, y: f32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SdlPenTouchEvent {
-    type_: u32, reserved: u32, timestamp: u64,
-    window_id: u32, which: u32, pen_state: u32,
-    x: f32, y: f32, eraser: bool, down: bool, device_type: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SdlPenMotionEvent {
-    type_: u32, reserved: u32, timestamp: u64,
-    window_id: u32, which: u32, pen_state: u32,
-    x: f32, y: f32, device_type: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SdlGamepadDeviceEvent {
-    type_: u32, reserved: u32, timestamp: u64, which: u32,
-}
-
-#[repr(C)]
-union SdlEvent {
-    type_: u32,
-    key: SdlKeyboardEvent,
-    motion: SdlMouseMotionEvent,
-    button: SdlMouseButtonEvent,
-    ptouch: SdlPenTouchEvent,
-    pmotion: SdlPenMotionEvent,
-    gdevice: SdlGamepadDeviceEvent,
-    padding: [u8; 128],
-}
-
-const _: () = {
-    assert!(core::mem::offset_of!(SdlKeyboardEvent, key) == 28);
-    assert!(core::mem::offset_of!(SdlMouseMotionEvent, x) == 28);
-    assert!(core::mem::offset_of!(SdlMouseButtonEvent, button) == 24);
-    assert!(core::mem::offset_of!(SdlMouseButtonEvent, x) == 28);
-    assert!(core::mem::offset_of!(SdlPenTouchEvent, x) == 28);
-    assert!(core::mem::offset_of!(SdlPenMotionEvent, x) == 28);
-    assert!(core::mem::offset_of!(SdlGamepadDeviceEvent, which) == 16);
-    assert!(core::mem::size_of::<SdlEvent>() == 128);
-};
-
-const SDL_EVENT_QUIT: u32 = 0x100;
-const SDL_EVENT_KEY_DOWN: u32 = 0x300;
-const SDL_EVENT_MOUSE_MOTION: u32 = 0x400;
-const SDL_EVENT_MOUSE_BUTTON_DOWN: u32 = 0x401;
-const SDL_EVENT_MOUSE_BUTTON_UP: u32 = 0x402;
-const SDL_EVENT_GAMEPAD_ADDED: u32 = 0x653;
-const SDL_EVENT_PEN_DOWN: u32 = 0x1302;
-const SDL_EVENT_PEN_UP: u32 = 0x1303;
-const SDL_EVENT_PEN_MOTION: u32 = 0x1306;
-const SDLK_ESCAPE: u32 = 0x1b;
-const SDLK_F11: u32 = 0x4000_0044;
-/* SDL3 keycodes are `SDLK_SCANCODE_MASK | scancode`, i.e. the mask bit
- * 0x4000_0000 plus the SDL scancode (UP=0x52, RIGHT=0x4F, KP_ENTER=0x58).
- * `key_down()` passes these to SDL_GetScancodeFromKey(), so using raw
- * scancodes or another layout's numbers here silently checks the wrong row
- * of the keyboard state array. */
-const SDLK_UP: u32 = 0x4000_0052;
-const SDLK_DOWN: u32 = 0x4000_0051;
-const SDLK_LEFT: u32 = 0x4000_0050;
-const SDLK_RIGHT: u32 = 0x4000_004F;
-const SDLK_KP_ENTER: u32 = 0x4000_0058;
-
-const SDL_INIT_AUDIO: u32 = 0x10;
-const SDL_INIT_VIDEO: u32 = 0x20;
-const SDL_INIT_GAMEPAD: u32 = 0x2000;
-const SDL_WINDOW_RESIZABLE: u32 = 0x20;
-const SDL_WINDOW_HIGH_PIXEL_DENSITY: u32 = 0x2000;
-const SDL_WINDOWPOS_CENTERED: i32 = 0x2FFF_0000u32 as i32;
-const SDL_PIXELFORMAT_ARGB8888: i32 = 0x1636_2004;
-const SDL_TEXTUREACCESS_STREAMING: i32 = 1;
-const SDL_BLENDMODE_BLEND: i32 = 1;
-const SDL_SCALEMODE_LINEAR: i32 = 1;
-const SDL_AUDIO_S16LE: u16 = 0x8010;
-const SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK: u32 = 0xFFFF_FFFF;
-
-unsafe extern "C" {
-    fn SDL_Init(flags: u32) -> bool;
-    fn SDL_InitSubSystem(flags: u32) -> bool;
-    fn SDL_Quit();
-    fn SDL_GetError() -> *const c_char;
-    fn SDL_CreateWindow(title: *const c_char, w: i32, h: i32, flags: u32) -> *mut c_void;
-    fn SDL_DestroyWindow(win: *mut c_void);
-    fn SDL_SetWindowSize(win: *mut c_void, w: i32, h: i32) -> bool;
-    fn SDL_SetWindowFullscreen(win: *mut c_void, on: bool) -> bool;
-    fn SDL_SetWindowPosition(win: *mut c_void, x: i32, y: i32) -> bool;
-    fn SDL_GetWindowSizeInPixels(win: *mut c_void, w: *mut i32, h: *mut i32) -> bool;
-    fn SDL_GetWindowSize(win: *mut c_void, w: *mut i32, h: *mut i32) -> bool;
-    fn SDL_SetHint(name: *const c_char, value: *const c_char) -> bool;
-    fn SDL_ResetHint(name: *const c_char) -> bool;
-    fn SDL_CreateRenderer(win: *mut c_void, name: *const c_char) -> *mut c_void;
-    fn SDL_DestroyRenderer(ren: *mut c_void);
-    fn SDL_GetRendererName(ren: *mut c_void) -> *const c_char;
-    fn SDL_SetRenderVSync(ren: *mut c_void, vsync: i32) -> bool;
-    fn SDL_LoadPNG(path: *const c_char) -> *mut SdlSurface;
-    fn SDL_ConvertSurface(surface: *mut SdlSurface, format: i32) -> *mut SdlSurface;
-    fn SDL_DestroySurface(surface: *mut SdlSurface);
-    fn SDL_CreateTextureFromSurface(ren: *mut c_void, surface: *mut SdlSurface) -> *mut c_void;
-    fn SDL_SetTextureBlendMode(tex: *mut c_void, mode: i32) -> bool;
-    fn SDL_SetTextureScaleMode(tex: *mut c_void, mode: i32) -> bool;
-    fn SDL_CreateTexture(ren: *mut c_void, format: i32, access: i32, w: i32, h: i32) -> *mut c_void;
-    fn SDL_DestroyTexture(tex: *mut c_void);
-    fn SDL_UpdateTexture(tex: *mut c_void, rect: *const c_void, pixels: *const c_void, pitch: i32) -> bool;
-    fn SDL_SetRenderDrawColor(ren: *mut c_void, r: u8, g: u8, b: u8, a: u8) -> bool;
-    fn SDL_RenderClear(ren: *mut c_void) -> bool;
-    fn SDL_RenderTexture(ren: *mut c_void, tex: *mut c_void, src: *const SdlFRect,
-                         dst: *const SdlFRect) -> bool;
-    fn SDL_RenderPresent(ren: *mut c_void);
-    fn SDL_RenderReadPixels(ren: *mut c_void, rect: *const c_void) -> *mut SdlSurface;
-    fn SDL_GetKeyboardState(numkeys: *mut i32) -> *const bool;
-    fn SDL_GetScancodeFromKey(key: u32, modstate: *mut i32) -> u32;
-    fn SDL_OpenGamepad(which: u32) -> *mut c_void;
-    fn SDL_GetGamepadButton(pad: *mut c_void, button: i32) -> bool;
-    fn SDL_GetGamepadAxis(pad: *mut c_void, axis: i32) -> i16;
-    fn SDL_OpenAudioDeviceStream(devid: u32, spec: *const SdlAudioSpec,
-                                 callback: *const c_void, userdata: *mut c_void) -> *mut c_void;
-    fn SDL_ResumeAudioStreamDevice(stream: *mut c_void) -> bool;
-    fn SDL_DestroyAudioStream(stream: *mut c_void);
-    fn SDL_GetAudioStreamQueued(stream: *mut c_void) -> i32;
-    fn SDL_PutAudioStreamData(stream: *mut c_void, data: *const c_void, len: i32) -> bool;
-    fn SDL_Delay(ms: u32);
-    fn SDL_WaitEventTimeout(event: *mut c_void, timeout_ms: i32) -> bool;
-    fn SDL_PollEvent(event: *mut SdlEvent) -> bool;
-    #[link_name = "render_dump_fb"] fn c_render_dump_fb(path: *const c_char);
-    #[link_name = "movie_close"] fn c_movie_close();
-    #[link_name = "win_request_quit"] fn c_win_request_quit();
-}
-
-pub fn sdl_init() -> bool {
-    // SAFETY: SDL's usual init sequence; audio is optional.
-    unsafe {
-        if !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) {
-            return false;
-        }
-        SDL_InitSubSystem(SDL_INIT_AUDIO);
-    }
-    true
-}
-pub fn sdl_quit() { unsafe { SDL_Quit() } }
-pub fn sdl_error() -> String {
-    unsafe { CStr::from_ptr(SDL_GetError()).to_string_lossy().into_owned() }
-}
-pub fn window_create(w: i32, h: i32) -> *mut c_void {
-    // SAFETY: title is a static string; SDL copies what it needs.
-    unsafe {
-        SDL_CreateWindow(c"Otomedius".as_ptr(), w, h,
-                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)
-    }
-}
-pub fn window_destroy(win: *mut c_void) { unsafe { SDL_DestroyWindow(win) } }
-pub fn window_set_size(win: *mut c_void, w: i32, h: i32) { unsafe { SDL_SetWindowSize(win, w, h) }; }
-pub fn window_fullscreen(win: *mut c_void, on: bool) { unsafe { SDL_SetWindowFullscreen(win, on) }; }
-pub fn window_center(win: *mut c_void) {
-    unsafe { SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED) };
-}
-pub fn window_sizes(win: *mut c_void) -> (i32, i32, i32, i32) {
-    let (mut pw, mut ph, mut lw, mut lh) = (0, 0, 0, 0);
-    // SAFETY: four writable ints.
-    unsafe {
-        SDL_GetWindowSizeInPixels(win, &mut pw, &mut ph);
-        SDL_GetWindowSize(win, &mut lw, &mut lh);
-    }
-    (pw, ph, lw, lh)
-}
-pub fn renderer_create(win: *mut c_void, driver: &str) -> *mut c_void {
-    let Ok(text) = CString::new(driver) else { return ptr::null_mut() };
-    // SAFETY: hint strings live for the call; SDL copies them.
-    unsafe {
-        SDL_SetHint(c"SDL_RENDER_DRIVER".as_ptr(), text.as_ptr());
-        let mut r = SDL_CreateRenderer(win, ptr::null());
-        if r.is_null() {
-            SDL_ResetHint(c"SDL_RENDER_DRIVER".as_ptr());
-            r = SDL_CreateRenderer(win, ptr::null());
-        }
-        if !r.is_null() {
-            SDL_SetRenderVSync(r, 1);
-        }
-        r
-    }
-}
-pub fn renderer_destroy(ren: *mut c_void) { unsafe { SDL_DestroyRenderer(ren) } }
-pub fn renderer_name(ren: *mut c_void) -> String {
-    // SAFETY: a live renderer returns a static name.
-    unsafe { CStr::from_ptr(SDL_GetRendererName(ren)).to_string_lossy().into_owned() }
-}
-pub fn bezel_surface(path: &str) -> Option<(*mut c_void, i32, i32, i32, *const u8)> {
-    let Ok(text) = CString::new(path) else { return None };
-    // SAFETY: surface fields are read-only and the surface stays alive.
-    unsafe {
-        let surface = SDL_LoadPNG(text.as_ptr());
-        if surface.is_null() { return None; }
-        let argb = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
-        SDL_DestroySurface(surface);
-        if argb.is_null() { return None; }
-        Some((argb as *mut c_void, (*argb).w, (*argb).h, (*argb).pitch,
-              (*argb).pixels as *const u8))
-    }
-}
-pub fn bezel_texture(ren: *mut c_void, surface: *mut c_void) -> *mut c_void {
-    // SAFETY: `surface` comes from `bezel_surface` and is consumed here.
-    unsafe {
-        let t = SDL_CreateTextureFromSurface(ren, surface as *mut SdlSurface);
-        SDL_DestroySurface(surface as *mut SdlSurface);
-        if !t.is_null() {
-            SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-            SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
-        }
-        t
-    }
-}
-pub fn surface_destroy(s: *mut c_void) { unsafe { SDL_DestroySurface(s as *mut SdlSurface) } }
-pub fn stream_texture(ren: *mut c_void, w: i32, h: i32) -> *mut c_void {
-    // SAFETY: a streaming texture owned by the renderer.
-    unsafe {
-        let t = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
-                                  SDL_TEXTUREACCESS_STREAMING, w, h);
-        if !t.is_null() { SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); }
-        t
-    }
-}
-pub fn texture_destroy(tex: *mut c_void) { unsafe { SDL_DestroyTexture(tex) } }
-pub fn texture_update(tex: *mut c_void, fb: &[u8], pitch: i32) {
-    // SAFETY: `fb` holds the whole frame described by `pitch`.
-    unsafe { SDL_UpdateTexture(tex, ptr::null(), fb.as_ptr() as *const c_void, pitch) };
-}
-pub fn present_frame(ren: *mut c_void, tex: *mut c_void, bezel: *mut c_void,
-                     game: (f32, f32, f32, f32), art: (f32, f32, f32, f32),
-                     overlay: bool, color: u32) {
-    let g = SdlFRect { x: game.0, y: game.1, w: game.2, h: game.3 };
-    let b = SdlFRect { x: art.0, y: art.1, w: art.2, h: art.3 };
-    // SAFETY: all handles are live renderer objects.
-    unsafe {
-        SDL_SetRenderDrawColor(ren, ((color >> 16) & 0xFF) as u8,
-                               ((color >> 8) & 0xFF) as u8, (color & 0xFF) as u8, 255);
-        SDL_RenderClear(ren);
-        if !bezel.is_null() && !overlay { SDL_RenderTexture(ren, bezel, ptr::null(), &b); }
-        if !tex.is_null() {
-            SDL_RenderTexture(ren, tex, ptr::null(),
-                              if bezel.is_null() { ptr::null() } else { &g });
-        }
-        if !bezel.is_null() && overlay { SDL_RenderTexture(ren, bezel, ptr::null(), &b); }
-        SDL_RenderPresent(ren);
-    }
-}
-pub fn render_read(ren: *mut c_void) -> Option<(*mut c_void, i32, i32, i32, *const u8)> {
-    // SAFETY: same surface ownership rules as `bezel_surface`.
-    unsafe {
-        let surface = SDL_RenderReadPixels(ren, ptr::null());
-        if surface.is_null() { return None; }
-        let argb = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
-        SDL_DestroySurface(surface);
-        if argb.is_null() { return None; }
-        Some((argb as *mut c_void, (*argb).w, (*argb).h, (*argb).pitch,
-              (*argb).pixels as *const u8))
-    }
-}
-/// Mailbox-style event decoder.  SDL_Event is read through the `#[repr(C)]`
-/// mirror above; callers in Rust only see `OtoEvent`.
-#[unsafe(no_mangle)]
-pub extern "C" fn oto_poll(out: *mut OtoEvent) -> i32 {
-    if out.is_null() {
-        return 0;
-    }
-    // SAFETY: the union is 128 bytes and SDL_PollEvent writes one full event.
-    let mut event: SdlEvent = unsafe { core::mem::zeroed() };
-    while unsafe { SDL_PollEvent(&mut event) } {
-        let mut decoded = OtoEvent::default();
-        // SAFETY: the discriminant is the first word of every union member;
-        // the branch reads only the matching member.
-        match unsafe { event.type_ } {
-            SDL_EVENT_QUIT => decoded.kind = 1,
-            SDL_EVENT_KEY_DOWN => {
-                let key = unsafe { event.key };
-                if key.key == SDLK_ESCAPE {
-                    decoded.kind = 2;
-                } else if key.key == SDLK_F11 {
-                    decoded.kind = 3;
-                } else {
-                    continue;
-                }
-            }
-            SDL_EVENT_GAMEPAD_ADDED => {
-                decoded.kind = 4;
-                decoded.which = unsafe { event.gdevice }.which;
-            }
-            SDL_EVENT_PEN_DOWN | SDL_EVENT_PEN_UP | SDL_EVENT_PEN_MOTION => {
-                let pen = unsafe { event.ptouch };
-                decoded.kind = match unsafe { event.type_ } {
-                    SDL_EVENT_PEN_DOWN => 5,
-                    SDL_EVENT_PEN_MOTION => 6,
-                    _ => 7,
-                };
-                decoded.x = pen.x;
-                decoded.y = pen.y;
-            }
-            SDL_EVENT_MOUSE_MOTION => {
-                let motion = unsafe { event.motion };
-                decoded.kind = 8;
-                decoded.x = motion.x;
-                decoded.y = motion.y;
-            }
-            SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP => {
-                let button = unsafe { event.button };
-                decoded.kind = if unsafe { event.type_ } == SDL_EVENT_MOUSE_BUTTON_DOWN {
-                    9
-                } else {
-                    10
-                };
-                decoded.button = button.button as i32;
-                decoded.x = button.x;
-                decoded.y = button.y;
-            }
-            _ => continue,
-        }
-        // SAFETY: `out` is the caller's writable mailbox.
-        unsafe { *out = decoded };
-        return 1;
-    }
-    0
-}
-
-pub fn poll() -> Option<OtoEvent> {
-    let mut ev = OtoEvent::default();
-    if oto_poll(&mut ev) != 0 { Some(ev) } else { None }
-}
-pub fn key_down(name: &str) -> bool {
-    let key = match name {
-        "up" => SDLK_UP, "w" => 119, "down" => SDLK_DOWN, "s" => 115,
-        "left" => SDLK_LEFT, "a" => 97, "right" => SDLK_RIGHT, "d" => 100,
-        "z" => 122, "j" => 106, "x" => 120, "k" => 107,
-        "c" => 99, "l" => 108, "v" => 118, "i" => 105,
-        "return" => 13, "kp_enter" => SDLK_KP_ENTER, "5" => 53, "6" => 54,
-        "f1" => 0x4000_003A, "f2" => 0x4000_003B, "f3" => 0x4000_003C,
-        _ => return false,
-    };
-    // SAFETY: SDL returns the process-wide keyboard state array.
-    unsafe {
-        let state = SDL_GetKeyboardState(ptr::null_mut());
-        if state.is_null() {
-            false
-        } else {
-            *state.add(SDL_GetScancodeFromKey(key, ptr::null_mut()) as usize)
-        }
-    }
-}
-pub fn gamepad_open(which: u32) -> *mut c_void { unsafe { SDL_OpenGamepad(which) } }
-pub fn gamepad_button(pad: *mut c_void, button: i32) -> bool {
-    unsafe { SDL_GetGamepadButton(pad, button) }
-}
-pub fn gamepad_axis(pad: *mut c_void, axis: i32) -> i32 {
-    unsafe { SDL_GetGamepadAxis(pad, axis) as i32 }
-}
-pub fn platform_audio_stream(rate: i32, channels: i32) -> *mut c_void {
-    let spec = SdlAudioSpec { format: SDL_AUDIO_S16LE, channels, freq: rate };
-    // SAFETY: the stream owns its copy of the spec.
-    unsafe {
-        let s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
-                                          ptr::null(), ptr::null_mut());
-        if !s.is_null() { SDL_ResumeAudioStreamDevice(s); }
-        s
-    }
-}
-pub fn platform_audio_stream_close(stream: *mut c_void) {
-    unsafe { SDL_DestroyAudioStream(stream) }
-}
-pub fn audio_queued(stream: *mut c_void) -> i32 { unsafe { SDL_GetAudioStreamQueued(stream) } }
-pub fn audio_put(stream: *mut c_void, data: &[u8]) {
-    unsafe { SDL_PutAudioStreamData(stream, data.as_ptr() as *const c_void, data.len() as i32) };
-}
-pub fn sleep_ms(ms: i32) { unsafe { SDL_Delay(ms.max(0) as u32) } }
-pub fn wait_event(ms: i32) { unsafe { SDL_WaitEventTimeout(ptr::null_mut(), ms) }; }
 
 pub fn render_dump_fb(path: &str) {
     let Ok(text) = CString::new(path) else { return };
-    unsafe { c_render_dump_fb(text.as_ptr()) }
+    crate::exports::render_dump_fb(text.as_ptr());
 }
-pub fn movie_close() { unsafe { c_movie_close() } }
-pub fn request_quit() { unsafe { c_win_request_quit() } }
+pub fn movie_close() { crate::movie::movie_close(); }
+pub fn request_quit() { crate::user32::request_quit(); }
 pub fn read_touch_state() -> TouchState { read_touch() }

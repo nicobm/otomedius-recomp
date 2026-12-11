@@ -227,7 +227,7 @@ fn build_video_mediatype() -> u32 {
                        1280 * 1024 * 3 * 30, 0].into_iter().enumerate() {
         abi::mem_set_u32(vih.wrapping_add((i * 4) as u32), value);
     }
-    abi::mem_set_f64(vih.wrapping_add(40), 333667.0);
+    abi::mem_set_u64(vih.wrapping_add(40), 333667);
     for (i, value) in [40, 1280, 1024].into_iter().enumerate() {
         abi::mem_set_u32(vih.wrapping_add(48 + (i * 4) as u32), value);
     }
@@ -362,9 +362,9 @@ pub(crate) fn filter_find_pin() {
 pub(crate) fn filter_query_info() {
     let info = abi::arg32(1);
     if info != 0 {
-        abi::mem_set_u32(info, graph());
-        abi::mem_set_u16(info.wrapping_add(4), b'O' as u16);
-        abi::mem_set_u16(info.wrapping_add(6), 0);
+        abi::mem_zero(info, 260);
+        abi::mem_set_u16(info, b'O' as u16);
+        abi::mem_set_u32(info.wrapping_add(256), graph());
     }
     abi::ret32(0);
 }

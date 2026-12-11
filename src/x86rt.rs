@@ -878,10 +878,15 @@ pub(crate) fn shld(c: &mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32 {
     let s = s & m;
     let cnt = cnt & 31;
     if cnt == 0 || cnt > bits { return d; }
-    let v = ((d as u64) << 32) | s as u64;
-    let r = ((v >> (32 - cnt)) as u32) & m;
+    let msb_before = (d >> (bits - 1)) & 1;
+    let v = ((d as u64) << bits) | s as u64;
+    let r = ((v >> (bits - cnt)) as u32) & m;
     c.cf = ((d >> (bits - cnt)) & 1) as u8;
     szp(c, r, size);
+    if cnt == 1 {
+        let msb_after = (r >> (bits - 1)) & 1;
+        c.of = (msb_before ^ msb_after) as u8;
+    }
     r
 }
 
@@ -892,10 +897,15 @@ pub(crate) fn shrd(c: &mut Cpu, d: u32, s: u32, cnt: u32, size: i32) -> u32 {
     let s = s & m;
     let cnt = cnt & 31;
     if cnt == 0 || cnt > bits { return d; }
-    let v = ((s as u64) << 32) | d as u64;
+    let msb_before = (d >> (bits - 1)) & 1;
+    let v = ((s as u64) << bits) | d as u64;
     let r = ((v >> cnt) as u32) & m;
     c.cf = ((d >> (cnt - 1)) & 1) as u8;
     szp(c, r, size);
+    if cnt == 1 {
+        let msb_after = (r >> (bits - 1)) & 1;
+        c.of = (msb_before ^ msb_after) as u8;
+    }
     r
 }
 
@@ -912,12 +922,11 @@ pub(crate) fn bts(c: &mut Cpu, a: u32, bit: u32, size: i32) -> u32 {
 }
 
 pub(crate) fn imul2(c: &mut Cpu, a: u32, b: u32, size: i32) -> u32 {
-    let r = match size {
-        1 => (a as u8 as i8).wrapping_mul(b as u8 as i8) as u8 as u32,
-        2 => (a as u16 as i16).wrapping_mul(b as u16 as i16) as u16 as u32,
-        _ => (a as i32).wrapping_mul(b as i32) as u32,
-    };
-    c.of = u8::from(r != signext(r, size * 8));
+    let bits = size * 8;
+    let full = (signext(a, bits) as i32 as i64) * (signext(b, bits) as i32 as i64);
+    let r = mask(full as u32, size);
+    let trunc_sext = signext(r, bits) as i32 as i64;
+    c.of = u8::from(full != trunc_sext);
     c.cf = c.of;
     r
 }
@@ -1034,6 +1043,7 @@ pub(crate) fn imul1(c: &mut Cpu, src: u32, size: i32) {
 }
 
 pub(crate) fn div(c: &mut Cpu, src: u32, size: i32) {
+    let src = mask(src, size);
     if src == 0 {
         eprintln!("x86: division by zero at eip={:08x}", c.eip);
         std::process::abort();
@@ -1046,10 +1056,10 @@ pub(crate) fn div(c: &mut Cpu, src: u32, size: i32) {
             c.eax = (c.eax & 0xffff_0000) | (q as u32 & 0xff) | ((r as u32) << 8);
         }
         2 => {
-            let v = ((c.edx as u32) << 16) | (c.eax & 0xffff);
-            let d = src as u16;
-            c.eax = (c.eax & 0xffff_0000) | (v / d as u32);
-            c.edx = (c.edx & 0xffff_0000) | (v % d as u32);
+            let v = ((c.edx & 0xffff) << 16) | (c.eax & 0xffff);
+            let d = src as u16 as u32;
+            c.eax = (c.eax & 0xffff_0000) | ((v / d) & 0xffff);
+            c.edx = (c.edx & 0xffff_0000) | ((v % d) & 0xffff);
         }
         _ => {
             let v = ((c.edx as u64) << 32) | c.eax as u64;
@@ -1060,6 +1070,7 @@ pub(crate) fn div(c: &mut Cpu, src: u32, size: i32) {
 }
 
 pub(crate) fn idiv(c: &mut Cpu, src: u32, size: i32) {
+    let src = mask(src, size);
     if src == 0 {
         eprintln!("x86: division by zero at eip={:08x}", c.eip);
         std::process::abort();
@@ -1073,10 +1084,10 @@ pub(crate) fn idiv(c: &mut Cpu, src: u32, size: i32) {
             c.eax = (c.eax & 0xffff_0000) | (q as u8) as u32 | (((r as u8) as u32) << 8);
         }
         2 => {
-            let v = (((c.edx as u32) << 16) | (c.eax & 0xffff)) as i32;
-            let d = src as i16 as i32;
-            c.eax = (c.eax & 0xffff_0000) | ((v / d) as u16) as u32;
-            c.edx = (c.edx & 0xffff_0000) | ((v % d) as u16) as u32;
+            let v = (((c.edx & 0xffff) << 16) | (c.eax & 0xffff)) as i32 as i64;
+            let d = src as i16 as i64;
+            c.eax = (c.eax & 0xffff_0000) | (((v / d) as u16) as u32);
+            c.edx = (c.edx & 0xffff_0000) | (((v % d) as u16) as u32);
         }
         _ => {
             let v = (((c.edx as u64) << 32) | c.eax as u64) as i64;
@@ -1089,8 +1100,11 @@ pub(crate) fn idiv(c: &mut Cpu, src: u32, size: i32) {
 
 /* --------------------------------------------------------------- strings */
 pub(crate) fn string(c: &mut Cpu, kind: i32, size: i32, rep: i32) {
+    if rep != 0 && c.ecx == 0 {
+        return;
+    }
     let step = if c.df != 0 { -size } else { size };
-    let count = if rep != 0 && c.ecx != 0 { c.ecx } else { 1 };
+    let count = if rep != 0 { c.ecx } else { 1 };
     for _ in 0..count {
         match kind {
             0 => {
@@ -1129,12 +1143,12 @@ pub(crate) fn string(c: &mut Cpu, kind: i32, size: i32, rep: i32) {
                 c.edi = add_signed(c.edi, step);
             }
             _ => {
-                let a = match size {
+                let b = match size {
                     1 => abi::mem_u8(c.edi) as u32,
                     2 => abi::mem_u16(c.edi) as u32,
                     _ => abi::mem_u32(c.edi),
                 };
-                let b = match size {
+                let a = match size {
                     1 => c.eax & 0xff,
                     2 => c.eax & 0xffff,
                     _ => c.eax,
@@ -1143,15 +1157,12 @@ pub(crate) fn string(c: &mut Cpu, kind: i32, size: i32, rep: i32) {
                 c.edi = add_signed(c.edi, step);
             }
         }
-        if rep != 0 && c.ecx != 0 {
+        if rep != 0 {
             c.ecx = c.ecx.wrapping_sub(1);
-            if rep == 1 && kind == 3 && c.zf == 0 {
+            if rep == 1 && (kind == 3 || kind == 4) && c.zf == 0 {
                 break;
             }
-            if rep == 2 && kind == 3 && c.zf != 0 {
-                break;
-            }
-            if rep == 2 && kind == 4 && c.zf != 0 {
+            if rep == 2 && (kind == 3 || kind == 4) && c.zf != 0 {
                 break;
             }
         }
@@ -1298,8 +1309,10 @@ pub(crate) fn sse_load_xmm(c: &mut Cpu, r: i32, ea: u32, size: i32) {
     let idx = r as usize;
     if size == 1 {
         c.xmm[idx][0] = abi::mem_u32(ea) as u64;
+        c.xmm[idx][1] = 0;
     } else if size == 2 {
         c.xmm[idx][0] = abi::mem_u64(ea);
+        c.xmm[idx][1] = 0;
     } else {
         c.xmm[idx][0] = abi::mem_u64(ea);
         c.xmm[idx][1] = abi::mem_u64(ea.wrapping_add(8));
@@ -1369,33 +1382,83 @@ pub(crate) fn sse_setop(c: &mut Cpu, r: i32, size: i32, a: u64, b: u64, op: i32)
     }
 }
 
-pub(crate) fn sse_intop(c: &mut Cpu, r: i32, v: u64, op: i32) {
+pub(crate) fn sse_pd_op(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64, op: i32) {
+    let idx = r as usize;
+    let src = [v_lo, v_hi];
+    for half in 0..2 {
+        let a = c.xmm[idx][half];
+        let b = src[half];
+        c.xmm[idx][half] = match op {
+            0..=3 => {
+                let x = f64::from_bits(a);
+                let y = f64::from_bits(b);
+                let z = match op {
+                    0 => x + y,
+                    1 => x - y,
+                    2 => x * y,
+                    _ => x / y,
+                };
+                z.to_bits()
+            }
+            4 => a & b,
+            5 => (!a) & b,
+            6 => a | b,
+            7 => a ^ b,
+            _ => 0,
+        };
+    }
+}
+
+pub(crate) fn sse_intop(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64, op: i32) {
     let idx = r as usize;
     match op {
         0 => {
-            c.xmm[idx][0] ^= v;
-            c.xmm[idx][1] ^= v;
+            c.xmm[idx][0] ^= v_lo;
+            c.xmm[idx][1] ^= v_hi;
         }
         1 => {
-            c.xmm[idx][0] |= v;
-            c.xmm[idx][1] |= v;
+            c.xmm[idx][0] |= v_lo;
+            c.xmm[idx][1] |= v_hi;
         }
         2 => {
-            c.xmm[idx][0] &= v;
-            c.xmm[idx][1] &= v;
+            c.xmm[idx][0] &= v_lo;
+            c.xmm[idx][1] &= v_hi;
         }
         3 => {
-            c.xmm[idx][0] = (!c.xmm[idx][0]) & v;
-            c.xmm[idx][1] = (!c.xmm[idx][1]) & v;
+            c.xmm[idx][0] = (!c.xmm[idx][0]) & v_lo;
+            c.xmm[idx][1] = (!c.xmm[idx][1]) & v_hi;
         }
-        _ => {
-            let vv = v as i32;
+        4 => {
+            let src = [v_lo, v_hi];
             for i in 0..4usize {
                 let half = i / 2;
                 let shift = ((i & 1) * 32) as u32;
-                let d = (c.xmm[idx][half] >> shift) as i32;
-                let eq = if d == vv { 0xffff_ffffu64 } else { 0 };
+                let a = (c.xmm[idx][half] >> shift) as u32;
+                let b = (src[half] >> shift) as u32;
+                let eq = if a == b { 0xffff_ffffu64 } else { 0 };
                 c.xmm[idx][half] = (c.xmm[idx][half] & !(0xffff_ffffu64 << shift)) | (eq << shift);
+            }
+        }
+        5 => {
+            let src = [v_lo, v_hi];
+            for i in 0..16usize {
+                let half = i / 8;
+                let shift = ((i & 7) * 8) as u32;
+                let a = (c.xmm[idx][half] >> shift) as u8;
+                let b = (src[half] >> shift) as u8;
+                let eq = if a == b { 0xffu64 } else { 0 };
+                c.xmm[idx][half] = (c.xmm[idx][half] & !(0xffu64 << shift)) | (eq << shift);
+            }
+        }
+        _ => {
+            let src = [v_lo, v_hi];
+            for i in 0..8usize {
+                let half = i / 4;
+                let shift = ((i & 3) * 16) as u32;
+                let a = (c.xmm[idx][half] >> shift) as u16;
+                let b = (src[half] >> shift) as u16;
+                let eq = if a == b { 0xffffu64 } else { 0 };
+                c.xmm[idx][half] = (c.xmm[idx][half] & !(0xffffu64 << shift)) | (eq << shift);
             }
         }
     }
@@ -1404,28 +1467,51 @@ pub(crate) fn sse_intop(c: &mut Cpu, r: i32, v: u64, op: i32) {
 pub(crate) fn sse_comis(c: &mut Cpu, a: u64, b: u64) {
     let x = f64::from_bits(a);
     let y = f64::from_bits(b);
-    c.zf = u8::from(x == y || x != x || y != y);
-    c.pf = u8::from(x != x || y != y);
-    c.cf = u8::from(x < y);
+    let unordered = x.is_nan() || y.is_nan();
+    c.zf = u8::from(unordered || x == y);
+    c.pf = u8::from(unordered);
+    c.cf = u8::from(unordered || x < y);
     c.of = 0;
     c.sf = 0;
     c.af = 0;
 }
 
-pub(crate) fn sse_unpck(c: &mut Cpu, r: i32, v: u64, high: i32, dwords: i32) {
+pub(crate) fn sse_comiss(c: &mut Cpu, a: u64, b: u64) {
+    let x = f32::from_bits(a as u32);
+    let y = f32::from_bits(b as u32);
+    let unordered = x.is_nan() || y.is_nan();
+    c.zf = u8::from(unordered || x == y);
+    c.pf = u8::from(unordered);
+    c.cf = u8::from(unordered || x < y);
+    c.of = 0;
+    c.sf = 0;
+    c.af = 0;
+}
+
+pub(crate) fn sse_unpck(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64, high: i32, qwords: i32) {
     let idx = r as usize;
-    let h = (high & 1) as usize;
-    if dwords == 2 {
-        c.xmm[idx][0] = c.xmm[idx][h];
-        c.xmm[idx][1] = v;
+    if qwords != 0 {
+        let h = usize::from(high != 0);
+        let d = c.xmm[idx][h];
+        let s = if high != 0 { v_hi } else { v_lo };
+        c.xmm[idx][0] = d;
+        c.xmm[idx][1] = s;
     } else {
-        let lo = if high != 0 {
-            c.xmm[idx][1] as u32
+        let d0 = c.xmm[idx][0] as u32 as u64;
+        let d1 = (c.xmm[idx][0] >> 32) as u32 as u64;
+        let d2 = c.xmm[idx][1] as u32 as u64;
+        let d3 = (c.xmm[idx][1] >> 32) as u32 as u64;
+        let s0 = v_lo as u32 as u64;
+        let s1 = (v_lo >> 32) as u32 as u64;
+        let s2 = v_hi as u32 as u64;
+        let s3 = (v_hi >> 32) as u32 as u64;
+        if high != 0 {
+            c.xmm[idx][0] = d2 | (s2 << 32);
+            c.xmm[idx][1] = d3 | (s3 << 32);
         } else {
-            c.xmm[idx][0] as u32
-        };
-        c.xmm[idx][1] = (c.xmm[idx][1] & !0xffff_ffffu64) | (v & 0xffff_ffff);
-        c.xmm[idx][0] = (c.xmm[idx][0] & !0xffff_ffffu64) | lo as u64;
+            c.xmm[idx][0] = d0 | (s0 << 32);
+            c.xmm[idx][1] = d1 | (s1 << 32);
+        }
     }
 }
 
@@ -1547,9 +1633,9 @@ pub(crate) fn psrlw(c: &mut Cpu, r: i32, cnt: i32) {
     if sh == 0 {
         return;
     }
-    for i in 0..4usize {
-        let half = i / 2;
-        let shift = ((i & 1) * 32) as u32;
+    for i in 0..8usize {
+        let half = i / 4;
+        let shift = ((i & 3) * 16) as u32;
         let v = (c.xmm[idx][half] >> shift) as u16;
         let res = v >> sh;
         c.xmm[idx][half] = (c.xmm[idx][half] & !(0xffffu64 << shift)) | ((res as u64) << shift);
@@ -1567,9 +1653,9 @@ pub(crate) fn psllw(c: &mut Cpu, r: i32, cnt: i32) {
     if sh == 0 {
         return;
     }
-    for i in 0..4usize {
-        let half = i / 2;
-        let shift = ((i & 1) * 32) as u32;
+    for i in 0..8usize {
+        let half = i / 4;
+        let shift = ((i & 3) * 16) as u32;
         let v = (c.xmm[idx][half] >> shift) as u16;
         let res = v << sh;
         c.xmm[idx][half] = (c.xmm[idx][half] & !(0xffffu64 << shift)) | ((res as u64) << shift);
@@ -1578,12 +1664,10 @@ pub(crate) fn psllw(c: &mut Cpu, r: i32, cnt: i32) {
 
 pub(crate) fn psraw(c: &mut Cpu, r: i32, cnt: i32) {
     let idx = r as usize;
-    // x86 saturates the count at the operand width; masking it would turn a
-    // shift of 16 or 32 into a shift of 0.
-    let sh = cnt.max(0).min(15) as u32;
-    for i in 0..4usize {
-        let half = i / 2;
-        let shift = ((i & 1) * 32) as u32;
+    let sh = (cnt as u32).min(15);
+    for i in 0..8usize {
+        let half = i / 4;
+        let shift = ((i & 3) * 16) as u32;
         let v = (c.xmm[idx][half] >> shift) as u16 as i16;
         let res = (v >> sh) as u16;
         c.xmm[idx][half] = (c.xmm[idx][half] & !(0xffffu64 << shift)) | ((res as u64) << shift);
@@ -1592,7 +1676,7 @@ pub(crate) fn psraw(c: &mut Cpu, r: i32, cnt: i32) {
 
 pub(crate) fn psrad(c: &mut Cpu, r: i32, cnt: i32) {
     let idx = r as usize;
-    let sh = cnt.max(0).min(31) as u32;
+    let sh = (cnt as u32).min(31);
     for i in 0..2usize {
         let v = (c.xmm[idx][i] >> 32) as u32 as i32;
         let lo = c.xmm[idx][i] as u32 as i32;
@@ -1603,8 +1687,8 @@ pub(crate) fn psrad(c: &mut Cpu, r: i32, cnt: i32) {
 pub(crate) fn pmovmskb(c: &Cpu, r: i32) -> u32 {
     let idx = r as usize;
     let mut m = 0u32;
-    for i in 0..8usize {
-        let b = (c.xmm[idx][i / 4] >> ((i & 3) * 8)) as u8;
+    for i in 0..16usize {
+        let b = (c.xmm[idx][i / 8] >> ((i & 7) * 8)) as u8;
         if b & 0x80 != 0 {
             m |= 1 << i;
         }
@@ -1625,76 +1709,85 @@ pub(crate) fn pinsrw(c: &mut Cpu, r: i32, idx: i32, v: u64) {
     c.xmm[ri][half] = (c.xmm[ri][half] & !(0xffffu64 << shift)) | ((v & 0xffff) << shift);
 }
 
-pub(crate) fn pmaxsw(c: &mut Cpu, r: i32, v: u64) {
+pub(crate) fn pmaxsw(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64) {
     let ri = r as usize;
-    for i in 0..4usize {
-        let half = i / 2;
-        let sh = ((i & 1) * 32) as u32;
+    let src = [v_lo, v_hi];
+    for i in 0..8usize {
+        let half = i / 4;
+        let sh = ((i & 3) * 16) as u32;
         let a = (c.xmm[ri][half] >> sh) as u16 as i16;
-        let b = (v >> sh) as u16 as i16;
+        let b = (src[half] >> sh) as u16 as i16;
         let m = if a > b { a } else { b };
         c.xmm[ri][half] = (c.xmm[ri][half] & !(0xffffu64 << sh)) | ((m as u16 as u64) << sh);
     }
 }
 
-pub(crate) fn pminsw(c: &mut Cpu, r: i32, v: u64) {
+pub(crate) fn pminsw(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64) {
     let ri = r as usize;
-    for i in 0..4usize {
-        let half = i / 2;
-        let sh = ((i & 1) * 32) as u32;
+    let src = [v_lo, v_hi];
+    for i in 0..8usize {
+        let half = i / 4;
+        let sh = ((i & 3) * 16) as u32;
         let a = (c.xmm[ri][half] >> sh) as u16 as i16;
-        let b = (v >> sh) as u16 as i16;
+        let b = (src[half] >> sh) as u16 as i16;
         let m = if a < b { a } else { b };
         c.xmm[ri][half] = (c.xmm[ri][half] & !(0xffffu64 << sh)) | ((m as u16 as u64) << sh);
     }
 }
 
-pub(crate) fn pmulhw(c: &mut Cpu, r: i32, v: u64) {
+pub(crate) fn pmulhw(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64) {
     let ri = r as usize;
-    for i in 0..4usize {
-        let half = i / 2;
-        let sh = ((i & 1) * 32) as u32;
+    let src = [v_lo, v_hi];
+    for i in 0..8usize {
+        let half = i / 4;
+        let sh = ((i & 3) * 16) as u32;
         let a = (c.xmm[ri][half] >> sh) as u16 as i16 as i32;
-        let b = (v >> sh) as u16 as i16 as i32;
+        let b = (src[half] >> sh) as u16 as i16 as i32;
         let m = ((a * b) >> 16) as i16;
         c.xmm[ri][half] = (c.xmm[ri][half] & !(0xffffu64 << sh)) | ((m as u16 as u64) << sh);
     }
 }
 
-pub(crate) fn pmaddwd(c: &mut Cpu, r: i32, v: u64) {
+pub(crate) fn pmaddwd(c: &mut Cpu, r: i32, v_lo: u64, v_hi: u64) {
     let ri = r as usize;
-    for i in 0..2usize {
-        let mut res = 0i32;
-        for j in 0..2usize {
-            let sh = (i * 32 + j * 16) as u32;
-            let a = (c.xmm[ri][0] >> sh) as u16 as i16 as i32;
-            let b = (v >> sh) as u16 as i16 as i32;
-            res = res.wrapping_add(a * b);
+    let src = [v_lo, v_hi];
+    let dst = c.xmm[ri];
+    let mut out = [0u64; 2];
+    for half in 0..2usize {
+        let mut q = 0u64;
+        for dw in 0..2usize {
+            let mut res = 0i32;
+            for j in 0..2usize {
+                let sh = (dw * 32 + j * 16) as u32;
+                let a = (dst[half] >> sh) as u16 as i16 as i32;
+                let b = (src[half] >> sh) as u16 as i16 as i32;
+                res = res.wrapping_add(a.wrapping_mul(b));
+            }
+            q |= (res as u32 as u64) << (dw * 32);
         }
-        c.xmm[ri][i] = res as u32 as u64;
+        out[half] = q;
     }
+    c.xmm[ri] = out;
 }
 
-pub(crate) fn i2d(v: u32) -> f64 {
-    v as i32 as f64
+pub(crate) fn i2d(v: u32) -> u64 {
+    (v as i32 as f64).to_bits()
+}
+
+pub(crate) fn i2f(v: u32) -> u32 {
+    (v as i32 as f32).to_bits()
 }
 
 pub(crate) fn d2i(bits: u64) -> u32 {
     let d = f64::from_bits(bits);
-    if d != d {
-        return 0x8000_0000;
-    }
-    if d >= 2147483647.0 {
-        return 0x7fff_ffff;
-    }
-    if d <= -2147483648.0 {
+    if d.is_nan() || d >= 2147483648.0 || d < -2147483648.0 {
         return 0x8000_0000;
     }
     d as i32 as u32
 }
 
-pub(crate) fn sqrt(bits: u64) -> f64 {
-    f64::from_bits(bits).sqrt()
+pub(crate) fn sqrt(bits: u64) -> u64 {
+    f64::from_bits(bits).sqrt().to_bits()
 }
 
 /* --------------------------------------------------------------- helpers */

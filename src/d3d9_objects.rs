@@ -22,11 +22,21 @@ const TF_X8R8G8B8: i32 = 10;
 const TF_X1R5G5B5: i32 = 11;
 
 struct CacheEntry { obj: u32, w: u32, h: u32, addr: u32, cap: u32 }
+const CACHE_CAP: usize = 256;
 static CACHE: OnceLock<Mutex<Vec<CacheEntry>>> = OnceLock::new();
 static NEXT: Mutex<u32> = Mutex::new(0);
 
 fn cache() -> &'static Mutex<Vec<CacheEntry>> {
-    CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(64)))
+    CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(CACHE_CAP)))
+}
+
+pub(crate) fn cache_invalidate(obj: u32) {
+    let mut entries = cache().lock().unwrap_or_else(|e| e.into_inner());
+    for entry in entries.iter_mut() {
+        if entry.obj == obj {
+            entry.obj = 0;
+        }
+    }
 }
 
 fn cache_slot(obj: u32, w: u32, h: u32, decode: impl FnOnce() -> Vec<u32>) -> u32 {
@@ -37,27 +47,29 @@ fn cache_slot(obj: u32, w: u32, h: u32, decode: impl FnOnce() -> Vec<u32>) -> u3
     let pixels = decode();
     let slot = {
         let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
-        let value = *next % 64;
-        *next += 1;
-        value as usize
+        let value = *next as usize % CACHE_CAP;
+        *next = next.wrapping_add(1);
+        value
     };
-    // Reuse the slot's guest buffer; allocating a new one per texture would
-    // exhaust the bump allocator in a long attract sequence.  Only reuse it
-    // when it is large enough for this texture.
     let need = (w as u64 * h as u64 * 4 + 64) as u32;
-    let addr = if entries.len() < 64 {
-        abi::emu_alloc(need)
-    } else if entries[slot].cap >= need {
-        entries[slot].addr
+    let reuse_idx = if entries.len() >= CACHE_CAP {
+        Some(slot)
     } else {
-        abi::emu_alloc(need)
+        entries.iter().position(|e| e.obj == 0 && e.cap >= need)
+    };
+    let addr = match reuse_idx {
+        Some(idx) if entries[idx].cap >= need => entries[idx].addr,
+        _ => abi::emu_alloc(need),
     };
     let entry = CacheEntry { obj, w, h, addr, cap: need };
     let mut bytes = Vec::with_capacity(pixels.len() * 4);
     for pixel in pixels { bytes.extend_from_slice(&pixel.to_le_bytes()); }
     abi::mem_write(addr, &bytes);
-    if entries.len() < 64 { entries.push(entry); }
-    else { entries[slot] = entry; }
+    if let Some(idx) = reuse_idx {
+        entries[idx] = entry;
+    } else {
+        entries.push(entry);
+    }
     addr
 }
 
@@ -82,13 +94,16 @@ pub(crate) fn texture_upload(obj: u32, data: &[u8], fmt: i32) {
     if size != 0 { abi::mem_write(t.data, &data[..size]); }
     t.fmt = fmt;
     abi::write_texture(obj, &t);
+    cache_invalidate(obj);
 }
 
-pub(crate) fn buffer_create(size: u32, usage: u32, fvf: u32, is_index: i32) -> u32 {
-    let obj = abi::com_create_named("IDirect3DVertexBuffer9", buffer_methods(),
+pub(crate) fn buffer_create(size: u32, usage: u32, fvf_or_fmt: u32, is_index: i32) -> u32 {
+    let name = if is_index != 0 { "IDirect3DIndexBuffer9" } else { "IDirect3DVertexBuffer9" };
+    let obj = abi::com_create_named(name, buffer_methods(),
                                     std::mem::size_of::<BufferObj>() as u32);
     let mut b = abi::read_buffer(obj);
-    b.size = size; b.usage = usage; b.fvf = fvf; b.is_index = is_index;
+    b.size = size; b.usage = usage; b.is_index = is_index;
+    if is_index != 0 { b.format = fvf_or_fmt; } else { b.fvf = fvf_or_fmt; }
     b.data = abi::emu_alloc(size.wrapping_add(16));
     abi::write_buffer(obj, &b);
     obj
@@ -165,17 +180,17 @@ fn get_level_count() {
 }
 
 fn get_surface_level() {
-    let level = abi::arg32(1);
+    let _level = abi::arg32(1);
     let pp = abi::arg32(2);
-    if pp == 0 { return; }
+    if pp == 0 { abi::ret32(0x8876_086c); return; }
     let t = abi::read_texture(abi::arg32(0));
-    let surface = surface_create(t.w, t.h, t.format, 1);
+    let surface = abi::com_create_named("IDirect3DSurface9", surface_methods(),
+                                        std::mem::size_of::<SurfaceObj>() as u32);
     if surface != 0 {
         let mut s = abi::read_surface(surface);
-        s.data = t.data; s.w = t.w; s.h = t.h;
+        s.w = t.w; s.h = t.h; s.format = t.format; s.renderable = 1; s.data = t.data;
         abi::write_surface(surface, &s);
     }
-    let _ = level;
     abi::mem_set_u32(pp, surface);
     abi::ret32(0);
 }
@@ -229,9 +244,18 @@ fn surface_get_desc() {
 fn buffer_lock() {
     let b = abi::read_buffer(abi::arg32(0));
     let offset = abi::arg32(1);
-    let flags = abi::arg32(2);
+    let _size = abi::arg32(2);
     let pp = abi::arg32(3);
-    let ptr = if flags & 0x2000 != 0 { b.data } else { b.data.wrapping_add(offset) };
+    let flags = abi::arg32(4);
+    let ptr = if b.data == 0 {
+        0
+    } else if flags & 0x2000 != 0 && offset == 0 {
+        b.data
+    } else if offset < b.size {
+        b.data.wrapping_add(offset)
+    } else {
+        b.data
+    };
     if pp != 0 { abi::mem_set_u32(pp, ptr); }
     abi::ret32(0);
 }
@@ -240,11 +264,13 @@ fn buffer_get_desc() {
     let b = abi::read_buffer(abi::arg32(0));
     let p = abi::arg32(1);
     if p != 0 {
-        for (i, value) in [b.format, 0, b.usage,
-                           if b.is_index != 0 { 0 } else { b.fvf },
-                           if b.is_index != 0 { 0 } else { 1 }, b.size]
-            .into_iter().enumerate() {
+        let rtype = if b.is_index != 0 { 7 } else { 6 };
+        let values = [b.format, rtype, b.usage, 0, b.size];
+        for (i, value) in values.into_iter().enumerate() {
             abi::mem_set_u32(p.wrapping_add((i * 4) as u32), value);
+        }
+        if b.is_index == 0 {
+            abi::mem_set_u32(p.wrapping_add(20), b.fvf);
         }
     }
     abi::ret32(0);
@@ -285,8 +311,13 @@ fn mix3(a: u32, b: u32) -> u32 {
 fn dxt_color_block(block: &[u8], out: &mut [u32; 16], force4: bool) {
     let c0 = block[0] as u32 | ((block[1] as u32) << 8);
     let c1 = block[2] as u32 | ((block[3] as u32) << 8);
-    let p = [rgb565(c0), rgb565(c1), mix2(rgb565(c0), rgb565(c1)),
-             if force4 || c0 > c1 { mix3(rgb565(c0), rgb565(c1)) } else { 0 }];
+    let p0 = rgb565(c0);
+    let p1 = rgb565(c1);
+    let p = if force4 || c0 > c1 {
+        [p0, p1, mix3(p0, p1), mix3(p1, p0)]
+    } else {
+        [p0, p1, mix2(p0, p1), 0]
+    };
     let bits = block[4] as u32 | ((block[5] as u32) << 8)
         | ((block[6] as u32) << 16) | ((block[7] as u32) << 24);
     for i in 0..16 { out[i] = p[((bits >> (i * 2)) & 3) as usize]; }
@@ -427,7 +458,7 @@ fn texture_methods() -> &'static [Method; 22] {
     V.get_or_init(|| [m(w::obj_ok,3), addref(1), ok(1), ok(2), ok(5), ok(4), ok(2),
      ok(2), ok(1), ok(1), m(w::obj_one,1), ok(2), ok(1), m(w::tex_level_count,1),
      ok(2), ok(1), ok(1), m(w::tex_level_desc,3), m(w::tex_surface_level,3),
-     m(w::tex_lock_rect,5), ok(2), ok(2)])
+     m(w::tex_lock_rect,5), m(w::tex_unlock_rect,2), ok(2)])
 }
 fn buffer_methods() -> &'static [Method; 14] {
     static V: OnceLock<[Method; 14]> = OnceLock::new();
@@ -451,6 +482,10 @@ pub(crate) fn tex_level_count() { get_level_count(); }
 pub(crate) fn tex_level_desc() { get_level_desc(); }
 pub(crate) fn tex_surface_level() { get_surface_level(); }
 pub(crate) fn tex_lock_rect() { texture_lock_rect(); }
+pub(crate) fn tex_unlock_rect() {
+    cache_invalidate(abi::arg32(0));
+    abi::ret32(0);
+}
 pub(crate) fn buf_lock() { buffer_lock(); }
 pub(crate) fn buf_desc() { buffer_get_desc(); }
 pub(crate) fn surf_desc() { surface_get_desc(); }

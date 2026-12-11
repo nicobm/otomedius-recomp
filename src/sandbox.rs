@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const APP_ID: &str = "io.github.nicobm.OtomediusRecomp";
-const GAME_SRC: &str = "/app/share/otomedius-recomp/game";
+const GAME_SRC: &str = "/app/share/otomedius";
+const GAME_SRC_ALT: &str = "/app/share/otomedius-recomp/game";
 
 fn writable_dir() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("XDG_DATA_HOME") {
@@ -36,10 +37,13 @@ fn copy_file(src: &std::path::Path, dst: &std::path::Path) {
 /// Prepare the writable game directory and return its path, or None when not
 /// running inside the packaged Flatpak.
 pub(crate) fn prepared_dir() -> Option<PathBuf> {
-    let source = std::path::Path::new(GAME_SRC);
-    if !source.is_dir() {
+    let source = if std::path::Path::new(GAME_SRC).is_dir() {
+        std::path::Path::new(GAME_SRC)
+    } else if std::path::Path::new(GAME_SRC_ALT).is_dir() {
+        std::path::Path::new(GAME_SRC_ALT)
+    } else {
         return None;
-    }
+    };
     let target = writable_dir()?;
     if !target.is_dir() {
         if let Some(parent) = target.parent() {

@@ -19,14 +19,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const INVALID_HANDLE: u32 = 0xFFFF_FFFF;
 const HANDLE_BASE: u32 = 0x1000;
 const MAX_HANDLES: usize = 4096;
 
 const HEAP_ARENA_BASE: u32 = 0x1000_0000;
-const HEAP_ARENA_END: u32 = 0x3000_0000;
+const HEAP_ARENA_END: u32 = 0x2000_0000;
 const MAP_ARENA_BASE: u32 = 0x2000_0000;
 const MAP_ARENA_END: u32 = 0x3000_0000;
 const PAGE_ARENA_BASE: u32 = 0x3000_0000;
@@ -73,8 +73,8 @@ pub(crate) fn set_game_dir_c(dir: &str) {
 enum Kind {
     Unknown,
     File(File),
-    Event(Arc<(Mutex<bool>, Condvar)>),
-    Sem,
+    Event(Arc<(Mutex<bool>, Condvar)>, bool),
+    Sem(Arc<(Mutex<i32>, Condvar)>, i32),
     Thread(Arc<AtomicBool>),
     Mapping { file: Option<File>, size: u32 },
 }
@@ -167,7 +167,6 @@ fn open_shipped_ini(host: &PathBuf) -> Option<File> {
 /* ------------------------------------------------------------- arenas */
 
 static HEAP_BUMP: Mutex<u32> = Mutex::new(HEAP_ARENA_BASE);
-static PAGE_BUMP_RESERVE: Mutex<u32> = Mutex::new(PAGE_ARENA_BASE);
 static PAGE_BUMP: Mutex<u32> = Mutex::new(PAGE_ARENA_BASE);
 
 struct MapState {
@@ -300,7 +299,8 @@ pub(crate) fn k_free_environment_strings_w() { ret(1); }
 pub(crate) fn k_get_module_handle_a() { ret(memory::pe_image_base()); }
 
 pub(crate) fn k_get_module_file_name_a() {
-    let buf = arg(0);
+    let _hmod = arg(0);
+    let buf = arg(1);
     let size = arg(2);
     let name = b"C:\\otomedius\\otomedius.exe";
     let mut n = name.len() as u32;
@@ -339,7 +339,7 @@ pub(crate) fn k_get_proc_address() {
         if j == want.len() && abi::mem_u8(at) == 0 {
             let ord = abi::mem_u16(base + ords + i * 2) as u32;
             let found = abi::mem_u32(base + funcs + ord * 4);
-            ret(found);
+            ret(if found != 0 { base.wrapping_add(found) } else { 0 });
             return;
         }
     }
@@ -382,12 +382,16 @@ pub(crate) fn k_get_time_zone_information() {
 pub(crate) fn k_get_version_ex_a() {
     let p = arg(0);
     if p != 0 {
+        let cb = abi::mem_u32(p);
         abi::mem_set_u32(p + 4, 5);
         abi::mem_set_u32(p + 8, 1);
         abi::mem_set_u32(p + 12, 2600);
         abi::mem_set_u32(p + 16, 2);
         abi::mem_set_u8(p + 20, 0);
-        abi::mem_set_u16(p + 276, 0);
+        if cb >= 156 {
+            abi::mem_zero(p + 148, 8);
+            abi::mem_set_u16(p + 148, 3);
+        }
     }
     ret(1);
 }
@@ -395,9 +399,18 @@ pub(crate) fn k_get_version_ex_a() {
 pub(crate) fn k_get_system_info() {
     let p = arg(0);
     if p != 0 {
-        abi::mem_zero(p, 64);
-        for (off, value) in [(0, 0), (4, 4096), (8, 0x1_0000), (12, 0x1000_0000),
-                             (16, 0x7FFE_0000), (20, 1), (24, 1), (28, 386)] {
+        abi::mem_zero(p, 36);
+        for (off, value) in [
+            (0, 0u32),
+            (4, 4096),
+            (8, 0x0001_0000),
+            (12, 0x7FFE_FFFF),
+            (16, 1),
+            (20, 1),
+            (24, 586),
+            (28, 0x0001_0000),
+            (32, 6),
+        ] {
             abi::mem_set_u32(p + off, value);
         }
     }
@@ -466,45 +479,57 @@ pub(crate) fn k_get_drive_type_a() { ret(3); }
 
 pub(crate) fn k_get_full_path_name_a() {
     let name = cstr(0);
-    let buf = arg(1);
-    let size = arg(2);
-    if name.is_empty() || buf == 0 || size == 0 { ret(0); return; }
-    let mut n = name.len() as u32;
-    if n >= size { n = size - 1; }
-    abi::mem_write(buf, &name[..n as usize]);
-    abi::mem_set_u8(buf + n, 0);
-    ret(n);
+    let size = arg(1);
+    let buf = arg(2);
+    let file_part = arg(3);
+    if name.is_empty() { ret(0); return; }
+    let full_len = name.len() as u32;
+    if buf == 0 || size <= full_len {
+        if file_part != 0 { abi::mem_set_u32(file_part, 0); }
+        ret(full_len + 1);
+        return;
+    }
+    abi::mem_write(buf, &name);
+    abi::mem_set_u8(buf + full_len, 0);
+    if file_part != 0 {
+        let base_off = name.iter().rposition(|&b| b == b'\\' || b == b'/').map(|i| i + 1).unwrap_or(0);
+        abi::mem_set_u32(file_part, buf.wrapping_add(base_off as u32));
+    }
+    ret(full_len);
 }
 
 pub(crate) fn k_get_current_directory_a() {
-    let buf = arg(0);
-    let size = arg(1);
+    let size = arg(0);
+    let buf = arg(1);
     let d = b"C:\\otomedius";
-    let mut n = d.len() as u32;
-    if buf != 0 && size != 0 {
-        if n >= size { n = size - 1; }
-        abi::mem_write(buf, &d[..n as usize]);
-        abi::mem_set_u8(buf + n, 0);
+    let len = d.len() as u32;
+    if buf == 0 || size <= len {
+        ret(len + 1);
+        return;
     }
-    ret(n);
+    abi::mem_write(buf, d);
+    abi::mem_set_u8(buf + len, 0);
+    ret(len);
 }
 
 pub(crate) fn k_get_locale_info_a() {
     let which = arg(1);
-    let buf = arg(3);
-    let size = arg(4);
-    let value: &[u8] = match which {
+    let buf = arg(2);
+    let size = arg(3);
+    let value: &[u8] = match which & 0xFFFF {
         0x0e => b"1",
-        0x10 | 0x11 | 0x2000_0010 => b"932",
+        0x10 | 0x11 => b"932",
         0x0c => b"41",
         0x1001 => b"\x93\xfa\x96\x7b\x8c\xea",
         _ => b"1",
     };
-    let mut n = value.len() as u32;
-    if buf != 0 && size != 0 {
-        if n >= size { n = size - 1; }
-        abi::mem_write(buf, &value[..n as usize]);
-        abi::mem_set_u8(buf + n, 0);
+    let n = value.len() as u32;
+    if size != 0 {
+        let copy = n.min(size - 1);
+        if buf != 0 {
+            abi::mem_write(buf, &value[..copy as usize]);
+            abi::mem_set_u8(buf + copy, 0);
+        }
     }
     ret(n + 1);
 }
@@ -514,11 +539,19 @@ pub(crate) fn k_get_oemcp() { ret(932); }
 pub(crate) fn k_get_acp() { ret(932); }
 
 pub(crate) fn k_get_cp_info() {
+    let cp = arg(0);
     let p = arg(1);
     if p != 0 {
-        abi::mem_set_u32(p, 2);
+        abi::mem_zero(p, 20);
+        let max_ch = if cp == 932 || cp == 0 { 2 } else { 1 };
+        abi::mem_set_u32(p, max_ch);
         abi::mem_set_u8(p + 4, b'?');
-        abi::mem_set_u16(p + 6, 0);
+        if max_ch == 2 {
+            abi::mem_set_u8(p + 6, 0x81);
+            abi::mem_set_u8(p + 7, 0x9f);
+            abi::mem_set_u8(p + 8, 0xe0);
+            abi::mem_set_u8(p + 9, 0xfc);
+        }
     }
     ret(1);
 }
@@ -665,20 +698,20 @@ pub(crate) fn k_create_file_a() {
         ret(INVALID_HANDLE);
         return;
     };
-    let readonly = access & 0x8000_0000 == 0
-        && access & 0x4000_0000 != 0
-        && disposition == 4;
+    let wants_write = access & 0x4000_0000 != 0;
     let mut opts = OpenOptions::new();
-    if readonly {
-        opts.read(true);
-    } else {
-        match disposition {
-            1 => { opts.create_new(true).read(true).write(true); }
-            2 | 5 => { opts.create(true).truncate(true).read(true).write(true); }
-            3 => { opts.read(true).write(true); }
-            4 => { opts.create(true).read(true).write(true); }
-            _ => { opts.read(true).write(true); }
+    match disposition {
+        1 => { opts.create_new(true).read(true).write(true); }
+        2 | 5 => { opts.create(true).truncate(true).read(true).write(true); }
+        3 => { opts.read(true).write(wants_write); }
+        4 => {
+            if wants_write {
+                opts.create(true).read(true).write(true);
+            } else {
+                opts.read(true);
+            }
         }
+        _ => { opts.read(true).write(wants_write); }
     }
     let mut last_error = None;
     let opened = match opts.open(&host) {
@@ -686,9 +719,11 @@ pub(crate) fn k_create_file_a() {
         Err(e) => {
             let kind = e.kind();
             last_error = Some(e);
-            if kind == std::io::ErrorKind::NotFound
+            if kind == std::io::ErrorKind::NotFound && disposition == 4 && !wants_write {
+                OpenOptions::new().create(true).read(true).write(true).open(&host).ok()
+            } else if kind == std::io::ErrorKind::NotFound
                 && disposition == 3
-                && access & 0x4000_0000 == 0
+                && !wants_write
             {
                 open_shipped_ini(&host)
             } else { None }
@@ -888,7 +923,8 @@ pub(crate) fn k_map_view_of_file() {
             // pread semantics: do not disturb the shared file offset that
             // ReadFile/SetFilePointer on the original handle rely on.
             let mut slice = abi::guest_mut_slice(base, want as usize);
-            let _ = f.read_at(&mut slice, arg(2) as u64);
+            let offset = ((arg(2) as u64) << 32) | (arg(3) as u64);
+            let _ = f.read_at(&mut slice, offset);
         }
     }
     log(&format!("kernel32: MapViewOfFile({} bytes) -> {:08x}", want, base));
@@ -945,16 +981,17 @@ pub(crate) fn k_heap_re_alloc() {
 
 pub(crate) fn k_virtual_alloc() {
     let wanted = arg(0);
-    let mut size = arg(2);
-    let ty = arg(3);
-    size = (size + 4095) & !4095;
+    let mut size = arg(1);
+    let ty = arg(2);
+    size = (size.saturating_add(4095)) & !4095;
     if size == 0 { size = 4096; }
     let mut addr = wanted;
     if addr == 0 {
-        let bump = if ty & 0x2000 != 0 { &PAGE_BUMP_RESERVE } else { &PAGE_BUMP };
-        let mut b = bump.lock().unwrap_or_else(|e| e.into_inner());
+        let mut b = PAGE_BUMP.lock().unwrap_or_else(|e| e.into_inner());
         addr = *b;
         *b = b.wrapping_add(size);
+    } else {
+        addr &= !4095;
     }
     if addr >= 0x6000_0000 || !guest_range(addr, size) { ret(0); return; }
     abi::mem_zero(addr, size as usize);
@@ -969,19 +1006,24 @@ pub(crate) fn k_virtual_query() { ret(0); }
 
 /* ---------------------------------------------------------- interlocked */
 
+static INTERLOCK: Mutex<()> = Mutex::new(());
+
 pub(crate) fn k_interlocked_increment() {
+    let _g = INTERLOCK.lock().unwrap_or_else(|e| e.into_inner());
     let p = arg(0);
     let v = abi::mem_u32(p).wrapping_add(1);
     abi::mem_set_u32(p, v);
     ret(v);
 }
 pub(crate) fn k_interlocked_decrement() {
+    let _g = INTERLOCK.lock().unwrap_or_else(|e| e.into_inner());
     let p = arg(0);
     let v = abi::mem_u32(p).wrapping_sub(1);
     abi::mem_set_u32(p, v);
     ret(v);
 }
 pub(crate) fn k_interlocked_exchange() {
+    let _g = INTERLOCK.lock().unwrap_or_else(|e| e.into_inner());
     let p = arg(0);
     let v = arg(1);
     let old = abi::mem_u32(p);
@@ -1070,69 +1112,182 @@ pub(crate) fn k_delete_critical_section() {
 /* ------------------------------------------------------------- sync objects */
 
 pub(crate) fn k_create_event_a() {
-    let event = Arc::new((Mutex::new(false), Condvar::new()));
-    ret(handle_new(Kind::Event(event)));
+    let manual = arg(1) != 0;
+    let init = arg(2) != 0;
+    let event = Arc::new((Mutex::new(init), Condvar::new()));
+    ret(handle_new(Kind::Event(event, manual)));
 }
 pub(crate) fn k_set_event() {
-    let ok = with_handle(arg(0), |hd| if let Kind::Event(e) = &hd.kind {
+    let _ = with_handle(arg(0), |hd| if let Kind::Event(e, _) = &hd.kind {
         let (flag, cv) = &**e;
         *flag.lock().unwrap_or_else(|x| x.into_inner()) = true;
         cv.notify_all();
-        true
-    } else { false });
-    let _ = ok;
+    });
     ret(1);
 }
 pub(crate) fn k_reset_event() {
-    let _ = with_handle(arg(0), |hd| if let Kind::Event(e) = &hd.kind {
+    let _ = with_handle(arg(0), |hd| if let Kind::Event(e, _) = &hd.kind {
         *e.0.lock().unwrap_or_else(|x| x.into_inner()) = false;
     });
     ret(1);
 }
-pub(crate) fn k_create_semaphore_a() { ret(handle_new(Kind::Sem)); }
+pub(crate) fn k_create_semaphore_a() {
+    let init = arg(1) as i32;
+    let max = (arg(2) as i32).max(1);
+    let sem = Arc::new((Mutex::new(init), Condvar::new()));
+    ret(handle_new(Kind::Sem(sem, max)));
+}
 pub(crate) fn k_release_semaphore() {
+    let h = arg(0);
+    let add = arg(1) as i32;
     let prev = arg(2);
-    if prev != 0 { abi::mem_set_u32(prev, 0); }
-    ret(1);
+    let ok = with_handle(h, |hd| {
+        if let Kind::Sem(sem, max) = &hd.kind {
+            let (cnt, cv) = &**sem;
+            let mut g = cnt.lock().unwrap_or_else(|x| x.into_inner());
+            if prev != 0 { abi::mem_set_u32(prev, *g as u32); }
+            if add > 0 && *g + add <= *max {
+                *g += add;
+                cv.notify_all();
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    }).unwrap_or(false);
+    ret(u32::from(ok));
+}
+
+#[derive(Clone)]
+enum WaitTarget {
+    Thread(Arc<AtomicBool>),
+    Event(Arc<(Mutex<bool>, Condvar)>, bool),
+    Sem(Arc<(Mutex<i32>, Condvar)>),
+}
+
+fn wait_target_of(h: u32) -> Option<WaitTarget> {
+    with_handle(h, |hd| match &hd.kind {
+        Kind::Thread(done) => Some(WaitTarget::Thread(done.clone())),
+        Kind::Event(ev, manual) => Some(WaitTarget::Event(ev.clone(), *manual)),
+        Kind::Sem(sem, _) => Some(WaitTarget::Sem(sem.clone())),
+        _ => None,
+    }).flatten()
+}
+
+fn wait_one(target: &WaitTarget, ms: u32) -> u32 {
+    match target {
+        WaitTarget::Thread(done) => {
+            if done.load(Ordering::Acquire) { return 0; }
+            if ms == 0 { return 258; }
+            if ms == 0xFFFF_FFFF {
+                while !done.load(Ordering::Acquire) { thread::sleep(Duration::from_micros(200)); }
+                return 0;
+            }
+            let deadline = Instant::now() + Duration::from_millis(ms as u64);
+            while !done.load(Ordering::Acquire) {
+                if Instant::now() >= deadline { return 258; }
+                thread::sleep(Duration::from_millis(1));
+            }
+            0
+        }
+        WaitTarget::Event(ev, manual) => {
+            let (flag, cv) = &**ev;
+            let mut g = flag.lock().unwrap_or_else(|x| x.into_inner());
+            if !*g {
+                if ms == 0 { return 258; }
+                if ms == 0xFFFF_FFFF {
+                    while !*g {
+                        g = cv.wait(g).unwrap_or_else(|x| x.into_inner());
+                    }
+                } else {
+                    let deadline = Instant::now() + Duration::from_millis(ms as u64);
+                    while !*g {
+                        let Some(rem) = deadline.checked_duration_since(Instant::now()) else { return 258; };
+                        let (ng, res) = cv.wait_timeout(g, rem).unwrap_or_else(|x| x.into_inner());
+                        g = ng;
+                        if res.timed_out() && !*g { return 258; }
+                    }
+                }
+            }
+            if !*manual { *g = false; }
+            0
+        }
+        WaitTarget::Sem(sem) => {
+            let (cnt, cv) = &**sem;
+            let mut g = cnt.lock().unwrap_or_else(|x| x.into_inner());
+            if *g <= 0 {
+                if ms == 0 { return 258; }
+                if ms == 0xFFFF_FFFF {
+                    while *g <= 0 {
+                        g = cv.wait(g).unwrap_or_else(|x| x.into_inner());
+                    }
+                } else {
+                    let deadline = Instant::now() + Duration::from_millis(ms as u64);
+                    while *g <= 0 {
+                        let Some(rem) = deadline.checked_duration_since(Instant::now()) else { return 258; };
+                        let (ng, res) = cv.wait_timeout(g, rem).unwrap_or_else(|x| x.into_inner());
+                        g = ng;
+                        if res.timed_out() && *g <= 0 { return 258; }
+                    }
+                }
+            }
+            *g -= 1;
+            0
+        }
+    }
 }
 
 pub(crate) fn k_wait_for_single_object() {
     let h = arg(0);
     let ms = arg(1);
-    let kind = with_handle(h, |hd| match &hd.kind {
-        Kind::Thread(done) => Some((true, done.clone())),
-        Kind::Event(_) => Some((false, Arc::new(AtomicBool::new(true)))),
-        _ => None,
-    });
-    let Some((is_thread, done)) = kind.flatten() else { ret(INVALID_HANDLE); return; };
-    if is_thread {
-        if done.load(Ordering::Acquire) { ret(0); return; }
-        if ms == 0 { ret(258); return; }
-        if ms == 0xFFFF_FFFF {
-            while !done.load(Ordering::Acquire) { thread::sleep(Duration::from_micros(200)); }
-            ret(0);
-            return;
-        }
-        for _ in 0..ms {
-            if done.load(Ordering::Acquire) { ret(0); return; }
-            thread::sleep(Duration::from_millis(1));
-        }
-        ret(258);
-        return;
-    }
-    if ms != 0 && ms != 0xFFFF_FFFF { thread::sleep(Duration::from_millis(ms as u64)); }
-    ret(0);
+    let Some(target) = wait_target_of(h) else { ret(INVALID_HANDLE); return; };
+    ret(wait_one(&target, ms));
 }
 
 pub(crate) fn k_wait_for_multiple_objects() {
     let count = arg(0);
     let arr = arg(1);
-    let ms = arg(4);
-    if count == 0 || (arr != 0 && abi::mem_u32(arr) == 0) {
-        if ms != 0xFFFF_FFFF { thread::sleep(Duration::from_millis(ms as u64)); }
+    let wait_all = arg(2) != 0;
+    let ms = arg(3);
+    if count == 0 || arr == 0 {
+        if ms != 0xFFFF_FFFF && ms != 0 { thread::sleep(Duration::from_millis(ms as u64)); }
         ret(258);
-    } else {
+        return;
+    }
+    let mut targets = Vec::with_capacity((count as usize).min(64));
+    for i in 0..count.min(64) {
+        let h = abi::mem_u32(arr.wrapping_add(i * 4));
+        let Some(t) = wait_target_of(h) else { ret(INVALID_HANDLE); return; };
+        targets.push(t);
+    }
+    if wait_all {
+        let deadline = if ms == 0xFFFF_FFFF { None } else { Some(Instant::now() + Duration::from_millis(ms as u64)) };
+        for t in &targets {
+            let rem = match deadline {
+                None => 0xFFFF_FFFF,
+                Some(dl) => dl.saturating_duration_since(Instant::now()).as_millis() as u32,
+            };
+            let rc = wait_one(t, rem);
+            if rc != 0 { ret(rc); return; }
+        }
         ret(0);
+        return;
+    }
+    let deadline = if ms == 0xFFFF_FFFF { None } else { Some(Instant::now() + Duration::from_millis(ms as u64)) };
+    loop {
+        for (i, t) in targets.iter().enumerate() {
+            if wait_one(t, 0) == 0 {
+                ret(i as u32);
+                return;
+            }
+        }
+        if ms == 0 { ret(258); return; }
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl { ret(258); return; }
+        }
+        thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -1169,7 +1324,24 @@ pub(crate) fn k_set_thread_priority() { ret(1); }
 pub(crate) fn k_get_thread_priority() { ret(0); }
 pub(crate) fn k_exit_thread() { abi::thread_exit(); }
 
-pub(crate) fn k_duplicate_handle() { ret(handle_new(Kind::Unknown)); }
+pub(crate) fn k_duplicate_handle() {
+    let src = arg(1);
+    let target = arg(3);
+    let cloned = with_handle(src, |hd| match &hd.kind {
+        Kind::Unknown => Some(Kind::Unknown),
+        Kind::File(f) => f.try_clone().ok().map(Kind::File),
+        Kind::Event(ev, manual) => Some(Kind::Event(ev.clone(), *manual)),
+        Kind::Sem(sem, max) => Some(Kind::Sem(sem.clone(), *max)),
+        Kind::Thread(done) => Some(Kind::Thread(done.clone())),
+        Kind::Mapping { file, size } => Some(Kind::Mapping {
+            file: file.as_ref().and_then(|f| f.try_clone().ok()),
+            size: *size,
+        }),
+    }).flatten().unwrap_or(Kind::Unknown);
+    let dup = handle_new(cloned);
+    if target != 0 { abi::mem_set_u32(target, dup); }
+    ret(u32::from(dup != 0));
+}
 
 /* ------------------------------------------------------------------ TLS */
 

@@ -243,13 +243,17 @@ pub(crate) fn get_status() {
 pub(crate) fn lock() {
     let obj = abi::arg32(0);
     let mut b = abi::dsbuffer(obj);
-    let offset = abi::arg32(1);
-    let bytes = abi::arg32(2);
+    let mut offset = abi::arg32(1);
+    let mut bytes = abi::arg32(2);
     let p1 = abi::arg32(3);
     let n1 = abi::arg32(4);
     let p2 = abi::arg32(5);
     let n2 = abi::arg32(6);
+    let flags = abi::arg32(7);
     let cap = if b.cap != 0 { b.cap } else { 1 };
+    if flags & 1 != 0 { offset = b.position; }
+    if flags & 2 != 0 { offset = 0; bytes = cap; }
+    bytes = bytes.min(cap);
     let offset = offset % cap;
     let first = if offset.wrapping_add(bytes) > cap { cap - offset } else { bytes };
     if p1 != 0 { abi::mem_set_u32(p1, b.data.wrapping_add(offset)); }
@@ -261,7 +265,7 @@ pub(crate) fn lock() {
         abi::mem_set_u32(n2, 0);
     }
     if debug() {
-        abi::log(&format!("dsound: Lock(obj={obj:08x} off={offset} bytes={bytes} cap={})", b.cap));
+        abi::log(&format!("dsound: Lock(obj={obj:08x} off={offset} bytes={bytes} cap={} flags={flags:x})", b.cap));
     }
     abi::ret32(0);
 }
@@ -269,7 +273,7 @@ pub(crate) fn lock() {
 pub(crate) fn play() {
     let obj = abi::arg32(0);
     let mut b = abi::dsbuffer(obj);
-    b.play_flags = abi::arg32(1);
+    b.play_flags = abi::arg32(3);
     b.playing = 1;
     abi::set_dsbuffer(obj, &b);
     mix_start();
@@ -388,7 +392,7 @@ fn mix_buffer(addr: u32, acc: &mut [f32], frames: usize) {
         acc[frame * 2 + 1] += (right * gr) as f32;
         pos += step;
     }
-    b.position = (pos * bpf as f64) as u32;
+    b.position = (pos.floor() as u32).wrapping_mul(bpf);
     b.phase = pos - pos.floor();
     if b.position >= b.cap {
         if b.play_flags & 1 != 0 { b.position %= b.cap; }
@@ -411,25 +415,35 @@ fn mix_block(out: &mut [i16], frames: usize) {
 }
 
 fn mix_thread() {
-    let have_audio = abi::audio_open(MIX_RATE, 2) == 0;
-    if have_audio { abi::log(&format!("dsound: mixer -> SDL {MIX_RATE} Hz stereo")); }
+    let mut have_audio = abi::audio_open(MIX_RATE, 2) == 0;
+    if have_audio { abi::log(&format!("dsound: mixer -> PulseAudio {MIX_RATE} Hz stereo")); }
     else { abi::log("dsound: no audio device; mixing silently"); }
     let dump = std::env::var_os("OTOMEDIUS_AUDIO_DUMP")
         .and_then(|p| std::fs::File::create(p).ok());
     if dump.is_some() { abi::log("dsound: dumping mixed audio"); }
     let mut dump = dump;
+    let mut was_movie = false;
     while !MIX_STOP.load(Ordering::Relaxed) {
+        if movie::movie_active() != 0 {
+            was_movie = true;
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            continue;
+        }
+        if was_movie {
+            was_movie = false;
+            if abi::audio_open(MIX_RATE, 2) == 0 {
+                have_audio = true;
+            }
+        }
         let mut block = [0i16; MIX_FRAMES * 2];
         mix_block(&mut block, MIX_FRAMES);
-        if movie::movie_active() == 0 {
-            use std::io::Write;
-            if let Some(file) = dump.as_mut() {
-                let bytes: Vec<u8> = block.iter().flat_map(|v| v.to_le_bytes()).collect();
-                let _ = file.write_all(&bytes);
-            }
+        use std::io::Write;
+        if let Some(file) = dump.as_mut() {
             let bytes: Vec<u8> = block.iter().flat_map(|v| v.to_le_bytes()).collect();
-            abi::audio_write(&bytes);
+            let _ = file.write_all(&bytes);
         }
+        let bytes: Vec<u8> = block.iter().flat_map(|v| v.to_le_bytes()).collect();
+        abi::audio_write(&bytes);
         std::thread::sleep(std::time::Duration::from_micros(
             if have_audio { 2000 } else { 10000 }
         ));

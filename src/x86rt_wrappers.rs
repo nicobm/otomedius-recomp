@@ -407,16 +407,24 @@ pub extern "C" fn x86_sse_setop(c: *mut Cpu, r: i32, size: i32, a: u64, b: u64, 
     x86rt::sse_setop(unsafe { cpu_mut(c) }, r, size, a, b, op)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_sse_intop(c: *mut Cpu, r: i32, v: u64, op: i32) {
-    x86rt::sse_intop(unsafe { cpu_mut(c) }, r, v, op)
+pub extern "C" fn x86_sse_pd_op(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, op: i32) {
+    x86rt::sse_pd_op(unsafe { cpu_mut(c) }, r, v_lo, v_hi, op)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_sse_intop(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, op: i32) {
+    x86rt::sse_intop(unsafe { cpu_mut(c) }, r, v_lo, v_hi, op)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_sse_comis(c: *mut Cpu, a: u64, b: u64) {
     x86rt::sse_comis(unsafe { cpu_mut(c) }, a, b)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_sse_unpck(c: *mut Cpu, r: i32, v: u64, high: i32, dwords: i32) {
-    x86rt::sse_unpck(unsafe { cpu_mut(c) }, r, v, high, dwords)
+pub extern "C" fn x86_sse_comiss(c: *mut Cpu, a: u64, b: u64) {
+    x86rt::sse_comiss(unsafe { cpu_mut(c) }, a, b)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_sse_unpck(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, high: i32, qwords: i32) {
+    x86rt::sse_unpck(unsafe { cpu_mut(c) }, r, v_lo, v_hi, high, qwords)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_shufpd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64, imm: i32) {
@@ -475,31 +483,35 @@ pub extern "C" fn x86_pinsrw(c: *mut Cpu, r: i32, idx: i32, v: u64) {
     x86rt::pinsrw(unsafe { cpu_mut(c) }, r, idx, v)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_pmaxsw(c: *mut Cpu, r: i32, v: u64) {
-    x86rt::pmaxsw(unsafe { cpu_mut(c) }, r, v)
+pub extern "C" fn x86_pmaxsw(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64) {
+    x86rt::pmaxsw(unsafe { cpu_mut(c) }, r, v_lo, v_hi)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_pminsw(c: *mut Cpu, r: i32, v: u64) {
-    x86rt::pminsw(unsafe { cpu_mut(c) }, r, v)
+pub extern "C" fn x86_pminsw(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64) {
+    x86rt::pminsw(unsafe { cpu_mut(c) }, r, v_lo, v_hi)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_pmulhw(c: *mut Cpu, r: i32, v: u64) {
-    x86rt::pmulhw(unsafe { cpu_mut(c) }, r, v)
+pub extern "C" fn x86_pmulhw(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64) {
+    x86rt::pmulhw(unsafe { cpu_mut(c) }, r, v_lo, v_hi)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_pmaddwd(c: *mut Cpu, r: i32, v: u64) {
-    x86rt::pmaddwd(unsafe { cpu_mut(c) }, r, v)
+pub extern "C" fn x86_pmaddwd(c: *mut Cpu, r: i32, v_lo: u64, v_hi: u64) {
+    x86rt::pmaddwd(unsafe { cpu_mut(c) }, r, v_lo, v_hi)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_i2d(v: u32) -> f64 {
+pub extern "C" fn x86_i2d(v: u32) -> u64 {
     x86rt::i2d(v)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn x86_i2f(v: u32) -> u32 {
+    x86rt::i2f(v)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn x86_d2i(bits: u64) -> u32 {
     x86rt::d2i(bits)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn x86_sqrt(bits: u64) -> f64 {
+pub extern "C" fn x86_sqrt(bits: u64) -> u64 {
     x86rt::sqrt(bits)
 }
 

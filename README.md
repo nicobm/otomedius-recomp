@@ -1,6 +1,6 @@
 # otomedius-recomp
 
-Play the 2008 Konami arcade shooter **Otomedius** natively on Linux — no emulator, no Wine, and no JIT. The original Windows executable (`otomedius.exe`) is statically recompiled into a native Rust crate (4,884 functions) and linked with a pure-Rust Linux runtime (Win32, D3D9, D3DX9, SDL3, audio, and x86 dispatcher) — **100% pure Rust** across runtime, recompiler (`iced-x86`), and tooling.
+Play the 2008 Konami arcade shooter **Otomedius** natively on Linux — no emulator, no Wine, and no JIT. The original Windows executable (`otomedius.exe`) is statically recompiled into a native Rust crate (4,884 functions) and linked with a 100% pure-Rust Linux/Wayland runtime (Win32, D3D9, D3DX9, `winit`, `wgpu`, `oxisound-pulse`, `fontdue`/`ttf-parser`, and x86 dispatcher) — **100% pure Rust** across runtime, recompiler (`iced-x86`), and tooling.
 
 > **Important:** This repository contains **no game data or copyrighted assets**. You must supply your own legally obtained copy of *Otomedius* (`otomedius.exe` and game data).
 
@@ -41,7 +41,7 @@ flatpak run io.github.nicobm.OtomediusRecomp
  otomedius.exe ──recompiler (iced-x86)──▶ generated Rust crate (4,884 functions)
        │                                           │
        └── src/ (Rust runtime: Win32, D3D9, D3DX9,
-           renderer, SDL3, audio, x86 dispatcher) ──▶ out/dev/otomedius-recomp
+           renderer, winit/wgpu/oxisound, x86 dispatcher) ──▶ out/dev/otomedius-recomp
 ```
 
 - **Static recompilation:** Every instruction of the game is decoded once at build time and emitted as native Rust. At runtime there is **no instruction decoder and no interpreter loop**.
@@ -54,7 +54,7 @@ flatpak run io.github.nicobm.OtomediusRecomp
 ## 2. Technologies Used
 
 - **Language:** 100% pure Rust (Edition 2021) across runtime (`otomedius-rust`), static recompiler (`iced-x86`), and developer tools (`otomedius-tools`).
-- **Graphics, Audio & Input:** SDL3 (3.4.20) with Vulkan/OpenGL rendering, FreeType2, and `libm`.
+- **Graphics, Audio & Input:** Pure-Rust Wayland stack (`winit` 0.30, `wgpu` 25, `oxisound-pulse`, `fontdue`/`ttf-parser`, `png`, `/dev/input/js*`). Zero C dependencies beyond libc/`libm`.
 - **Packaging:** Flatpak (`org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, `org.freedesktop.Sdk.Extension.rust-stable`, and `org.freedesktop.Platform.codecs-extra//26.08-extra` for WMV3 intro video).
 
 ---
@@ -83,7 +83,7 @@ otomedius-recomp/
 │       ├── pe.rs, xdis.rs, x86_ir.rs, rust_emit.rs
 │       ├── find_game.rs, memguard.rs
 │       └── bin/{recomp,test_build,verify_binary}.rs
-└── src/                               # Pure-Rust runtime (Win32, D3D9, D3DX9, SDL3, x86rt, x87)
+└── src/                               # Pure-Rust runtime (Win32, D3D9, D3DX9, Wayland/winit/wgpu, x86rt, x87)
 ```
 
 ---
@@ -97,8 +97,8 @@ You must provide your own copy of **Otomedius** (`otomedius.exe` and its `Data/`
 ## 5. System Dependencies
 
 - **Flatpak build:** `flatpak`, `flatpak-builder`, `org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, `org.freedesktop.Sdk.Extension.rust-stable//26.08`, and `org.freedesktop.Platform.codecs-extra//26.08-extra`.
-- **Native Cargo build:** Rust/Cargo, `cc`, `pkg-config`, `SDL3-devel` (`sdl3`), and `freetype-devel` (`freetype2`).
-- **Runtime:** Wayland (`--socket=wayland`, `SDL_VIDEODRIVER=wayland`), PulseAudio/PipeWire (`--socket=pulseaudio`), GPU (`--device=dri`), input (`--device=input`). No network or home/host filesystem access.
+- **Native Cargo build:** Rust/Cargo and `cc` (zero `pkg-config` or C library development headers required).
+- **Runtime:** Wayland (`--socket=wayland`), PulseAudio/PipeWire (`--socket=pulseaudio`), GPU (`--device=dri`), input (`--device=input`). No network or home/host filesystem access.
 
 ---
 
@@ -153,4 +153,4 @@ Drop `OTOMEDIUS_NORENDER=1` for the full rendered gate (4,700 presents). Unatten
 ## 10. Credits and Acknowledgments
 
 - **Konami Digital Entertainment** for *Otomedius* (2008).
-- **SDL3**, **iced-x86**, and the **Freedesktop SDK** contributors.
+- **winit**, **wgpu**, **oxisound**, **fontdue**, **ttf-parser**, **iced-x86**, and the **Freedesktop SDK** contributors.

@@ -250,7 +250,8 @@ pub(crate) fn k_matrix_transpose() {
 }
 
 pub(crate) fn k_matrix_inverse() {
-    let (d, s) = (arg(0), arg(1));
+    let (d, det_p, s) = (arg(0), arg(1), arg(2));
+    if d == 0 || s == 0 { ret(0); return; }
     let f = read_f32(s, 16);
     let m = [f[0] as f64, f[1] as f64, f[2] as f64, f[3] as f64,
              f[4] as f64, f[5] as f64, f[6] as f64, f[7] as f64,
@@ -290,8 +291,14 @@ pub(crate) fn k_matrix_inverse() {
     inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10]
             + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
     let det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+    if det.abs() < 1e-12 {
+        if det_p != 0 { sf(det_p, 0.0); }
+        ret(0);
+        return;
+    }
+    if det_p != 0 { sf(det_p, det as f32); }
     for (i, v) in inv.iter().enumerate() {
-        sf(d + i as u32 * 4, if det != 0.0 { (v / det) as f32 } else { 0.0 });
+        sf(d + i as u32 * 4, (v / det) as f32);
     }
     ret(d);
 }
@@ -323,9 +330,9 @@ fn transform_vec3(o: u32, v: u32, m: u32, vector4: bool, coord: bool) {
     let f = read_f32(v, 3);
     let a = read_f32(m, 16);
     let x = f[0]; let y = f[1]; let z = f[2];
-    let px = x*a[0] + y*a[4] + z*a[8] + a[12];
-    let py = x*a[1] + y*a[5] + z*a[9] + a[13];
-    let pz = x*a[2] + y*a[6] + z*a[10] + a[14];
+    let px = x*a[0] + y*a[4] + z*a[8] + if vector4 { a[12] } else { 0.0 };
+    let py = x*a[1] + y*a[5] + z*a[9] + if vector4 { a[13] } else { 0.0 };
+    let pz = x*a[2] + y*a[6] + z*a[10] + if vector4 { a[14] } else { 0.0 };
     let pw = x*a[3] + y*a[7] + z*a[11] + a[15];
     if vector4 {
         if coord {
@@ -426,11 +433,9 @@ pub(crate) fn k_plane_transform() {
     let (o, p, m) = (arg(0), arg(1), arg(2));
     let f = read_f32(p, 4);
     let a = read_f32(m, 16);
-    // D3DXPlaneTransform computes out[j] = sum_i p[i] * M[j][i]: read each
-    // matrix row contiguously, not a column as `a[j]`, `a[4+j]`, ... would.
+    // D3DXPlaneTransform computes out = p * M (where M is the inverse transpose).
     for j in 0..4 {
-        let row = j * 4;
-        sf(o + j as u32 * 4, f[0]*a[row] + f[1]*a[row+1] + f[2]*a[row+2] + f[3]*a[row+3]);
+        sf(o + j as u32 * 4, f[0]*a[j] + f[1]*a[4 + j] + f[2]*a[8 + j] + f[3]*a[12 + j]);
     }
     ret(o);
 }
@@ -446,8 +451,24 @@ pub(crate) fn k_quaternion_rotation_matrix() {
         x = (a[6] - a[9]) / s;
         y = (a[8] - a[2]) / s;
         z = (a[1] - a[4]) / s;
+    } else if a[0] > a[5] && a[0] > a[10] {
+        let s = (1.0 + a[0] - a[5] - a[10]).max(1e-12).sqrt() * 2.0;
+        w = (a[6] - a[9]) / s;
+        x = 0.25 * s;
+        y = (a[1] + a[4]) / s;
+        z = (a[8] + a[2]) / s;
+    } else if a[5] > a[10] {
+        let s = (1.0 + a[5] - a[0] - a[10]).max(1e-12).sqrt() * 2.0;
+        w = (a[8] - a[2]) / s;
+        x = (a[1] + a[4]) / s;
+        y = 0.25 * s;
+        z = (a[6] + a[9]) / s;
     } else {
-        w = 1.0; x = 0.0; y = 0.0; z = 0.0;
+        let s = (1.0 + a[10] - a[0] - a[5]).max(1e-12).sqrt() * 2.0;
+        w = (a[1] - a[4]) / s;
+        x = (a[8] + a[2]) / s;
+        y = (a[6] + a[9]) / s;
+        z = 0.25 * s;
     }
     sf(q, x); sf(q + 4, y); sf(q + 8, z); sf(q + 12, w);
     ret(q);
@@ -1225,12 +1246,11 @@ pub(crate) fn k_hle_mesh_draw() {
         fw
     };
     if let Some(h) = host {
-        if mesh >= 0 { abi::render_draw_model_ptr(h.as_ptr(), mesh); }
-        else { abi::render_draw_ship_ptr(h.as_ptr()); }
+        if mesh >= 0 { crate::render::draw_model_mat(&h, mesh); }
+        else { crate::render::draw_ship_mat(&h); }
     } else if w != 0 {
-        let p = abi::guest_ptr(w) as *const f32;
-        if mesh >= 0 { abi::render_draw_model_ptr(p, mesh); }
-        else { abi::render_draw_ship_ptr(p); }
+        if mesh >= 0 { crate::render::draw_model(w, mesh); }
+        else { crate::render::draw_ship(w); }
     }
     ret(0);
 }

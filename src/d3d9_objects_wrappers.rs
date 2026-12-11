@@ -12,6 +12,7 @@ fwd!(tex_level_count => crate::d3d9_objects::tex_level_count);
 fwd!(tex_level_desc => crate::d3d9_objects::tex_level_desc);
 fwd!(tex_surface_level => crate::d3d9_objects::tex_surface_level);
 fwd!(tex_lock_rect => crate::d3d9_objects::tex_lock_rect);
+fwd!(tex_unlock_rect => crate::d3d9_objects::tex_unlock_rect);
 fwd!(buf_lock => crate::d3d9_objects::buf_lock);
 fwd!(buf_desc => crate::d3d9_objects::buf_desc);
 fwd!(surf_desc => crate::d3d9_objects::surf_desc);

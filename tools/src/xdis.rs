@@ -210,6 +210,34 @@ pub fn decode_one(image: &[u8], addr: u32) -> Option<Insn> {
                     scale: insn.memory_index_scale(),
                 }
             }
+            OpKind::MemorySegSI => Operand::Mem {
+                disp: 0,
+                size: insn.memory_size().size().max(1),
+                base: Some("si".to_string()),
+                index: None,
+                scale: 1,
+            },
+            OpKind::MemorySegESI => Operand::Mem {
+                disp: 0,
+                size: insn.memory_size().size().max(1),
+                base: Some("esi".to_string()),
+                index: None,
+                scale: 1,
+            },
+            OpKind::MemoryESDI => Operand::Mem {
+                disp: 0,
+                size: insn.memory_size().size().max(1),
+                base: Some("di".to_string()),
+                index: None,
+                scale: 1,
+            },
+            OpKind::MemoryESEDI => Operand::Mem {
+                disp: 0,
+                size: insn.memory_size().size().max(1),
+                base: Some("edi".to_string()),
+                index: None,
+                scale: 1,
+            },
             _ => Operand::Imm { val: 0, size: 4 },
         };
         ops.push(op);
@@ -586,7 +614,7 @@ impl Program {
         }
 
         self.extra_leaders = leaders;
-        let mut covered = vec![0u8; self.base as usize + self.image.len()];
+        let mut covered = vec![0u8; self.image.len()];
         for (&a, i) in &self.insns {
             let s = a as usize;
             let e = (s + i.size as usize).min(covered.len());

@@ -96,15 +96,24 @@ fn video_reader(state: Arc<Mutex<State>>, mut stdout: std::process::ChildStdout)
         match stdout.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
-                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-                if !s.run {
-                    break;
+                let mut off = 0usize;
+                while off < n {
+                    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if !s.run {
+                        return;
+                    }
+                    let remaining = size - got.min(size);
+                    let take = (n - off).min(remaining);
+                    s.slots[slot][got..got + take].copy_from_slice(&chunk[off..off + take]);
+                    got += take;
+                    off += take;
+                    if got >= size {
+                        s.latest = slot as i32;
+                        s.serial = s.serial.wrapping_add(1);
+                        slot = (slot + 1) % SLOTS;
+                        got = 0;
+                    }
                 }
-                let dst = &mut s.slots[slot];
-                let remaining = size - got.min(size);
-                let take = n.min(remaining);
-                dst[got..got + take].copy_from_slice(&chunk[..take]);
-                got += take;
             }
             Err(_) => break,
         }

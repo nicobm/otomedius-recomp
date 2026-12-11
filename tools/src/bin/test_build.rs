@@ -52,32 +52,17 @@ fn check_toolchain() {
     } else {
         "MISSING".into()
     };
-    let sdl_ver = if have("pkg-config") {
-        query("pkg-config", &["--modversion", "sdl3"]).unwrap_or_else(|| "MISSING".into())
-    } else {
-        "MISSING".into()
-    };
-    let ft_ver = if have("pkg-config") {
-        query("pkg-config", &["--modversion", "freetype2"]).unwrap_or_else(|| "MISSING".into())
-    } else {
-        "MISSING".into()
-    };
     let cargo_ver = cargo_command()
         .and_then(|(c, _)| query(c.to_str().unwrap(), &["--version"]))
         .unwrap_or_else(|| "MISSING".into());
 
     println!("Host test toolchain:");
     println!("  {:<10} {cc_ver}", "linker");
-    println!("  {:<10} {sdl_ver}", "SDL3");
-    println!("  {:<10} {ft_ver}", "FreeType");
     println!("  {:<10} {cargo_ver}", "cargo");
+    println!("  {:<10} pure Rust (winit + wgpu + oxisound-pulse + fontdue)", "backend");
 
-    if cc_ver == "MISSING"
-        || sdl_ver == "MISSING"
-        || ft_ver == "MISSING"
-        || cargo_ver == "MISSING"
-    {
-        die("missing required toolchain dependency (cc, pkg-config, sdl3, freetype2, or cargo)");
+    if cc_ver == "MISSING" || cargo_ver == "MISSING" {
+        die("missing required toolchain dependency (cc or cargo)");
     }
 }
 
@@ -242,13 +227,11 @@ fn main() -> ExitCode {
         .filter(|p| p.is_file())
         .unwrap_or_else(|| root.join("target/debug/recomp"));
 
-    if !recomp_bin.is_file() {
-        run_ok(
-            Command::new(&cargo)
-                .args(["build", "-p", "otomedius-tools", "--bin", "recomp"])
-                .current_dir(&root),
-        );
-    }
+    run_ok(
+        Command::new(&cargo)
+            .args(["build", "-p", "otomedius-tools", "--bin", "recomp"])
+            .current_dir(&root),
+    );
 
     println!("Generating Rust game code -> {} ...", gen.display());
     run_ok(
@@ -279,13 +262,10 @@ fn main() -> ExitCode {
         Command::new(&cargo)
             .args(["build", "--release", "-p", "otomedius-rust"])
             .env("CARGO_TARGET_DIR", &rust_target)
+            .env("CARGO_BUILD_JOBS", "2")
             .current_dir(&root),
     );
     let rust_lib = rust_target.join("release/libotomedius_rust.a");
-
-    let libs_raw = query("pkg-config", &["--libs", "sdl3", "freetype2"])
-        .unwrap_or_else(|| die("pkg-config --libs sdl3 freetype2 failed"));
-    let libs: Vec<&str> = libs_raw.split_whitespace().collect();
 
     fs::create_dir_all(binary.parent().unwrap()).unwrap();
     println!("Linking {} ...", binary.display());
@@ -297,8 +277,7 @@ fn main() -> ExitCode {
         .arg(&gen_lib)
         .arg(&rust_lib)
         .arg("-Wl,--end-group")
-        .args(["-lm", "-lpthread", "-ldl"])
-        .args(&libs);
+        .args(["-lm", "-lpthread", "-ldl"]);
     run_ok(&mut link_cmd);
 
     println!("\nRun it directly:");

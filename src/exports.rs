@@ -222,7 +222,8 @@ pub extern "C" fn oto_missing_import() { imports::missing_import() }
 #[unsafe(no_mangle)]
 pub extern "C" fn bind_imports(base: u32) -> i32 { imports::bind_imports(base) }
 
-// --- AVS import table ----------------------------------------------------#[unsafe(no_mangle)]
+// --- AVS import table ----------------------------------------------------
+#[unsafe(no_mangle)]
 pub extern "C" fn avs_bms_ea3_status_wait() { avs::bms_ea3_status_wait() }
 #[unsafe(no_mangle)]
 pub extern "C" fn avs_bms_eventlog_init() { avs::bms_eventlog_init() }
@@ -476,7 +477,8 @@ pub extern "C" fn movie_frame(dst: u32, dst_w: i32, dst_h: i32) -> i32 {
     movie::movie_frame(dst, dst_w, dst_h)
 }
 
-// --- win32_misc ---------------------------------------------------------#[unsafe(no_mangle)]
+// --- win32_misc ---------------------------------------------------------
+#[unsafe(no_mangle)]
 pub extern "C" fn g_CreateFontA() { win32_misc::g_create_font_a() }
 #[unsafe(no_mangle)]
 pub extern "C" fn g_DeleteObject() { win32_misc::g_delete_object() }
@@ -824,37 +826,37 @@ pub extern "C" fn com_method_name(thunk: u32) -> *const std::ffi::c_char {
     })
 }
 
-/* ------------------------------------------------------------ platform/SDL */
+/* ------------------------------------------------------------ platform (winit/wgpu/oxisound) */
 #[unsafe(no_mangle)]
-pub extern "C" fn platform_init() -> i32 { crate::platform_sdl::init() }
+pub extern "C" fn platform_init() -> i32 { crate::platform::init() }
 #[unsafe(no_mangle)]
-pub extern "C" fn platform_shutdown() { crate::platform_sdl::shutdown() }
+pub extern "C" fn platform_shutdown() { crate::platform::shutdown() }
 #[unsafe(no_mangle)]
-pub extern "C" fn platform_set_size(w: i32, h: i32) { crate::platform_sdl::set_size(w, h) }
+pub extern "C" fn platform_set_size(w: i32, h: i32) { crate::platform::set_size(w, h) }
 #[unsafe(no_mangle)]
-pub extern "C" fn platform_clear(flags: u32, color: u32) { crate::platform_sdl::clear(flags, color) }
+pub extern "C" fn platform_clear(flags: u32, color: u32) { crate::platform::clear(flags, color) }
 #[unsafe(no_mangle)]
-pub extern "C" fn platform_present() { crate::platform_sdl::present() }
+pub extern "C" fn platform_present() { crate::platform::present() }
 #[unsafe(no_mangle)]
-pub extern "C" fn platform_wait() { crate::platform_sdl::wait() }
+pub extern "C" fn platform_wait() { crate::platform::wait() }
 #[unsafe(no_mangle)]
-pub extern "C" fn platform_audio_open(rate: i32, channels: i32) -> i32 { crate::platform_sdl::audio_open(rate, channels) }
+pub extern "C" fn platform_audio_open(rate: i32, channels: i32) -> i32 { crate::platform::audio_open(rate, channels) }
 #[unsafe(no_mangle)]
 pub extern "C" fn platform_audio_write(data: *const u8, len: i32) {
     if data.is_null() || len <= 0 { return; }
-    crate::platform_sdl::audio_write(abi::host_slice(data, len as usize));
+    crate::platform::audio_write(abi::host_slice(data, len as usize));
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn platform_audio_close() { crate::platform_sdl::audio_close() }
+pub extern "C" fn platform_audio_close() { crate::platform::audio_close() }
 #[unsafe(no_mangle)]
 pub extern "C" fn platform_read_pad(out: *mut abi::PadState) {
     if out.is_null() { return; }
-    crate::platform_sdl::read_pad(unsafe { &mut *out });
+    crate::platform::read_pad(unsafe { &mut *out });
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn platform_read_touch(out: *mut abi::TouchState) {
     if out.is_null() { return; }
-    crate::platform_sdl::read_touch(unsafe { &mut *out });
+    crate::platform::read_touch(unsafe { &mut *out });
 }
 
 #[unsafe(no_mangle)]

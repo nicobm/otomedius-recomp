@@ -19,3 +19,13 @@ codegen-units = 16
 panic = "abort"
 
 [features]
+
+[dependencies]
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita", "rwh_06"] }
+wgpu = { version = "25", default-features = false, features = ["vulkan", "gles", "wgsl"] }
+pollster = "0.4"
+oxisound-pulse = "0.2"
+oxisound-core = "0.2"
+ttf-parser = "0.25"
+fontdue = "0.9"
+png = "0.18"

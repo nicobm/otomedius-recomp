@@ -528,7 +528,11 @@ impl<'a> Emitter<'a> {
             } else {
                 "1u".into()
             };
-            let expr = format!("x86_{m}(cpu, {}, {cnt}, {size})", self.read(insn, &ops[0], Some(size)));
+            let shift_fn = if m == "sal" { "shl" } else { m };
+            let expr = format!(
+                "x86_{shift_fn}(cpu, {}, {cnt}, {size})",
+                self.read(insn, &ops[0], Some(size))
+            );
             out.push(self.write(insn, &ops[0], &expr, Some(size)));
             return out;
         }
@@ -779,14 +783,14 @@ impl<'a> Emitter<'a> {
                 return out;
             }
             "cbw" => {
-                out.push("cpu->eax = (cpu->eax & 0xFFFF0000u) | (uint32_t)((cpu->eax & 0x8000u) ? 0xFFFFu : 0u);".into());
+                out.push("cpu->eax = (cpu->eax & 0xFFFF0000u) | ((uint32_t)(uint16_t)(int16_t)(int8_t)(cpu->eax & 0xFFu));".into());
                 return out;
             }
             "cwd" => {
                 out.push("cpu->edx = (cpu->edx & 0xFFFF0000u) | (uint32_t)((cpu->eax & 0x8000u) ? 0xFFFFu : 0u);".into());
                 return out;
             }
-            "nop" | "wait" | "fwait" | "fnclex" | "cli" | "sti" => return out,
+            "nop" | "wait" | "fwait" | "fnclex" | "fclex" | "cli" | "sti" => return out,
             "cld" => {
                 out.push("cpu->df = 0;".into());
                 return out;
@@ -946,14 +950,15 @@ impl<'a> Emitter<'a> {
                 let i = ops.first().and_then(st_index).unwrap_or(0);
                 Some(vec![format!("x86_fld_st(cpu, {i});")])
             }
-            "fldz" | "fld1" | "fldpi" | "fldlg2" | "fldln2" | "fldl2e" => {
+            "fldz" | "fld1" | "fldpi" | "fldlg2" | "fldln2" | "fldl2e" | "fldl2t" => {
                 let id = match m {
                     "fldz" => 0,
                     "fld1" => 1,
                     "fldpi" => 2,
                     "fldlg2" => 3,
                     "fldln2" => 4,
-                    _ => 5,
+                    "fldl2e" => 5,
+                    _ => 6,
                 };
                 Some(vec![format!("x86_fld_const(cpu, {id});")])
             }
@@ -976,7 +981,14 @@ impl<'a> Emitter<'a> {
                 let i = ops.first().and_then(st_index).unwrap_or(0);
                 Some(vec![format!("x86_fst_st(cpu, {i}, {pop});")])
             }
-            "fistp" | "fistpl" | "fistpll" | "fisttp" | "fisttpl" => memop.map(|mo| {
+            "fisttp" | "fisttpl" => memop.map(|mo| {
+                vec![format!(
+                    "x86_fistt_mem(cpu, {}, {});",
+                    self.ea(mo),
+                    mo.size() * 8
+                )]
+            }),
+            "fistp" | "fistpl" | "fistpll" => memop.map(|mo| {
                 vec![format!(
                     "x86_fist_mem(cpu, {}, {}, 1);",
                     self.ea(mo),
@@ -1002,6 +1014,14 @@ impl<'a> Emitter<'a> {
             | "fdiv" | "fdivp" | "fdivr" | "fdivrp" | "fiadd" | "fisub" | "fisubr"
             | "fimul" | "fidiv" | "fidivr" => Some(vec![self.fpu_arith(m, insn)]),
             "ftst" => Some(vec!["x86_fpu_cmp(cpu, -1, 0);".into()]),
+            "ficom" | "ficomp" => memop.map(|mo| {
+                vec![format!(
+                    "x86_fpu_icmp_mem(cpu, {}, {}, {});",
+                    self.ea(mo),
+                    mo.size() * 8,
+                    i32::from(m == "ficomp")
+                )]
+            }),
             "fcom" | "fcomp" | "fcompp" | "fucom" | "fucomp" | "fucompp" => {
                 if let Some(mo) = memop {
                     let pop = i32::from(m == "fcomp");
@@ -1019,19 +1039,17 @@ impl<'a> Emitter<'a> {
                 if ops.is_empty() {
                     Some(vec![format!("x86_fpu_cmp(cpu, 1, {pop});")])
                 } else {
-                    let i = st_index(&ops[0]).unwrap_or(0);
+                    let i = if ops.len() >= 2 && st_index(&ops[0]) == Some(0) {
+                        st_index(&ops[1]).unwrap_or(1)
+                    } else {
+                        st_index(&ops[0]).unwrap_or(0)
+                    };
                     Some(vec![format!("x86_fpu_cmp(cpu, {i}, {pop});")])
                 }
             }
             "fchs" | "fabs" | "fsqrt" | "fsin" | "fcos" | "fptan" | "fpatan" | "fyl2x"
             | "f2xm1" | "frndint" | "fscale" | "fprem" | "fprem1" | "fxam" | "fxtract" => {
-                let fn_name = if m == "fprem1" { "x86_fprem" } else { m };
-                let full = if fn_name.starts_with("x86_") {
-                    fn_name.to_string()
-                } else {
-                    format!("x86_{fn_name}")
-                };
-                Some(vec![format!("{full}(cpu);")])
+                Some(vec![format!("x86_{m}(cpu);")])
             }
             "fnstsw" | "fstsw" => {
                 if let Some(mo) = memop {
@@ -1075,7 +1093,16 @@ impl<'a> Emitter<'a> {
             "fmul" | "fimul" => 2,
             _ => 3,
         };
+        let is_int = m.starts_with("fi");
         if let Some(mo @ Operand::Mem { .. }) = ops.first() {
+            if is_int {
+                return format!(
+                    "x86_fpu_iarith_mem(cpu, {opid}, {}, {}, {});",
+                    self.ea(mo),
+                    mo.size() * 8,
+                    i32::from(rev)
+                );
+            }
             return format!(
                 "x86_fpu_arith_mem(cpu, {opid}, {}, {}, {}, {});",
                 self.ea(mo),
@@ -1174,16 +1201,14 @@ impl<'a> Emitter<'a> {
             }
             if matches!(dst, Operand::Mem { .. }) {
                 return Some(vec![format!(
-                    "M{}({}) = ({})({});",
-                    size * 8,
-                    self.ea(dst),
-                    ctype(size),
-                    self.sse_read(insn, src, size)
+                    "x86_sse_store_xmm(cpu, {}, {}, {size});",
+                    Self::xmm_idx(src)?,
+                    self.ea(dst)
                 )]);
             }
             if matches!(src, Operand::Mem { .. }) {
                 return Some(vec![format!(
-                    "x86_sse_store_xmm(cpu, {}, {}, {size});",
+                    "x86_sse_load_xmm(cpu, {}, {}, {size});",
                     Self::xmm_idx(dst)?,
                     self.ea(src)
                 )]);
@@ -1196,8 +1221,12 @@ impl<'a> Emitter<'a> {
         }
 
         if let Some(opid) = sse_fp_op(m) {
-            let size = if m.ends_with("ss") { 1 } else { 2 };
             let d = Self::xmm_idx(&ops[0])?;
+            if m.ends_with("pd") {
+                let (lo, hi) = self.sse_read_full(insn, &ops[1]);
+                return Some(vec![format!("x86_sse_pd_op(cpu, {d}, {lo}, {hi}, {opid});")]);
+            }
+            let size = if m.ends_with("ss") { 1 } else { 2 };
             let dv = format!("x86_xmm_get(cpu, {d}, {size})");
             let sv = self.sse_read(insn, &ops[1], size);
             return Some(vec![format!(
@@ -1207,6 +1236,12 @@ impl<'a> Emitter<'a> {
 
         if matches!(m, "comisd" | "ucomisd" | "comiss" | "ucomiss") {
             let d = Self::xmm_idx(&ops[0])?;
+            if m.ends_with("ss") {
+                return Some(vec![format!(
+                    "x86_sse_comiss(cpu, x86_xmm_get(cpu, {d}, 1), {});",
+                    self.sse_read(insn, &ops[1], 1)
+                )]);
+            }
             return Some(vec![format!(
                 "x86_sse_comis(cpu, x86_xmm_get(cpu, {d}, 2), {});",
                 self.sse_read(insn, &ops[1], 2)
@@ -1227,9 +1262,9 @@ impl<'a> Emitter<'a> {
                 "pcmpeqb" => 5,
                 _ => 6,
             };
+            let (lo, hi) = self.sse_read_full(insn, &ops[1]);
             return Some(vec![format!(
-                "x86_sse_intop(cpu, {d}, {}, {id});",
-                self.sse_read(insn, &ops[1], 4)
+                "x86_sse_intop(cpu, {d}, {lo}, {hi}, {id});"
             )]);
         }
 
@@ -1257,8 +1292,11 @@ impl<'a> Emitter<'a> {
 
         if m == "pmovmskb" {
             let s = Self::xmm_idx(&ops[1])?;
-            return Some(vec![format!(
-                "cpu->eax = (cpu->eax & 0xFFFF0000u) | x86_pmovmskb(cpu, {s});"
+            return Some(vec![self.write(
+                insn,
+                &ops[0],
+                &format!("x86_pmovmskb(cpu, {s})"),
+                Some(4),
             )]);
         }
         if m == "pextrw" {
@@ -1266,8 +1304,11 @@ impl<'a> Emitter<'a> {
             let Operand::Imm { val: imm, .. } = ops[2] else {
                 return None;
             };
-            return Some(vec![format!(
-                "cpu->eax = (cpu->eax & 0xFFFF0000u) | x86_pextrw(cpu, {s}, {imm});"
+            return Some(vec![self.write(
+                insn,
+                &ops[0],
+                &format!("x86_pextrw(cpu, {s}, {imm})"),
+                Some(4),
             )]);
         }
         if m == "pinsrw" {
@@ -1285,25 +1326,14 @@ impl<'a> Emitter<'a> {
             "unpcklpd" | "unpckhpd" | "punpckldq" | "punpcklqdq" | "punpckhdq" | "punpckhqdq"
         ) {
             let d = Self::xmm_idx(&ops[0])?;
-            let src = if m == "unpckhpd" {
-                if let Some(s) = Self::xmm_idx(&ops[1]) {
-                    format!("x86_xmm_get64(cpu, {s}, 1)")
-                } else if matches!(ops[1], Operand::Mem { .. }) {
-                    format!("x86_sse_load(cpu, {} + 8u, 2)", self.ea(&ops[1]))
-                } else {
-                    self.sse_read(insn, &ops[1], 4)
-                }
-            } else {
-                self.sse_read(insn, &ops[1], 4)
-            };
+            let (lo, hi) = self.sse_read_full(insn, &ops[1]);
             let high = i32::from(m[..m.len().min(7)].contains('h'));
-            let dwords = if matches!(m, "unpcklpd" | "unpckhpd") {
-                2
-            } else {
-                1
-            };
+            let qwords = i32::from(matches!(
+                m,
+                "unpcklpd" | "unpckhpd" | "punpcklqdq" | "punpckhqdq"
+            ));
             return Some(vec![format!(
-                "x86_sse_unpck(cpu, {d}, {src}, {high}, {dwords});"
+                "x86_sse_unpck(cpu, {d}, {lo}, {hi}, {high}, {qwords});"
             )]);
         }
         if m == "shufpd" {
@@ -1335,7 +1365,9 @@ impl<'a> Emitter<'a> {
             let (dst, src) = (&ops[0], &ops[1]);
             if let Some(d) = Self::xmm_idx(dst) {
                 if let Some(s) = Self::xmm_idx(src) {
-                    return Some(vec![format!("x86_sse_copy(cpu, {d}, {s}, 2);")]);
+                    return Some(vec![format!(
+                        "x86_xmm_set64(cpu, {d}, 0, x86_xmm_get64(cpu, {s}, 0)); x86_xmm_set64(cpu, {d}, 1, 0);"
+                    )]);
                 }
                 return Some(vec![format!(
                     "x86_xmm_set64(cpu, {d}, 0, x86_sse_load(cpu, {}, 2)); x86_xmm_set64(cpu, {d}, 1, 0);",
@@ -1350,10 +1382,17 @@ impl<'a> Emitter<'a> {
             }
             return None;
         }
-        if matches!(m, "cvtsi2sd" | "cvtsi2ss") {
+        if m == "cvtsi2sd" {
             let d = Self::xmm_idx(&ops[0])?;
             return Some(vec![format!(
-                "x86_sse_setop(cpu, {d}, 2, 0, 0, 0); x86_xmm_set(cpu, {d}, 2, (uint64_t)x86_i2d({}));",
+                "x86_xmm_set(cpu, {d}, 2, x86_i2d({}));",
+                self.read(insn, &ops[1], Some(4))
+            )]);
+        }
+        if m == "cvtsi2ss" {
+            let d = Self::xmm_idx(&ops[0])?;
+            return Some(vec![format!(
+                "x86_xmm_set_lo32(cpu, {d}, x86_i2f({}));",
                 self.read(insn, &ops[1], Some(4))
             )]);
         }
@@ -1370,17 +1409,17 @@ impl<'a> Emitter<'a> {
         }
         if m == "sqrtsd" {
             let d = Self::xmm_idx(&ops[0])?;
-            let s = Self::xmm_idx(&ops[1])?;
             return Some(vec![format!(
-                "x86_xmm_set(cpu, {d}, 2, (uint64_t)x86_sqrt(x86_xmm_get(cpu, {s}, 2)));"
+                "x86_xmm_set(cpu, {d}, 2, x86_sqrt({}));",
+                self.sse_read(insn, &ops[1], 2)
             )]);
         }
         if m == "cvtdq2pd" {
             let d = Self::xmm_idx(&ops[0])?;
             let src = self.sse_read(insn, &ops[1], 4);
             return Some(vec![
-                format!("x86_xmm_set64(cpu, {d}, 0, (uint64_t)x86_i2d((uint32_t)({src})));"),
-                format!("x86_xmm_set64(cpu, {d}, 1, (uint64_t)x86_i2d((uint32_t)(({src}) >> 32)));"),
+                format!("x86_xmm_set64(cpu, {d}, 0, x86_i2d((uint32_t)({src})));"),
+                format!("x86_xmm_set64(cpu, {d}, 1, x86_i2d((uint32_t)(({src}) >> 32)));"),
             ]);
         }
         if matches!(m, "psubd" | "paddd" | "psubq" | "paddq") {
@@ -1394,10 +1433,8 @@ impl<'a> Emitter<'a> {
         }
         if matches!(m, "pmaxsw" | "pminsw" | "pmulhw" | "pmaddwd") {
             let d = Self::xmm_idx(&ops[0])?;
-            return Some(vec![format!(
-                "x86_{m}(cpu, {d}, {});",
-                self.sse_read(insn, &ops[1], 4)
-            )]);
+            let (lo, hi) = self.sse_read_full(insn, &ops[1]);
+            return Some(vec![format!("x86_{m}(cpu, {d}, {lo}, {hi});")]);
         }
         None
     }

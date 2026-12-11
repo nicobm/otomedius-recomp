@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 const X86_MEM_SIZE: u64 = 0x1_0000_0000;
 const TEB_ADDR: u32 = 0x7ffd_e000;
-const PEB_ADDR: u32 = 0x7ffd_f000;
-const STACK_TOP: u32 = 0x00a0_0000;
+const PEB_ADDR: u32 = 0x7ffd_c000;
+const STACK_TOP: u32 = 0x0180_0000;
 const STACK_SIZE: u32 = 8 * 1024 * 1024;
 
 static IMAGE_BASE: AtomicU32 = AtomicU32::new(0);
@@ -38,10 +38,11 @@ fn setup_teb() {
         (TEB_ADDR + 0x04, STACK_TOP),         // stack base
         (TEB_ADDR + 0x08, STACK_TOP - STACK_SIZE),
         (TEB_ADDR + 0x18, TEB_ADDR),
-        (TEB_ADDR + 0x1c, PEB_ADDR),
-        (TEB_ADDR + 0x24, 1),                 // process id
-        (TEB_ADDR + 0x28, 1),                 // thread id
-        (TEB_ADDR + 0x2c, TEB_ADDR + 0x1000), // TLS slots
+        (TEB_ADDR + 0x1c, 0),
+        (TEB_ADDR + 0x20, 1),                 // process id
+        (TEB_ADDR + 0x24, 1),                 // thread id
+        (TEB_ADDR + 0x2c, TEB_ADDR + 0x1000), // TLS slots (0x7ffd_f000, separate from PEB)
+        (TEB_ADDR + 0x30, PEB_ADDR),          // PEB pointer
         (TEB_ADDR + 0x34, 0),                 // last error
         (PEB_ADDR + 0x00, 0),
         (PEB_ADDR + 0x08, base),
@@ -96,7 +97,7 @@ pub(crate) fn load_image(exe_path: *const c_char) -> i32 {
         abi::log(&format!("loader: {path} is not a PE32 image"));
         return -1;
     }
-    if opt + 60 > file.len() {
+    if opt + 64 > file.len() {
         return -1;
     }
     let base = rd32(&file, opt + 28);
@@ -107,7 +108,7 @@ pub(crate) fn load_image(exe_path: *const c_char) -> i32 {
         abi::log("loader: image does not fit the 32-bit space");
         return -1;
     }
-    let to_copy = headers.min(file.len());
+    let to_copy = headers.min(file.len()).min(size as usize);
     abi::mem_write(base, &file[..to_copy]);
 
     let mut sec = opt + opt_size;
@@ -123,7 +124,7 @@ pub(crate) fn load_image(exe_path: *const c_char) -> i32 {
         if vsize == 0 && rawsize == 0 {
             continue;
         }
-        let mut n = rawsize;
+        let mut n = if vsize != 0 { rawsize.min(vsize as usize) } else { rawsize };
         if raw.saturating_add(n) > file.len() {
             n = file.len().saturating_sub(raw);
         }

@@ -493,7 +493,10 @@ impl<'a> Parser<'a> {
         if n != nverts && self.verbose { eprintln!("xmodel: normals {n} != verts {nverts}"); }
         for i in 0..(n * 3).max(0) as usize {
             if self.err { break; }
-            self.cur.norms[first * 3 + i] = self.vs_float();
+            let val = self.vs_float();
+            if first * 3 + i < self.cur.norms.len() {
+                self.cur.norms[first * 3 + i] = val;
+            }
         }
         let nf = self.vs_int();
         for _ in 0..nf.max(0) {
@@ -514,7 +517,10 @@ impl<'a> Parser<'a> {
         if n != nverts && self.verbose { eprintln!("xmodel: uvs {n} != verts {nverts}"); }
         for i in 0..(n * 2).max(0) as usize {
             if self.err { break; }
-            self.cur.uvs[first * 2 + i] = self.vs_float();
+            let val = self.vs_float();
+            if first * 2 + i < self.cur.uvs.len() {
+                self.cur.uvs[first * 2 + i] = val;
+            }
         }
         while !self.err && self.peek() != T_CBRACE { self.read_object(); }
         self.expect(T_CBRACE);
@@ -824,6 +830,15 @@ pub(crate) fn mesh_matcolor(m: i32, mat: i32) -> *const f32 {
 }
 
 fn c_name(text: &str) -> *const std::ffi::c_char {
+    static INTERNED: OnceLock<Mutex<std::collections::HashMap<String, &'static std::ffi::CStr>>> =
+        OnceLock::new();
+    let map = INTERNED.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&existing) = guard.get(text) {
+        return existing.as_ptr();
+    }
     let bytes = std::ffi::CString::new(text.as_bytes()).unwrap_or_default();
-    Box::leak(bytes.into_boxed_c_str()).as_ptr()
+    let leaked: &'static std::ffi::CStr = Box::leak(bytes.into_boxed_c_str());
+    guard.insert(text.to_owned(), leaked);
+    leaked.as_ptr()
 }

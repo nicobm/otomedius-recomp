@@ -90,7 +90,7 @@ fn bootdbg(addr: u32) {
             if p >= 0x18 && abi::mem_u32(p.wrapping_sub(0x18)) & 3 != 0 {
                 abi::log(&format!(
                     "bootdbg: [present {present}] BAD FreeLocal({p:08x}) hdr={:08x} caller={:08x}",
-                    abi::mem_u32(p.wrapping_sub(0x18)), abi::cpu_esp()
+                    abi::mem_u32(p.wrapping_sub(0x18)), abi::mem_u32(abi::cpu_esp())
                 ));
             }
         }
@@ -162,7 +162,7 @@ pub(crate) fn x86_patch_call(addr: u32) -> i32 {
         0x414460 => {
             let p = abi::cpu_eax();
             LAST_FREE_P.store(p, Ordering::Relaxed);
-            LAST_FREE_CALLER.store(abi::cpu_esp(), Ordering::Relaxed);
+            LAST_FREE_CALLER.store(abi::mem_u32(abi::cpu_esp()), Ordering::Relaxed);
             if LAST_FREE_CALLER.load(Ordering::Relaxed) == 0x4157ed && abi::cpu_esi() != 0 {
                 abi::mem_set_u32(abi::cpu_esi().wrapping_add(8), 0);
             }
@@ -264,7 +264,8 @@ pub(crate) fn x86_patch_call(addr: u32) -> i32 {
                     }
                     abi::mem_set_u32(holder, 0);
                 }
-                abi::call_stdcall(0x414460, &[holder]);
+                abi::cpu_set_eax(holder);
+                abi::call_stdcall(0x414460, &[]);
                 abi::mem_set_u32(slot, 0);
             }
             return fake_ret(0);

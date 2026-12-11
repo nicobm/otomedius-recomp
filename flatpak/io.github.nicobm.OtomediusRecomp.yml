@@ -7,7 +7,6 @@ sdk-extensions:
 command: otomedius-recomp
 finish-args:
   - --socket=wayland
-  - --env=SDL_VIDEODRIVER=wayland
   - --env=LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu/codecs-extra/lib:/app/lib
   - --socket=pulseaudio
   - --device=dri
@@ -16,19 +15,6 @@ finish-args:
   - --nofilesystem=host
   - --unshare=network
 modules:
-  - name: sdl3
-    buildsystem: cmake-ninja
-    config-opts:
-      - -DSDL_TESTS=OFF
-      - -DSDL_INSTALL_TESTS=OFF
-      - -DSDL_SHARED=ON
-      - -DSDL_STATIC=OFF
-      - -DSDL_WERROR=OFF
-    sources:
-      - type: archive
-        url: https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz
-        sha256: f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f
-
   - name: otomedius-recomp
     buildsystem: simple
     build-options:
@@ -43,7 +29,7 @@ modules:
       - ./target/release/recomp --exe data/otomedius.exe --out gen --expect-sha256 "$(awk '{print $1}' tools/exe.sha256)"
       - cargo build --release --manifest-path gen/Cargo.toml --target-dir gen-target
       - cargo build --release --locked -p otomedius-rust
-      - cc -O2 -o otomedius-recomp -Wl,--start-group gen-target/release/libotomedius_gen.a target/release/libotomedius_rust.a -Wl,--end-group -lm -lpthread -ldl $(pkg-config --libs sdl3 freetype2)
+      - cc -O2 -o otomedius-recomp -Wl,--start-group gen-target/release/libotomedius_gen.a target/release/libotomedius_rust.a -Wl,--end-group -lm -lpthread -ldl
       - install -Dm755 otomedius-recomp /app/bin/otomedius-recomp
       - install -d /app/share/otomedius
       - cp -a data/. /app/share/otomedius/

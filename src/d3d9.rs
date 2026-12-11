@@ -99,7 +99,7 @@ pub(crate) fn com_method_name(thunk: u32) -> Option<String> {
 pub(crate) fn create_device(w: u32, h: u32) -> u32 {
     let obj = com_create_named("IDirect3DDevice9", DEVICE_METHODS.as_ptr(),
                                DEVICE_METHODS.len() as i32, 128);
-    for (i, v) in [w, h, w, h].iter().enumerate() {
+    for (i, v) in [w, h, 0.0f32.to_bits(), 1.0f32.to_bits()].iter().enumerate() {
         abi::mem_set_u32(obj + VIEWPORT_OFF + (i as u32 + 2) * 4, *v);
     }
     {
@@ -244,7 +244,7 @@ pub(crate) fn k_d9_getdevicecaps() {
     let p = arg(3);
     log(&format!("d3d9: GetDeviceCaps(this={:08x} adapter={} type={} caps={:08x})",
                  arg(0), arg(1), arg(2), p));
-    if p == 0 { return; }
+    if p == 0 { ret(0x8876_086c); return; }
     abi::mem_zero(p, 212);
     abi::mem_set_u32(p + 0, 1);
     abi::mem_set_u32(p + 4, 0);
@@ -338,25 +338,25 @@ pub(crate) fn k_dev_createtexture() {
     ret(0);
 }
 pub(crate) fn k_dev_createvertexbuffer() {
-    let pp = arg(6);
+    let pp = arg(5);
     let vb = abi::buffer_create(arg(1), arg(2), arg(3), 0);
     if pp != 0 { abi::mem_set_u32(pp, vb); }
     ret(0);
 }
 pub(crate) fn k_dev_createindexbuffer() {
-    let pp = arg(6);
+    let pp = arg(5);
     let ib = abi::buffer_create(arg(1), arg(2), arg(3), 1);
     if pp != 0 { abi::mem_set_u32(pp, ib); }
     ret(0);
 }
 pub(crate) fn k_dev_createrendertarget() {
-    let pp = arg(6);
+    let pp = arg(7);
     let s = abi::surface_create(arg(1), arg(2), arg(3), 1);
     if pp != 0 { abi::mem_set_u32(pp, s); }
     ret(0);
 }
 pub(crate) fn k_dev_createdepthstencilsurface() {
-    let pp = arg(6);
+    let pp = arg(7);
     let s = abi::surface_create(arg(1), arg(2), arg(3), 0);
     if pp != 0 { abi::mem_set_u32(pp, s); }
     ret(0);
@@ -468,11 +468,11 @@ pub(crate) fn k_dev_drawprimitive() {
     ret(0);
 }
 pub(crate) fn k_dev_drawindexedprimitive() {
-    abi::render_draw(arg(1), arg(3), arg(4), arg(5), arg(6), 1, arg(2));
+    abi::render_draw(arg(1), arg(2), arg(3), arg(4), arg(5), 1, arg(6));
     ret(0);
 }
 pub(crate) fn k_dev_drawprimitiveup() {
-    abi::render_draw_up(arg(1), arg(2), arg(3), arg(4), arg(5));
+    abi::render_draw_up(arg(1), arg(2), arg(3), arg(4), 0);
     ret(0);
 }
 pub(crate) fn k_dev_setfvf() {
@@ -496,7 +496,7 @@ pub(crate) fn k_dev_setstreamsource() {
     ret(0);
 }
 pub(crate) fn k_dev_setindices() {
-    abi::render_set_indices(arg(1), arg(2));
+    abi::render_set_indices(arg(1), 0);
     ret(0);
 }
 pub(crate) fn k_dev_setpixelshader() {
