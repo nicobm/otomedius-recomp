@@ -15,10 +15,3 @@ recomp/gen/
 *.so
 *.rs.bk
 *.log
-
-# Python tooling caches
-__pycache__/
-*.pyc
-
-# Dependencies fetched by the build wrapper
-flatpak/wheels/

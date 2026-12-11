@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Rust translation of the Otomedius game, runtime and system layer"
 
+[workspace]
+members = [".", "tools"]
+
 [lib]
 name = "otomedius_rust"
 path = "src/lib.rs"

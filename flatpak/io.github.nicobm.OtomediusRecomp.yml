@@ -16,14 +16,6 @@ finish-args:
   - --nofilesystem=host
   - --unshare=network
 modules:
-  - name: python-capstone
-    buildsystem: simple
-    build-commands:
-      - python3 -m pip install --no-index --no-build-isolation --find-links=. --target=/app/lib/python/site-packages capstone
-    sources:
-      - type: file
-        path: ../out/wheels/capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
-
   - name: sdl3
     buildsystem: cmake-ninja
     config-opts:
@@ -40,11 +32,25 @@ modules:
   - name: otomedius-recomp
     buildsystem: simple
     build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
       env:
-        PYTHONPATH: /app/lib/python/site-packages
-        PATH: /usr/lib/sdk/rust-stable/bin:/app/bin:/usr/bin:/bin
+        CARGO_HOME: /run/build/otomedius-recomp/.cargo-home
+        CARGO_BUILD_JOBS: '1'
     build-commands:
-      - python3 build.py --inside-sandbox
+      - cargo build --release --locked -p otomedius-tools --bin recomp
+      - ./target/release/recomp --exe data/otomedius.exe --out gen --expect-sha256 "$(awk '{print $1}' tools/exe.sha256)"
+      - cargo build --release --manifest-path gen/Cargo.toml --target-dir gen-target
+      - cargo build --release --locked -p otomedius-rust
+      - cc -O2 -o otomedius-recomp -Wl,--start-group gen-target/release/libotomedius_gen.a target/release/libotomedius_rust.a -Wl,--end-group -lm -lpthread -ldl $(pkg-config --libs sdl3 freetype2)
+      - install -Dm755 otomedius-recomp /app/bin/otomedius-recomp
+      - install -d /app/share/otomedius
+      - cp -a data/. /app/share/otomedius/
+      - install -Dm644 flatpak/io.github.nicobm.OtomediusRecomp.desktop /app/share/applications/io.github.nicobm.OtomediusRecomp.desktop
+      - install -Dm644 flatpak/io.github.nicobm.OtomediusRecomp.metainfo.xml /app/share/metainfo/io.github.nicobm.OtomediusRecomp.metainfo.xml
+      - install -Dm644 flatpak/io.github.nicobm.OtomediusRecomp.svg /app/share/icons/hicolor/scalable/apps/io.github.nicobm.OtomediusRecomp.svg
+      - install -Dm644 LICENSE.md /app/share/licenses/io.github.nicobm.OtomediusRecomp/LICENSE.md
     sources:
       - type: dir
         path: ..
@@ -54,10 +60,10 @@ modules:
           - build-dir
           - repo
           - out
+          - target
           - data
           - game.zip
           - '*.zip'
-          - '**/__pycache__'
           - '*.o'
       - type: archive
         path: ../game.zip

@@ -1,0 +1,22 @@
+[package]
+name = "otomedius-tools"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+iced-x86 = "1"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[[bin]]
+name = "recomp"
+path = "src/bin/recomp.rs"
+
+[[bin]]
+name = "test-build"
+path = "src/bin/test_build.rs"
+
+[[bin]]
+name = "verify-binary"
+path = "src/bin/verify_binary.rs"

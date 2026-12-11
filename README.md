@@ -1,25 +1,24 @@
 # otomedius-recomp
 
-Play the 2008 Konami arcade shooter **Otomedius** natively on Linux — no emulator, no Wine, and no JIT. The original Windows executable (`otomedius.exe`) is statically recompiled into a native Rust crate (4,884 functions) and linked with a pure-Rust Linux runtime (Win32, D3D9, D3DX9, SDL3, audio, and x86 dispatcher).
+Play the 2008 Konami arcade shooter **Otomedius** natively on Linux — no emulator, no Wine, and no JIT. The original Windows executable (`otomedius.exe`) is statically recompiled into a native Rust crate (4,884 functions) and linked with a pure-Rust Linux runtime (Win32, D3D9, D3DX9, SDL3, audio, and x86 dispatcher) — **100% pure Rust** across runtime, recompiler (`iced-x86`), and tooling.
 
 > **Important:** This repository contains **no game data or copyrighted assets**. You must supply your own legally obtained copy of *Otomedius* (`otomedius.exe` and game data).
 
 ## How to build
 
-With Flatpak installed, place your `otomedius.zip` (or extracted folder) in `~/Downloads` or `~/Documents` and build:
+Build and run natively with Cargo (stages the dump in RAM and compiles the recompiled crate + runtime):
 
 ```bash
-python3 build.py
+cargo run -p otomedius-tools --bin test-build -- "/path/to/otomedius.zip"
+./out/dev/otomedius-recomp ./out/game
+```
+
+Or build and install the Flatpak (place `game.zip` at the repo root first):
+
+```bash
+flatpak-builder --user --install --force-clean build-dir flatpak/io.github.nicobm.OtomediusRecomp.yml
 flatpak run io.github.nicobm.OtomediusRecomp
 ```
-
-Or pass the path to your game dump explicitly:
-
-```bash
-python3 build.py "/path/to/otomedius.zip"
-```
-
-*(Note: `build.py` and the `tools/` static recompiler currently remain Python because `tools/xdis.py` depends on `capstone`; they are ready to migrate to Rust using `iced-x86` or `capstone-rs`.)*
 
 ## Index
 
@@ -39,10 +38,10 @@ python3 build.py "/path/to/otomedius.zip"
 ## 1. Overview
 
 ```text
- otomedius.exe ──recompiler──▶ generated Rust crate (4,884 functions)
-       │                              │
+ otomedius.exe ──recompiler (iced-x86)──▶ generated Rust crate (4,884 functions)
+       │                                           │
        └── src/ (Rust runtime: Win32, D3D9, D3DX9,
-           renderer, SDL3, audio, x86 dispatcher) ──▶ out/otomedius-recomp
+           renderer, SDL3, audio, x86 dispatcher) ──▶ out/dev/otomedius-recomp
 ```
 
 - **Static recompilation:** Every instruction of the game is decoded once at build time and emitted as native Rust. At runtime there is **no instruction decoder and no interpreter loop**.
@@ -54,8 +53,8 @@ python3 build.py "/path/to/otomedius.zip"
 
 ## 2. Technologies Used
 
-- **Runtime & System Layer:** Rust (Edition 2021, `staticlib` crate `otomedius_rust`), Win32/D3D9/D3DX9/DirectSound/DirectShow compatibility layer, SDL3 (3.4.20) with Vulkan/OpenGL rendering.
-- **Static Recompiler (`tools/`):** Python + Capstone (`pe.py`, `xdis.py`, `x86_ir.py`, `rust_emit.py`, `recomp.py`), plus `find_game.py`, `memguard.py`, `test_build.py`, and `verify_binary.py`.
+- **Language:** 100% pure Rust (Edition 2021) across runtime (`otomedius-rust`), static recompiler (`iced-x86`), and developer tools (`otomedius-tools`).
+- **Graphics, Audio & Input:** SDL3 (3.4.20) with Vulkan/OpenGL rendering, FreeType2, and `libm`.
 - **Packaging:** Flatpak (`org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, `org.freedesktop.Sdk.Extension.rust-stable`, and `org.freedesktop.Platform.codecs-extra//26.08-extra` for WMV3 intro video).
 
 ---
@@ -64,10 +63,10 @@ python3 build.py "/path/to/otomedius.zip"
 
 ```text
 otomedius-recomp/
-├── Cargo.toml                         # Rust `staticlib` manifest
+├── Cargo.toml                         # Workspace + otomedius-rust staticlib manifest
+├── Cargo.lock                         # Pinned dependency lockfile
 ├── LICENSE.md                         # MIT license
 ├── README.md                          # Project documentation
-├── build.py                           # Flatpak build entry point
 ├── docs/
 │   ├── AGENTS.md                      # Agent rules
 │   └── HANDOVER_PROMPT.md             # Current handover notes
@@ -76,11 +75,14 @@ otomedius-recomp/
 │   ├── io.github.nicobm.OtomediusRecomp.desktop
 │   ├── io.github.nicobm.OtomediusRecomp.metainfo.xml
 │   └── io.github.nicobm.OtomediusRecomp.svg
-├── tools/                             # Static recompiler, dump finder, build & verification tools
+├── tools/                             # Pure-Rust recompiler & test tools (otomedius-tools)
+│   ├── Cargo.toml
 │   ├── exe.sha256                     # Expected otomedius.exe SHA-256
 │   ├── seeds.txt                      # Extra entry point addresses
-│   ├── pe.py, xdis.py, x86_ir.py, rust_emit.py, recomp.py
-│   ├── find_game.py, memguard.py, test_build.py, verify_binary.py
+│   └── src/
+│       ├── pe.rs, xdis.rs, x86_ir.rs, rust_emit.rs
+│       ├── find_game.rs, memguard.rs
+│       └── bin/{recomp,test_build,verify_binary}.rs
 └── src/                               # Pure-Rust runtime (Win32, D3D9, D3DX9, SDL3, x86rt, x87)
 ```
 
@@ -88,13 +90,14 @@ otomedius-recomp/
 
 ## 4. Required Game Assets
 
-You must provide your own copy of **Otomedius** (`otomedius.exe` and its data files, either as a `.zip` or an extracted folder). `build.py` searches XDG `Downloads` and `Documents` automatically unless a path is passed, verifies `otomedius.exe` against `tools/exe.sha256`, and bundles the game data into the user-local Flatpak build (never committed to Git).
+You must provide your own copy of **Otomedius** (`otomedius.exe` and its `Data/` files, either as a `.zip` or an extracted folder). `test-build` searches XDG `Downloads` and `Documents` automatically if no path is passed, verifies `otomedius.exe` against `tools/exe.sha256`, and stages the files in RAM (`/dev/shm/otomedius-recomp`) exposed as `out/game`.
 
 ---
 
 ## 5. System Dependencies
 
-- **Flatpak build:** `flatpak`, `flatpak-builder` (or `toolbox` / `distrobox`), `org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, `org.freedesktop.Sdk.Extension.rust-stable//26.08`, and `org.freedesktop.Platform.codecs-extra//26.08-extra`.
+- **Flatpak build:** `flatpak`, `flatpak-builder`, `org.freedesktop.Platform//26.08`, `org.freedesktop.Sdk//26.08`, `org.freedesktop.Sdk.Extension.rust-stable//26.08`, and `org.freedesktop.Platform.codecs-extra//26.08-extra`.
+- **Native Cargo build:** Rust/Cargo, `cc`, `pkg-config`, `SDL3-devel` (`sdl3`), and `freetype-devel` (`freetype2`).
 - **Runtime:** Wayland (`--socket=wayland`, `SDL_VIDEODRIVER=wayland`), PulseAudio/PipeWire (`--socket=pulseaudio`), GPU (`--device=dri`), input (`--device=input`). No network or home/host filesystem access.
 
 ---
@@ -122,26 +125,20 @@ The cabinet has four directions and arcade action switches; the touch panel is m
 
 ## 7. Testing & Verification
 
-Local development builds compile on the host and stage the dump in RAM (`/dev/shm/otomedius-recomp`, exposed as `out/game`):
-
-```bash
-python3 tools/test_build.py "/path/to/otomedius.zip"
-```
-
 Verification gate (runs until attract gameplay scene and checks manager state):
 
 ```bash
 OTOMEDIUS_NORENDER=1 OTOMEDIUS_QUIT_STATE=5 OTOMEDIUS_QUIT_STATE_HOLD=100 \
-  OTOMEDIUS_NOMOVIE=1 python3 tools/verify_binary.py
+  OTOMEDIUS_NOMOVIE=1 cargo run -p otomedius-tools --bin verify-binary
 ```
 
-Drop `OTOMEDIUS_NORENDER=1` for the full rendered gate (4,700 presents). Unattended AI builds set `OTOMEDIUS_AGENT_BUILD=1` to enable `tools/memguard.py` (warns at 20% free RAM, aborts at 5% free or >128 MB new swap).
+Drop `OTOMEDIUS_NORENDER=1` for the full rendered gate (4,700 presents). Unattended AI builds set `OTOMEDIUS_AGENT_BUILD=1` to enable `memguard` (warns at 20% free RAM, aborts at 5% free or >128 MB new swap).
 
 ---
 
 ## 8. Troubleshooting
 
-- **Dump not found:** Pass the `.zip` or folder path explicitly to `build.py` or `tools/test_build.py`.
+- **Dump not found:** Pass the `.zip` or folder path explicitly to `test-build`.
 - **`/dev/shm` full during local staging:** Override staging directory with `OTOMEDIUS_STAGE=<path>` or `OTOMEDIUS_STAGE=0`.
 - **Missing intro video:** Ensure `org.freedesktop.Platform.codecs-extra//26.08-extra` is installed for WMV3 decoding.
 
@@ -156,4 +153,4 @@ Drop `OTOMEDIUS_NORENDER=1` for the full rendered gate (4,700 presents). Unatten
 ## 10. Credits and Acknowledgments
 
 - **Konami Digital Entertainment** for *Otomedius* (2008).
-- **SDL3**, **Capstone**, and the **Freedesktop SDK** contributors.
+- **SDL3**, **iced-x86**, and the **Freedesktop SDK** contributors.
