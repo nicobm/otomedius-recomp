@@ -3,25 +3,20 @@
   "game": "Otomedius",
   "system": "Arcade",
   "type": "recomp",
-  "original": {
-    "region": "JPN"
-  },
   "project": "otomedius-recomp",
   "status": "in-progress",
-  "targets": [
-    "Linux"
-  ],
-  "toolchain": "Rust (cargo + rustc)",
-  "approach": "Static recompilation in Rust",
+  "targets": ["Linux"],
+  "approach": "AOT x86-to-Rust static recompilation, no emulator or Wine. Native Linux x86-64, Flatpak.",
+  "original": {
+    "region": "Japan"
+  },
   "maintainers": [
-    {
-      "name": "nicobm",
-      "link": "https://github.com/nicobm"
-    },
-    {
-      "name": "kazuyette",
-      "link": "https://github.com/kazuyette"
-    }
+    { "name": "nicobm", "link": "https://github.com/nicobm" },
+    { "name": "kazuyette", "link": "https://github.com/kazuyette" }
   ],
-  "notes": "A native Linux version of the 2008 Konami arcade shooter, written in Rust."
+  "links": [
+    { "label": "GitHub", "url": "https://github.com/nicobm/otomedius-recomp" }
+  ],
+  "tags": ["rust", "arcade", "konami", "linux", "flatpak", "recomp"],
+  "notes": "Native Linux x86-64 static recompilation of Konami's 2008 arcade shooter Otomedius. AOT x86-to-Rust translation, no emulator or Wine. Distributed as a Flatpak. Users must supply their own dump; no game data included."
 }
